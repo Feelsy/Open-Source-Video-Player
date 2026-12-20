@@ -1,0 +1,632 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  RefreshCw,
+  RotateCcw,
+  WifiOff,
+  X,
+} from 'lucide-react';
+
+export type EmptyVisualKind =
+  | 'presets'
+  | 'rules'
+  | 'queue'
+  | 'bookmarks'
+  | 'history'
+  | 'clips'
+  | 'notes'
+  | 'chapters'
+  | 'offline'
+  | 'extensions'
+  | 'shared'
+  | 'chat'
+  | 'playlists'
+  | 'filter';
+
+export type ErrorVisualKind =
+  | 'sync'
+  | 'network'
+  | 'media'
+  | 'auth'
+  | 'generic'
+  | 'not-found';
+
+export interface StateAction {
+  label: string;
+  onClick: () => void;
+  variant?: 'primary' | 'secondary' | 'ghost';
+  icon?: React.ReactNode;
+  disabled?: boolean;
+}
+
+const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
+  // Subtle geometric line-art matching Velox's dark studio palette
+  const stroke = '#2D3E5E';
+  const accent = '#00F0FF';
+  const muted = '#5E708F';
+
+  switch (kind) {
+    case 'presets':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="6" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="26" y="8" width="16" height="16" rx="4" fill="#101626" stroke={accent} strokeWidth="1.5" />
+          <rect x="46" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="66" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
+          <line x1="12" y1="38" x2="76" y2="38" stroke={stroke} strokeWidth="3" strokeLinecap="round" />
+          <line x1="12" y1="38" x2="40" y2="38" stroke={accent} strokeWidth="3" strokeLinecap="round" />
+          <rect x="35" y="32" width="10" height="12" rx="2" fill={accent} />
+        </svg>
+      );
+    case 'rules':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <circle cx="44" cy="28" r="19" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <ellipse cx="44" cy="28" rx="9" ry="19" fill="none" stroke={stroke} strokeWidth="1.3" />
+          <line x1="25" y1="28" x2="63" y2="28" stroke={stroke} strokeWidth="1.3" />
+          <circle cx="62" cy="16" r="8" fill="#070910" stroke={accent} strokeWidth="1.5" />
+          <path d="M58.5 16l2.3 2.3 4.5-4.6" fill="none" stroke={accent} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'queue':
+    case 'bookmarks':
+    case 'playlists':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="12" y="9" width="64" height="11" rx="3" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="12" y="23" width="64" height="11" rx="3" fill="#101626" stroke={accent} strokeWidth="1.3" strokeOpacity="0.6" />
+          <rect x="12" y="37" width="48" height="11" rx="3" fill="#101626" stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
+          <polygon points="18,26 18,31 23,28.5" fill={accent} />
+          <line x1="28" y1="14.5" x2="54" y2="14.5" stroke={muted} strokeWidth="2" strokeLinecap="round" />
+          <line x1="28" y1="28.5" x2="62" y2="28.5" stroke="#C7D4EA" strokeWidth="2" strokeLinecap="round" strokeOpacity="0.6" />
+        </svg>
+      );
+    case 'history':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <circle cx="44" cy="28" r="19" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <path d="M44 17v11l7.5 4.5" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M25 18.5a21 21 0 0 1 6-6" fill="none" stroke={muted} strokeWidth="1.5" strokeLinecap="round" />
+          <polyline points="23,12 24.5,19 31,17.5" fill="none" stroke={muted} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'clips':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="10" y="13" width="68" height="30" rx="5" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="26" y="13" width="36" height="30" fill={accent} fillOpacity="0.1" stroke={accent} strokeWidth="1.5" />
+          <line x1="26" y1="8" x2="26" y2="48" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <line x1="62" y1="8" x2="62" y2="48" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <polygon points="41,23 41,33 50,28" fill={accent} />
+        </svg>
+      );
+    case 'notes':
+    case 'chapters':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="18" y="8" width="52" height="40" rx="5" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <line x1="26" y1="19" x2="40" y2="19" stroke={accent} strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="45" y1="19" x2="62" y2="19" stroke={muted} strokeWidth="2" strokeLinecap="round" />
+          <line x1="26" y1="29" x2="36" y2="29" stroke={accent} strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.7" />
+          <line x1="41" y1="29" x2="58" y2="29" stroke={muted} strokeWidth="2" strokeLinecap="round" />
+          <line x1="26" y1="39" x2="50" y2="39" stroke={stroke} strokeWidth="2" strokeLinecap="round" strokeDasharray="3 2" />
+        </svg>
+      );
+    case 'offline':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="16" y="30" width="56" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="62" cy="38" r="2.2" fill={accent} />
+          <line x1="44" y1="8" x2="44" y2="26" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+          <polyline points="37,20 44,27 51,20" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'extensions':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <rect x="18" y="14" width="22" height="22" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="46" y="14" width="22" height="22" rx="4" fill="#101626" stroke={accent} strokeWidth="1.5" strokeDasharray="4 3" />
+          <line x1="57" y1="20" x2="57" y2="30" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <line x1="52" y1="25" x2="62" y2="25" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <line x1="18" y1="44" x2="68" y2="44" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'shared':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <circle cx="22" cy="28" r="7" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="66" cy="16" r="7" fill="#101626" stroke={accent} strokeWidth="1.5" />
+          <circle cx="66" cy="40" r="7" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <line x1="28.5" y1="26" x2="59.5" y2="18" stroke={accent} strokeWidth="1.5" strokeDasharray="3 2" />
+          <line x1="28.5" y1="30" x2="59.5" y2="38" stroke={stroke} strokeWidth="1.5" />
+        </svg>
+      );
+    case 'chat':
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <path d="M16 12h42a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H34l-10 8v-8h-8a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4z" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <line x1="24" y1="21" x2="50" y2="21" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <line x1="24" y1="29" x2="42" y2="29" stroke={muted} strokeWidth="2" strokeLinecap="round" />
+          <circle cx="70" cy="20" r="5" fill="#101626" stroke={accent} strokeWidth="1.5" />
+        </svg>
+      );
+    case 'filter':
+    default:
+      return (
+        <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
+          <circle cx="40" cy="25" r="14" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <line x1="50" y1="35" x2="62" y2="47" stroke={accent} strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="34" y1="25" x2="46" y2="25" stroke={muted} strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+  }
+};
+
+export const EmptyStateCard: React.FC<{
+  visual: EmptyVisualKind;
+  title: string;
+  description: string;
+  actions?: StateAction[];
+  compact?: boolean;
+  className?: string;
+}> = ({ visual, title, description, actions = [], compact = false, className = '' }) => {
+  return (
+    <div
+      className={`vx-stat-card vx-stat-cyan flex flex-col items-center justify-center text-center ${
+        compact ? 'px-4 py-5 gap-2.5' : 'px-5 py-7 gap-3'
+      } ${className}`}
+    >
+      <div className="opacity-95">
+        <EmptyVisualSvg kind={visual} />
+      </div>
+      <div className="space-y-1 max-w-md">
+        <h3 className={`font-display font-bold tracking-wide text-[#E6F1FF] ${compact ? 'text-xs' : 'text-sm'}`}>
+          {title}
+        </h3>
+        <p className="text-xs text-[#8A9BB8] leading-relaxed">{description}</p>
+      </div>
+      {actions.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {actions.map((action) => {
+            const variant = action.variant || 'secondary';
+            const classes =
+              variant === 'primary'
+                ? 'vx-btn-cyber vx-chamfer-sm font-bold uppercase'
+                : variant === 'ghost'
+                  ? 'bg-transparent text-[#00F0FF] hover:underline px-2'
+                  : 'vx-btn-dashed vx-chamfer-sm font-semibold uppercase';
+            return (
+              <button
+                key={action.label}
+                type="button"
+                onClick={action.onClick}
+                disabled={action.disabled}
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 text-[11px] transition whitespace-nowrap disabled:opacity-50 ${classes}`}
+              >
+                {action.icon}
+                {action.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export interface ClassifiedError {
+  kind: ErrorVisualKind;
+  title: string;
+  summary: string;
+  hint: string;
+}
+
+export function classifyAppError(rawMessage: string, fallbackKind: ErrorVisualKind = 'generic'): ClassifiedError {
+  const lower = (rawMessage || '').toLowerCase();
+
+  if (
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    lower.includes('offline') ||
+    lower.includes('networkerror') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('load failed') ||
+    lower.includes('err_internet')
+  ) {
+    return {
+      kind: 'network',
+      title: 'Connection unavailable',
+      summary: 'Velox could not reach the remote service right now.',
+      hint: 'Check your Wi-Fi or mobile connection, or switch to a saved offline video until you are back online.',
+    };
+  }
+
+  if (
+    lower.includes('session expired') ||
+    lower.includes('token') ||
+    lower.includes('unauthorized') ||
+    lower.includes('401') ||
+    lower.includes('sign in') ||
+    lower.includes('oauth')
+  ) {
+    return {
+      kind: 'auth',
+      title: 'Account sign-in expired',
+      summary: 'Your connected session needs to be refreshed before syncing again.',
+      hint: 'Reconnect your account to continue loading playlists and synced history.',
+    };
+  }
+
+  if (
+    lower.includes('quota') ||
+    lower.includes('429') ||
+    lower.includes('rate limit')
+  ) {
+    return {
+      kind: 'sync',
+      title: 'Sync paused temporarily',
+      summary: 'The external host asked Velox to slow down requests for a moment.',
+      hint: 'Wait a minute and try syncing again. Your local library and settings remain safe.',
+    };
+  }
+
+  if (
+    lower.includes('cors') ||
+    lower.includes('decode') ||
+    lower.includes('embed') ||
+    lower.includes('codec') ||
+    lower.includes('unsupported') ||
+    lower.includes('not playable')
+  ) {
+    return {
+      kind: 'media',
+      title: 'This stream could not play directly',
+      summary: 'The hosting website blocked direct playback or used an unsupported format.',
+      hint: 'Try opening the link in your browser with the Cross-Browser Bridge, or load a direct MP4/WebM or HLS link.',
+    };
+  }
+
+  if (lower.includes('chunk') || lower.includes('dynamically imported module')) {
+    return {
+      kind: 'sync',
+      title: 'App update ready',
+      summary: 'A newer version of Velox was deployed while this tab was open.',
+      hint: 'Reload once to fetch the updated modules cleanly. Your saved data will stay intact.',
+    };
+  }
+
+  if (lower.includes('not found') || lower.includes('404')) {
+    return {
+      kind: 'not-found',
+      title: 'Item could not be found',
+      summary: 'The requested video, playlist, or resource is no longer reachable.',
+      hint: 'Double-check the link or make sure the video is public or unlisted.',
+    };
+  }
+
+  return {
+    kind: fallbackKind,
+    title:
+      fallbackKind === 'sync'
+        ? 'Sync interrupted'
+        : fallbackKind === 'media'
+          ? 'Playback error'
+          : fallbackKind === 'auth'
+            ? 'Sign-in interrupted'
+            : fallbackKind === 'network'
+              ? 'Connection issue'
+              : 'Something went wrong',
+    summary: rawMessage?.trim() || 'An unexpected issue interrupted this action.',
+    hint: 'Try again below. If the issue persists, your local library and settings remain saved.',
+  };
+}
+
+const ErrorVisualBadge: React.FC<{ kind: ErrorVisualKind }> = ({ kind }) => {
+  if (kind === 'network') {
+    return (
+      <div className="w-10 h-10 rounded-lg bg-[#24121D] border border-[#FF4D7D]/40 flex items-center justify-center shrink-0">
+        <WifiOff className="w-5 h-5 text-[#FF6B9A]" />
+      </div>
+    );
+  }
+  return (
+    <div className="w-10 h-10 rounded-lg bg-[#24121D] border border-[#FF4D7D]/40 flex items-center justify-center shrink-0">
+      <AlertTriangle className="w-5 h-5 text-[#FF6B9A]" />
+    </div>
+  );
+};
+
+export const ActionableErrorBanner: React.FC<{
+  error: string;
+  kind?: ErrorVisualKind;
+  title?: string;
+  hint?: string;
+  actions?: StateAction[];
+  onDismiss?: () => void;
+  compact?: boolean;
+  className?: string;
+}> = ({
+  error,
+  kind = 'generic',
+  title,
+  hint,
+  actions = [],
+  onDismiss,
+  compact = false,
+  className = '',
+}) => {
+  const [showDetail, setShowDetail] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const info = classifyAppError(error, kind);
+  const finalTitle = title || info.title;
+  const finalSummary = info.summary;
+  const finalHint = hint || info.hint;
+  const hasDistinctRawDetail =
+    Boolean(error?.trim()) && error.trim() !== finalSummary.trim();
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${finalTitle}: ${error}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  return (
+    <div
+      role="alert"
+      className={`vx-stat-card vx-stat-magenta bg-[#140B14] border border-[#FF2A6D]/45 ${
+        compact ? 'p-3' : 'p-4'
+      } space-y-2.5 ${className}`}
+    >
+      <div className="flex items-start gap-3">
+        <ErrorVisualBadge kind={info.kind} />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="font-display text-sm font-bold text-[#FFE3EC]">{finalTitle}</p>
+          <p className="text-xs text-[#E8C5D1] leading-relaxed">{finalSummary}</p>
+          <p className="text-[11px] text-[#B996A3] leading-relaxed">{finalHint}</p>
+        </div>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss error message"
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#B996A3] hover:text-white transition shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {(actions.length > 0 || hasDistinctRawDetail) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {actions.map((action) => {
+              const variant = action.variant || 'secondary';
+              const classes =
+                variant === 'primary'
+                  ? 'vx-btn-cyber vx-chamfer-sm font-bold uppercase'
+                  : 'vx-btn-dashed vx-chamfer-sm font-semibold uppercase';
+              return (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={action.onClick}
+                  disabled={action.disabled}
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 text-[11px] transition whitespace-nowrap disabled:opacity-50 ${classes}`}
+                >
+                  {action.icon}
+                  {action.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {hasDistinctRawDetail && (
+            <button
+              type="button"
+              onClick={() => setShowDetail((v) => !v)}
+              className="min-h-[32px] inline-flex items-center gap-1 text-[11px] font-medium text-[#B996A3] hover:text-[#FFE3EC]"
+            >
+              {showDetail ? 'Hide details' : 'View details'}
+              {showDetail ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {showDetail && hasDistinctRawDetail && (
+        <div className="rounded-lg bg-[#0B0D14] border border-[#2C2031] p-2.5 flex items-start justify-between gap-2">
+          <p className="text-[11px] font-mono-tabular text-[#D9B8C4] break-words flex-1">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            title="Copy error details"
+            aria-label="Copy error details"
+            className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[#151B2B] border border-[#293858] text-[#C7D4EA] hover:text-[#00F0FF] shrink-0"
+          >
+            {copied ? <Check className="w-3 h-3 text-[#00F0FF]" /> : <Copy className="w-3 h-3" />}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface TabErrorBoundaryProps {
+  sectionName: string;
+  onGoHome?: () => void;
+  resetKey?: string;
+  children: React.ReactNode;
+}
+
+interface TabErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+  showTechnical: boolean;
+  copied: boolean;
+}
+
+export class TabErrorBoundary extends React.Component<
+  TabErrorBoundaryProps,
+  TabErrorBoundaryState
+> {
+  constructor(props: TabErrorBoundaryProps) {
+    super(props);
+    this.state = {
+      hasError: false,
+      errorMessage: '',
+      showTechnical: false,
+      copied: false,
+    };
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<TabErrorBoundaryState> {
+    const raw =
+      error instanceof Error && error.message
+        ? error.message
+        : 'An unexpected error interrupted this section.';
+    return {
+      hasError: true,
+      errorMessage: raw.slice(0, 240),
+    };
+  }
+
+  componentDidUpdate(prevProps: TabErrorBoundaryProps): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMessage: '', showTechnical: false, copied: false });
+    }
+  }
+
+  componentDidCatch(error: Error): void {
+    if (import.meta.env.DEV) {
+      console.error(`Velox section boundary (${this.props.sectionName}):`, error);
+    }
+  }
+
+  private handleCopy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(
+        `[${this.props.sectionName}] ${this.state.errorMessage}`
+      );
+      this.setState({ copied: true });
+      window.setTimeout(() => this.setState({ copied: false }), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  render(): React.ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+
+    const info = classifyAppError(this.state.errorMessage, 'generic');
+
+    return (
+      <section
+        role="alert"
+        className="vx-stat-card vx-stat-magenta bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-4"
+      >
+        <svg viewBox="0 0 112 72" className="w-[112px] h-[72px]" aria-hidden="true">
+          <rect x="10" y="10" width="92" height="52" rx="8" fill="#101626" stroke="#2D3E5E" strokeWidth="1.5" />
+          <line x1="22" y1="24" x2="54" y2="24" stroke="#2D3E5E" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="22" y1="34" x2="46" y2="34" stroke="#2D3E5E" strokeWidth="2" strokeLinecap="round" strokeDasharray="4 3" />
+          <circle cx="76" cy="36" r="14" fill="#24121D" stroke="#FF4D7D" strokeWidth="1.5" />
+          <line x1="76" y1="29" x2="76" y2="37" stroke="#FF6B9A" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="76" cy="42" r="1.4" fill="#FF6B9A" />
+        </svg>
+
+        <div className="space-y-1.5 max-w-md">
+          <h2 className="font-display text-lg font-bold text-[#E6F1FF]">
+            {this.props.sectionName} paused safely
+          </h2>
+          <p className="text-xs text-[#8A9BB8] leading-relaxed">
+            {info.summary} The rest of Velox is still working and your saved library, rules, and
+            presets were not affected.
+          </p>
+          <p className="text-[11px] text-[#6D80A1] leading-relaxed">{info.hint}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              this.setState({ hasError: false, errorMessage: '', showTechnical: false })
+            }
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:opacity-90 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry Section
+          </button>
+          {this.props.onGoHome && (
+            <button
+              type="button"
+              onClick={this.props.onGoHome}
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+            >
+              Return to Speed Lab
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reload App
+          </button>
+        </div>
+
+        {this.state.errorMessage && (
+          <div className="w-full max-w-md pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                this.setState((s) => ({ showTechnical: !s.showTechnical }))
+              }
+              className="text-[11px] font-medium text-[#8A9BB8] hover:text-[#E6F1FF] inline-flex items-center gap-1"
+            >
+              {this.state.showTechnical ? 'Hide details' : 'View technical details'}
+              {this.state.showTechnical ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+            {this.state.showTechnical && (
+              <div className="mt-2 rounded-lg bg-[#070910] border border-[#23304C] p-2.5 flex items-start justify-between gap-2 text-left">
+                <p className="text-[11px] font-mono-tabular text-[#C7D4EA] break-words flex-1">
+                  {this.state.errorMessage}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void this.handleCopy()}
+                  aria-label="Copy error details"
+                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[#151B2B] border border-[#293858] text-[#C7D4EA] hover:text-[#00F0FF] shrink-0"
+                >
+                  {this.state.copied ? (
+                    <Check className="w-3 h-3 text-[#00F0FF]" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+}

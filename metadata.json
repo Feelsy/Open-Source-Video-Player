@@ -1,0 +1,6 @@
+{
+  "name": "Velox",
+  "description": "Mobile-first ultra-speed video & pitch controller up to 20x with cross-browser overlay injection and smooth audio pitch correction.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

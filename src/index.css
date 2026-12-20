@@ -1,0 +1,742 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Chakra Petch', sans-serif;
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --vx-bg: #07080D;
+    --vx-surface: #0C0F18;
+    --vx-surface-deep: #07080E;
+    --vx-surface-raised: #121726;
+    --vx-border: #202C45;
+    --vx-border-soft: #2A3A5C;
+    --vx-text: #E8F3FF;
+    --vx-text-muted: #8A9BB8;
+    --vx-text-soft: #C7D4EA;
+    --vx-accent: #00F0FF;
+    --vx-accent-contrast: #06080D;
+    --vx-accent-soft: rgba(0, 240, 255, 0.11);
+    --vx-accent-border: rgba(0, 240, 255, 0.5);
+    --vx-magenta: #FF2A6D;
+    --vx-magenta-soft: rgba(255, 42, 109, 0.1);
+    --vx-magenta-border: rgba(255, 42, 109, 0.65);
+    --vx-yellow: #FCEE0A;
+    --vx-yellow-soft: rgba(252, 238, 10, 0.08);
+    --vx-green: #00FF88;
+    --vx-green-soft: rgba(0, 255, 136, 0.1);
+    --vx-grid-line: rgba(0, 240, 255, 0.02);
+    --vx-wash-left: rgba(0, 240, 255, 0.11);
+    --vx-wash-right: rgba(255, 42, 109, 0.09);
+    --vx-slider-track: #182034;
+    --vx-buffer-fill: rgba(138, 155, 184, 0.36);
+    --vx-glow-on: 1;
+  }
+
+  html[data-theme="eye-care-dark"] {
+    --vx-bg: #101218;
+    --vx-surface: #181C26;
+    --vx-surface-deep: #12151E;
+    --vx-surface-raised: #212736;
+    --vx-border: #2C3446;
+    --vx-border-soft: #374157;
+    --vx-text: #EAECEF;
+    --vx-text-muted: #9BA5B7;
+    --vx-text-soft: #CED5E0;
+    --vx-accent: #60A5FA;
+    --vx-accent-contrast: #09101D;
+    --vx-accent-soft: rgba(96, 165, 250, 0.14);
+    --vx-accent-border: rgba(96, 165, 250, 0.45);
+    --vx-magenta: #60A5FA;
+    --vx-yellow: #93C5FD;
+    --vx-green: #60A5FA;
+    --vx-grid-line: rgba(96, 165, 250, 0.015);
+    --vx-wash-left: transparent;
+    --vx-wash-right: transparent;
+    --vx-slider-track: #252C3D;
+    --vx-buffer-fill: rgba(155, 165, 183, 0.36);
+    --vx-glow-on: 0;
+  }
+
+  html[data-theme="amoled-oled"] {
+    --vx-bg: #000000;
+    --vx-surface: #0A0C12;
+    --vx-surface-deep: #040508;
+    --vx-surface-raised: #121622;
+    --vx-border: #1F2638;
+    --vx-border-soft: #2A334B;
+    --vx-text: #E5EDF8;
+    --vx-text-muted: #8B98B0;
+    --vx-text-soft: #C2CEE0;
+    --vx-accent: #38BDF8;
+    --vx-accent-contrast: #030A14;
+    --vx-accent-soft: rgba(56, 189, 248, 0.14);
+    --vx-accent-border: rgba(56, 189, 248, 0.45);
+    --vx-magenta: #38BDF8;
+    --vx-yellow: #7DD3FC;
+    --vx-green: #38BDF8;
+    --vx-grid-line: transparent;
+    --vx-wash-left: transparent;
+    --vx-wash-right: transparent;
+    --vx-slider-track: #151B2B;
+    --vx-buffer-fill: rgba(139, 152, 176, 0.38);
+    --vx-glow-on: 0;
+  }
+
+  html[data-theme="warm-amber"] {
+    --vx-bg: #13110F;
+    --vx-surface: #1C1916;
+    --vx-surface-deep: #151310;
+    --vx-surface-raised: #26221D;
+    --vx-border: #38312A;
+    --vx-border-soft: #473E35;
+    --vx-text: #F4EFE6;
+    --vx-text-muted: #AEA292;
+    --vx-text-soft: #DFD5C7;
+    --vx-accent: #F59E0B;
+    --vx-accent-contrast: #171004;
+    --vx-accent-soft: rgba(245, 158, 11, 0.14);
+    --vx-accent-border: rgba(245, 158, 11, 0.45);
+    --vx-magenta: #F59E0B;
+    --vx-yellow: #FBBF24;
+    --vx-green: #D97706;
+    --vx-grid-line: rgba(245, 158, 11, 0.015);
+    --vx-wash-left: transparent;
+    --vx-wash-right: transparent;
+    --vx-slider-track: #2D2720;
+    --vx-buffer-fill: rgba(174, 162, 146, 0.36);
+    --vx-glow-on: 0;
+  }
+
+  html[data-theme="forest-night"] {
+    --vx-bg: #070F0C;
+    --vx-surface: #0F1C17;
+    --vx-surface-deep: #09130F;
+    --vx-surface-raised: #162922;
+    --vx-border: #233D33;
+    --vx-border-soft: #2D4E41;
+    --vx-text: #E4F2EC;
+    --vx-text-muted: #8EB0A2;
+    --vx-text-soft: #C2DBD0;
+    --vx-accent: #34D399;
+    --vx-accent-contrast: #03150E;
+    --vx-accent-soft: rgba(52, 211, 153, 0.14);
+    --vx-accent-border: rgba(52, 211, 153, 0.45);
+    --vx-magenta: #34D399;
+    --vx-yellow: #6EE7B7;
+    --vx-green: #10B981;
+    --vx-grid-line: rgba(52, 211, 153, 0.02);
+    --vx-wash-left: transparent;
+    --vx-wash-right: transparent;
+    --vx-slider-track: #173026;
+    --vx-buffer-fill: rgba(142, 176, 162, 0.36);
+    --vx-glow-on: 0;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--vx-bg);
+    color: var(--vx-text);
+    color-scheme: dark;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  html[data-eye-comfort="true"] body {
+    filter: sepia(0.08) brightness(0.92) contrast(0.96);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    background-color: var(--vx-bg);
+    background-image:
+      radial-gradient(ellipse 56% 42% at 14% 20%, var(--vx-wash-left), transparent 72%),
+      radial-gradient(ellipse 52% 40% at 88% 18%, var(--vx-wash-right), transparent 72%),
+      linear-gradient(to bottom, var(--vx-grid-line) 1px, transparent 1px),
+      linear-gradient(to right, var(--vx-grid-line) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+    background-attachment: fixed, fixed, scroll, scroll;
+  }
+}
+
+/* Global theme token mapping across Velox dark palettes */
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\]\/90,
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\]\/95 {
+  background-color: var(--vx-bg) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#0D111C\] {
+  background-color: var(--vx-surface) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#070910\] {
+  background-color: var(--vx-surface-deep) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#151B2B\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#101626\] {
+  background-color: var(--vx-surface-raised) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#23304C\] {
+  border-color: var(--vx-border) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#293858\] {
+  border-color: var(--vx-border-soft) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .text-\[\#E6F1FF\] {
+  color: var(--vx-text) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .text-\[\#8A9BB8\] {
+  color: var(--vx-text-muted) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .text-\[\#C7D4EA\] {
+  color: var(--vx-text-soft) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .text-\[\#00F0FF\] {
+  color: var(--vx-accent) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\] {
+  background-color: var(--vx-accent) !important;
+  color: var(--vx-accent-contrast) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/10,
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/15 {
+  background-color: var(--vx-accent-soft) !important;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\],
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/40,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/45,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/50 {
+  border-color: var(--vx-accent-border) !important;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   CyberCore Design Primitives (reference-inspired, balanced glow)
+   ============================================================ */
+
+/* Subtle dual-tone radial atmosphere inside the root shell */
+.vx-app-shell {
+  background:
+    radial-gradient(ellipse 52% 38% at 10% 14%, var(--vx-wash-left), transparent 72%),
+    radial-gradient(ellipse 48% 36% at 92% 16%, var(--vx-wash-right), transparent 72%),
+    var(--vx-bg);
+}
+
+/* Chamfered bevel silhouettes that preserve unbroken solid & dashed borders */
+.vx-chamfer-sm {
+  border-radius: 2px 9px 2px 9px;
+}
+
+.vx-chamfer-md {
+  border-radius: 4px 12px 4px 12px;
+}
+
+/* Corner-bracketed deck panels (overflow-visible so menus & tooltips never clip!) */
+.vx-panel,
+html:not([data-theme]) .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\],
+html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\] {
+  position: relative;
+  border-radius: 4px 12px 4px 12px;
+  background-color: var(--vx-surface);
+  border-color: rgba(42, 58, 92, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 8px 28px rgba(0, 0, 0, 0.32);
+}
+
+.vx-panel::before,
+.vx-panel::after,
+html:not([data-theme]) .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::before,
+html:not([data-theme]) .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::after,
+html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::before,
+html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vx-panel::before,
+html:not([data-theme]) .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::before,
+html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--vx-accent);
+  border-left: 2px solid var(--vx-accent);
+  border-top-left-radius: 3px;
+}
+
+.vx-panel::after,
+html:not([data-theme]) .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::after,
+html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,255\,0\.05\)\]::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--vx-accent);
+  border-right: 2px solid var(--vx-accent);
+  border-bottom-right-radius: 3px;
+}
+
+/* Four-color CyberCore stat card bracket variants */
+.vx-stat-card {
+  position: relative;
+  border-radius: 4px 10px 4px 10px;
+  background-color: var(--vx-surface);
+  border: 1px solid rgba(42, 58, 92, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease;
+}
+
+.vx-stat-card::before,
+.vx-stat-card::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.vx-stat-card::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--vx-bracket-color, var(--vx-accent));
+  border-left: 2px solid var(--vx-bracket-color, var(--vx-accent));
+  border-top-left-radius: 3px;
+}
+
+.vx-stat-card::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--vx-bracket-color, var(--vx-accent));
+  border-right: 2px solid var(--vx-bracket-color, var(--vx-accent));
+  border-bottom-right-radius: 3px;
+}
+
+.vx-stat-cyan {
+  --vx-bracket-color: var(--vx-accent);
+}
+.vx-stat-magenta {
+  --vx-bracket-color: var(--vx-magenta);
+}
+.vx-stat-yellow {
+  --vx-bracket-color: var(--vx-yellow);
+}
+.vx-stat-green {
+  --vx-bracket-color: var(--vx-green);
+}
+
+/* Balanced video-comfort neon text halos (suppressed automatically on low-glare themes) */
+html:not([data-theme]) .vx-glow-cyan,
+html[data-theme="cyber-dark"] .vx-glow-cyan {
+  color: var(--vx-accent);
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.42);
+}
+
+html:not([data-theme]) .vx-glow-magenta,
+html[data-theme="cyber-dark"] .vx-glow-magenta {
+  color: var(--vx-magenta);
+  text-shadow: 0 0 12px rgba(255, 42, 109, 0.42);
+}
+
+html:not([data-theme]) .vx-glow-yellow,
+html[data-theme="cyber-dark"] .vx-glow-yellow {
+  color: var(--vx-yellow);
+  text-shadow: 0 0 12px rgba(252, 238, 10, 0.36);
+}
+
+html:not([data-theme]) .vx-glow-green,
+html[data-theme="cyber-dark"] .vx-glow-green {
+  color: var(--vx-green);
+  text-shadow: 0 0 12px rgba(0, 255, 136, 0.38);
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-glow-cyan,
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-glow-magenta,
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-glow-yellow,
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-glow-green {
+  color: var(--vx-accent);
+  text-shadow: none;
+}
+
+/* CyberCore Action Buttons */
+.vx-btn-cyber {
+  border-radius: 3px 8px 3px 8px;
+  background-color: var(--vx-accent-soft);
+  border: 1.5px solid var(--vx-accent);
+  color: var(--vx-accent);
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.16);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.vx-btn-cyber:hover:not(:disabled) {
+  background-color: var(--vx-accent);
+  color: var(--vx-accent-contrast);
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.32);
+}
+
+.vx-btn-dashed {
+  border-radius: 3px 8px 3px 8px;
+  background-color: var(--vx-magenta-soft);
+  border: 1.5px dashed var(--vx-magenta-border);
+  color: #FF6B9A;
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.vx-btn-dashed:hover:not(:disabled) {
+  background-color: rgba(255, 42, 109, 0.2);
+  border-color: var(--vx-magenta);
+  color: #FFE3EC;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-btn-cyber {
+  box-shadow: none;
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-btn-dashed {
+  background-color: var(--vx-surface-raised);
+  border: 1px dashed var(--vx-border-soft);
+  color: var(--vx-text-soft);
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-btn-dashed:hover:not(:disabled) {
+  border-color: var(--vx-accent-border);
+  color: var(--vx-text);
+}
+
+.vx-btn-green {
+  border-radius: 2px 6px 2px 6px;
+  background-color: var(--vx-green-soft);
+  border: 1px solid rgba(0, 255, 136, 0.6);
+  color: var(--vx-green);
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  box-shadow: 0 0 10px rgba(0, 255, 136, 0.14);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.vx-btn-green:hover:not(:disabled) {
+  background-color: var(--vx-green);
+  color: #04140B;
+  box-shadow: 0 0 14px rgba(0, 255, 136, 0.32);
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-btn-green {
+  background-color: var(--vx-accent-soft);
+  border-color: var(--vx-accent-border);
+  color: var(--vx-accent);
+  box-shadow: none;
+}
+
+/* Active header nav link underline halo */
+html:not([data-theme]) .vx-nav-active,
+html[data-theme="cyber-dark"] .vx-nav-active {
+  text-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
+  box-shadow: inset 0 -2px 0 var(--vx-accent), 0 6px 14px -8px rgba(0, 240, 255, 0.55);
+}
+
+/* Subtle CRT scanline sheen for media deck panels */
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.025) 0px,
+    rgba(255, 255, 255, 0.025) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/* Retro cyberdeck range slider optimized for 44px touch ergonomics */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].studio-slider:focus {
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--vx-slider-track);
+  border: 1px solid var(--vx-accent-border);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--vx-accent);
+  border: 2px solid var(--vx-bg);
+  margin-top: -9px;
+  box-shadow: 0 0 10px var(--vx-accent-soft);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb:active {
+  transform: scale(1.12);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--vx-slider-track);
+  border: 1px solid var(--vx-accent-border);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--vx-accent);
+  border: 2px solid var(--vx-bg);
+  box-shadow: 0 0 10px var(--vx-accent-soft);
+}
+
+/* Layered playback progress bar: base track + pre-loaded buffer + theme accent fill + hover cursor line */
+.velox-progress-track {
+  background: var(--vx-slider-track);
+  border: 1px solid var(--vx-accent-border);
+}
+
+.velox-progress-buffer {
+  background-color: var(--vx-buffer-fill);
+}
+
+.velox-progress-fill {
+  background-color: var(--vx-accent);
+  box-shadow: 0 0 10px var(--vx-accent-soft);
+}
+
+.velox-progress-cursor-line {
+  background-color: var(--vx-text);
+  box-shadow: 0 0 8px var(--vx-accent-border);
+}
+
+input[type="range"].studio-progress-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input[type="range"].studio-progress-slider:focus {
+  outline: none;
+}
+
+input[type="range"].studio-progress-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--vx-accent-soft), 0 0 10px var(--vx-accent-border);
+}
+
+input[type="range"].studio-progress-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: transparent;
+  border: none;
+}
+
+input[type="range"].studio-progress-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--vx-accent);
+  border: 2px solid var(--vx-bg);
+  margin-top: -6px;
+  box-shadow: 0 0 10px var(--vx-accent-soft);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+input[type="range"].studio-progress-slider::-webkit-slider-thumb:active {
+  transform: scale(1.16);
+}
+
+input[type="range"].studio-progress-slider::-moz-range-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: transparent;
+  border: none;
+}
+
+input[type="range"].studio-progress-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--vx-accent);
+  border: 2px solid var(--vx-bg);
+  box-shadow: 0 0 10px var(--vx-accent-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.vx-tip {
+  position: relative;
+}
+
+.vx-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translate(-50%, 3px);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--vx-surface-raised);
+  border: 1px solid var(--vx-border-soft);
+  color: var(--vx-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 90;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.62);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.vx-tip:hover::after,
+.vx-tip:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.vx-tip-start::after {
+  left: 0;
+  transform: translate(0, 3px);
+}
+
+.vx-tip-start:hover::after,
+.vx-tip-start:focus-visible::after {
+  transform: translate(0, 0);
+}
+
+.vx-tip-end::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, 3px);
+}
+
+.vx-tip-end:hover::after,
+.vx-tip-end:focus-visible::after {
+  transform: translate(0, 0);
+}
+
+.vx-tip-below::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+  transform: translate(-50%, -3px);
+}
+
+.vx-tip-below:hover::after,
+.vx-tip-below:focus-visible::after {
+  transform: translate(-50%, 0);
+}
+
+.vx-tip-below.vx-tip-end::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, -3px);
+}
+
+.vx-tip-below.vx-tip-end:hover::after,
+.vx-tip-below.vx-tip-end:focus-visible::after {
+  transform: translate(0, 0);
+}
+
+@media (hover: none) {
+  .vx-tip::after {
+    display: none;
+  }
+}
+
+.vx-hud-bottom-scrim {
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 0.65) 55%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  will-change: opacity, transform;
+  padding-left: max(0.625rem, env(safe-area-inset-left));
+  padding-right: max(0.625rem, env(safe-area-inset-right));
+}
+
+.vx-hud-top-scrim {
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.82) 0%,
+    rgba(0, 0, 0, 0.38) 60%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  will-change: opacity, transform;
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Safari / WebKit backdrop blur compatibility */
+.backdrop-blur-md {
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.backdrop-blur-sm {
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* Crisp hardware-accelerated video surface */
+.vx-video-clarity {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}

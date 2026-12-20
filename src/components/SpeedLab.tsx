@@ -1,0 +1,6867 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  Activity,
+  AudioWaveform,
+  Camera,
+  Cast,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPaste,
+  Copy,
+  Download,
+  EyeOff,
+  Film,
+  FolderOpen,
+  HardDriveDownload,
+  Headphones,
+  ImagePlus,
+  Link2,
+  Loader2,
+  Maximize,
+  Maximize2,
+  MessageSquare,
+  Minimize,
+  Minus,
+  Monitor,
+  Pause,
+  PenTool,
+  PictureInPicture2,
+  Play,
+  Plus,
+  Radio,
+  Repeat,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+  Search,
+  Settings,
+  Share2,
+  SkipBack,
+  SkipForward,
+  Sliders,
+  SlidersHorizontal,
+  Sparkles,
+  Tv,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  AdBlockConfig,
+  AdBlockStats,
+  BookmarkCollection,
+  LinkPreviewData,
+  LocalShareBundle,
+  OfflineVideoRecord,
+  PitchMode,
+  QueueItem,
+  RecommendedVideoItem,
+  SavedVideoClip,
+  ShortcutActionId,
+  SpeedPreset,
+  SponsorCategory,
+  SponsorSegment,
+  UpNextVideoItem,
+  VeloxAppSettings,
+  VideoChapter,
+  VideoDetailsMetadata,
+  VideoQualityTier,
+  WatchHistoryEntry,
+  WatchHistorySourceKind,
+  YouTubeChannelProfile,
+  YouTubePlaylistSummary,
+  YouTubeRatingValue,
+  YouTubeVideoEngagement,
+} from '../types';
+import {
+  AudioDSPChain,
+  applyPitchPreservation,
+  attachAudioDSP,
+  createSpeechCadenceWavUrl,
+  detectBrowserMaxPlaybackRate,
+  tickLoudnessNormalizer,
+  updateDSPProfile,
+  updateLoudnessNormalization,
+  updateMonoAudio,
+  updateVolumeBoost,
+} from '../utils/speedEngine';
+import {
+  assessAiContentLikelihood,
+  normalizeChannelKey,
+  shouldHideAiItem,
+} from '../utils/aiContentDetector';
+import {
+  getBufferingPresetSpec,
+  getHlsBufferSettings,
+  resolveEffectiveStreamQuality,
+} from '../utils/bufferingPresets';
+import {
+  isEditableEventTarget,
+  matchShortcutAction,
+} from '../utils/keyboardShortcuts';
+import {
+  fetchLinkPreview,
+  getInstantFallbackPreview,
+} from '../utils/linkPreview';
+import { mountVeloxPreviewHud } from '../utils/crossBrowserPayloads';
+import {
+  addFullscreenChangeListener,
+  buildAspectCropClipPath,
+  buildVideoClarityFilter,
+  clampSeekTarget,
+  DEFAULT_DVR_RANGE,
+  DvrRangeState,
+  exitAnyFullscreen,
+  formatBehindLive,
+  getEmbedLiveDvrRange,
+  getFullscreenElement,
+  getMediaDvrRange,
+  requestElementFullscreen,
+  seekMediaElement,
+} from '../utils/platformCompat';
+import {
+  AdBlockConfigSchema,
+  AdBlockStatsSchema,
+  BookmarkCollectionsArraySchema,
+  loadValidatedStorage,
+  QueueItemsArraySchema,
+  RecentLinksArraySchema,
+  safeSetStorageItem,
+  VideoQualityTierValueSchema,
+} from '../utils/runtimeValidation';
+import {
+  buildDuckDuckGoVideoSearchUrl,
+  isLikelySearchQuery,
+  parseVideoLink,
+} from '../utils/videoLinkParser';
+import { parseBookmarkOrLinkBatch } from '../utils/queueParser';
+import {
+  createAdFilteringHlsLoader,
+  DEFAULT_ADBLOCK_CONFIG,
+} from '../utils/adBlocker';
+import {
+  fetchSponsorSegments,
+  getSponsorCategoryMeta,
+} from '../utils/sponsorBlock';
+import {
+  findClosestHlsLevelIndex,
+  formatHeightLabel,
+  VIDEO_QUALITY_OPTIONS,
+} from '../utils/videoQuality';
+import {
+  buildHistoryEntryId,
+  formatClockSec,
+  getHistoryThumbnail,
+  resolveResumePosition,
+  upsertWatchHistoryEntry,
+} from '../utils/appWatchHistory';
+import {
+  dataUrlToBlob,
+  fetchServerShareCode,
+  loadLocalShareInbox,
+  saveLocalShareInbox,
+} from '../utils/localShare';
+import {
+  SAMPLE_REFERENCE_CHAPTERS,
+  fetchYouTubeVideoChapters,
+  normalizeChapterBounds,
+} from '../utils/videoChapters';
+import {
+  OFFLINE_AUTONEXT_KEY,
+  deleteOfflineVideo,
+  downloadRemoteMediaToBlob,
+  getOfflineVideoBlob,
+  saveOfflineVideoBlob,
+  suggestDownloadFilename,
+  triggerDeviceFileDownload,
+  updateOfflineVideoPosition,
+} from '../utils/offlineVault';
+import {
+  clearCachedYouTubeToken,
+  fetchMyYouTubeChannel,
+  fetchMyYouTubePlaylists,
+  fetchYouTubeUpNextFeed,
+  fetchYouTubeVideoEngagement,
+  initYouTubeAuth,
+  rateYouTubeVideo,
+  signInWithYouTube,
+  signOutYouTube,
+  YouTubeAuthExpiredError,
+} from '../utils/youtubeAuth';
+import {
+  CapturedScreenshot,
+  ScreenshotCorsError,
+  captureDisplayFramePng,
+  captureElementFramePng,
+  formatScreenshotFilename,
+} from '../utils/screenshotCapture';
+import { listSavedClips } from '../utils/videoClipper';
+import {
+  BatterySnapshot,
+  computeThreadPoolPlan,
+  probeBatterySnapshot,
+} from '../utils/threadPoolScaler';
+import { AmbilightBackdrop } from './AmbilightBackdrop';
+import { CastToTvModal } from './CastToTvModal';
+import { EmbedPlayer } from './EmbedPlayer';
+import { FloatingMiniPlayer } from './FloatingMiniPlayer';
+import {
+  FullscreenAnnotationOverlay,
+  TempOverlayImage,
+} from './FullscreenAnnotationOverlay';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { LinkQueueSpot } from './LinkQueueSpot';
+import { LiveChatPanel } from './LiveChatPanel';
+import { OfflineLibraryPanel } from './OfflineLibraryPanel';
+import {
+  AudioOnlyDeck,
+  AutoplayCountdownOverlay,
+  EndedRecommendationsOverlay,
+  EndScreenAnnotationsOverlay,
+  UpNextOutroCard,
+} from './PlayerOverlays';
+import { PlayerSettingsMenu } from './PlayerSettingsMenu';
+import { ScrubberPreview, ScrubberPreviewState } from './ScrubberPreview';
+import { ShaderCanvasOverlay } from './ShaderCanvasOverlay';
+import { ShareVideoModal } from './ShareVideoModal';
+import { SponsorBlockPanel } from './SponsorBlockPanel';
+import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
+import { StatsForNerdsOverlay } from './StatsForNerdsOverlay';
+import { TimestampNotesPanel } from './TimestampNotesPanel';
+import { UpNextFeedPanel } from './UpNextFeedPanel';
+import { VideoChaptersPanel } from './VideoChaptersPanel';
+import { VideoClipperPanel } from './VideoClipperPanel';
+import { VideoDetailsPanel } from './VideoDetailsPanel';
+import {
+  buildVideoTransformCss,
+  DEFAULT_VIDEO_TRANSFORM,
+  isDefaultVideoTransform,
+  VideoTransformState,
+} from './VideoTransformPanel';
+import { YouTubeRatingBar } from './YouTubeRatingBar';
+import { YouTubeSyncPanel } from './YouTubeSyncPanel';
+
+interface SpeedLabProps {
+  isActiveTab?: boolean;
+  presets: SpeedPreset[];
+  onSavePreset: (speed: number) => void;
+  onDeletePreset: (id: string) => void;
+  onRestoreDefaultPresets?: () => void;
+  onApplyPresetBundle?: (bundle: SpeedPreset[]) => void;
+  onOpenBridge: () => void;
+  onOpenSettings: () => void;
+  autoPictureInPicture: boolean;
+  onToggleAutoPictureInPicture: () => void;
+  autoNext: boolean;
+  onToggleAutoNext: () => void;
+  appSettings: VeloxAppSettings;
+  onUpdateAppSettings: React.Dispatch<React.SetStateAction<VeloxAppSettings>>;
+  offlineRecords: OfflineVideoRecord[];
+  offlineQueue: string[];
+  onSetOfflineQueue: React.Dispatch<React.SetStateAction<string[]>>;
+  onRefreshOfflineRecords: () => Promise<void>;
+  onUpdateAppHistory: React.Dispatch<React.SetStateAction<WatchHistoryEntry[]>>;
+  appHistory: WatchHistoryEntry[];
+  recordAppHistory: boolean;
+  activeHistoryId: string | null;
+  onSetActiveHistoryId: (id: string | null) => void;
+  historyPlayRequest: { entry: WatchHistoryEntry; resumeFromSaved: boolean; nonce: number } | null;
+  historyQueueRequest: { entry: WatchHistoryEntry; nonce: number } | null;
+  historyFileRequest: { file: File; nonce: number } | null;
+}
+
+type MediaSourceType = 'sample' | 'file' | 'url' | 'hls' | 'youtube' | 'vimeo' | 'twitch';
+
+interface RecentLink {
+  url: string;
+  label: string;
+}
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00.0';
+  const mins = Math.floor(sec / 60);
+  const secs = sec % 60;
+  return `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
+}
+
+export const SpeedLab: React.FC<SpeedLabProps> = ({
+  isActiveTab = true,
+  presets,
+  onSavePreset,
+  onDeletePreset,
+  onRestoreDefaultPresets,
+  onApplyPresetBundle,
+  onOpenBridge,
+  onOpenSettings,
+  autoPictureInPicture,
+  onToggleAutoPictureInPicture,
+  autoNext,
+  onToggleAutoNext,
+  appSettings,
+  onUpdateAppSettings,
+  offlineRecords,
+  offlineQueue,
+  onSetOfflineQueue,
+  onRefreshOfflineRecords,
+  onUpdateAppHistory,
+  appHistory,
+  recordAppHistory,
+  activeHistoryId,
+  onSetActiveHistoryId,
+  historyPlayRequest,
+  historyQueueRequest,
+  historyFileRequest,
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const samplePipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const samplePipStreamRef = useRef<MediaStream | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dspRef = useRef<AudioDSPChain | null>(null);
+  const dspMediaElRef = useRef<HTMLMediaElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [sourceType, setSourceType] = useState<MediaSourceType>('sample');
+  const [sampleUrl, setSampleUrl] = useState<string>('');
+  const [customUrlInput, setCustomUrlInput] = useState<string>('');
+  const [activeMediaUrl, setActiveMediaUrl] = useState<string>('');
+  const [embedVideoId, setEmbedVideoId] = useState<string>('');
+  const [sourceLabel, setSourceLabel] = useState<string>('Reference Speech Cadence');
+  const [urlError, setUrlError] = useState<string>('');
+  const [isResolvingLink, setIsResolvingLink] = useState<boolean>(false);
+  const [recentLinks, setRecentLinks] = useState<RecentLink[]>(() =>
+    loadValidatedStorage('velox_recent_links', RecentLinksArraySchema, [])
+  );
+  const [queue, setQueue] = useState<QueueItem[]>(() =>
+    loadValidatedStorage('velox_queue', QueueItemsArraySchema, [])
+  );
+  const [collections, setCollections] = useState<BookmarkCollection[]>(() =>
+    loadValidatedStorage('velox_collections', BookmarkCollectionsArraySchema, [])
+  );
+  const [chapters, setChapters] = useState<VideoChapter[]>(SAMPLE_REFERENCE_CHAPTERS);
+  const [chaptersLoading, setChaptersLoading] = useState<boolean>(false);
+  const [chaptersAutoGenerated, setChaptersAutoGenerated] = useState<boolean>(false);
+  const [activeLoopChapterId, setActiveLoopChapterId] = useState<string | null>(null);
+
+  const [castModalOpen, setCastModalOpen] = useState<boolean>(false);
+  const [tvModeActive, setTvModeActive] = useState<boolean>(false);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [shareInbox, setShareInbox] = useState<LocalShareBundle[]>(() => loadLocalShareInbox());
+  const [proxyAudioEnabled, setProxyAudioEnabled] = useState<boolean>(false);
+  const [videoDetails, setVideoDetails] = useState<VideoDetailsMetadata | null>(null);
+  const [videoDetailsLoading, setVideoDetailsLoading] = useState<boolean>(false);
+  const [videoDetailsError, setVideoDetailsError] = useState<string>('');
+  const [resumedNotice, setResumedNotice] = useState<{ sec: number; title: string } | null>(null);
+  const [hasEnded, setHasEnded] = useState<boolean>(false);
+  const hasEndedRef = useRef<boolean>(false);
+  hasEndedRef.current = hasEnded;
+  const replayGuardUntilRef = useRef<number>(0);
+  const clipReplayEndRef = useRef<number | null>(null);
+  const [activeClipRange, setActiveClipRange] = useState<{
+    start: number;
+    end: number;
+    isClipping: boolean;
+  } | null>(null);
+  const [autoplayCountdown, setAutoplayCountdown] = useState<number | null>(null);
+  const [autoplayCancelled, setAutoplayCancelled] = useState<boolean>(false);
+  const [upNextDismissedFor, setUpNextDismissedFor] = useState<string>('');
+  const [forceEndScreenPreview, setForceEndScreenPreview] = useState<boolean>(false);
+  const [privateMode, setPrivateMode] = useState<boolean>(false);
+  const [videoTransform, setVideoTransform] = useState<VideoTransformState>(
+    DEFAULT_VIDEO_TRANSFORM
+  );
+  const [isPanningVideo, setIsPanningVideo] = useState<boolean>(false);
+  const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState<boolean>(false);
+  const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const [hudInteracting, setHudInteracting] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [drawMode, setDrawMode] = useState<boolean>(false);
+  const [overlayImage, setOverlayImage] = useState<TempOverlayImage | null>(null);
+  const overlayImageInputRef = useRef<HTMLInputElement | null>(null);
+  const overlayGifInputRef = useRef<HTMLInputElement | null>(null);
+  const [showStatsOverlay, setShowStatsOverlay] = useState<boolean>(false);
+  const [showMiniPlayer, setShowMiniPlayer] = useState<boolean>(false);
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(false);
+  const [isTabThrottled, setIsTabThrottled] = useState<boolean>(false);
+  const [batterySnapshot, setBatterySnapshot] = useState<BatterySnapshot>({
+    supported: false,
+    level: null,
+    charging: null,
+  });
+  const [customShaderSource, setCustomShaderSource] = useState<string>('');
+  const [customShaderEnabled, setCustomShaderEnabled] = useState<boolean>(false);
+  const [customShaderError, setCustomShaderError] = useState<string>('');
+  const repeatVideoRef = useRef<boolean>(appSettings.repeatVideoEnabled);
+  repeatVideoRef.current = appSettings.repeatVideoEnabled;
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
+  const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
+  const [scrubPreviewTime, setScrubPreviewTime] = useState<number | null>(null);
+  const [dvrRange, setDvrRange] = useState<DvrRangeState>(DEFAULT_DVR_RANGE);
+  const [showLiveChat, setShowLiveChat] = useState<boolean>(false);
+  const [liveViewerText, setLiveViewerText] = useState<string>('');
+  const [liveChatDetectedLive, setLiveChatDetectedLive] = useState<boolean>(false);
+  const [liveChatHasData, setLiveChatHasData] = useState<boolean>(false);
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const controlsHideTimerRef = useRef<number | null>(null);
+  const isScrubbingRef = useRef<boolean>(false);
+  isScrubbingRef.current = isScrubbing;
+  const isLiveStreamRef = useRef<boolean>(false);
+  const lastTimeEmitRef = useRef<number>(0);
+  const scrubRafRef = useRef<number | null>(null);
+  const pendingScrubValRef = useRef<number | null>(null);
+  const hlsRecoveryCountRef = useRef<{ network: number; media: number }>({
+    network: 0,
+    media: 0,
+  });
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const appHistoryRef = useRef<WatchHistoryEntry[]>(appHistory);
+  appHistoryRef.current = appHistory;
+
+  const [activeOfflineId, setActiveOfflineId] = useState<string | null>(null);
+  const [offlineAutoAdvance, setOfflineAutoAdvance] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(OFFLINE_AUTONEXT_KEY);
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [isDownloadingOffline, setIsDownloadingOffline] = useState<boolean>(false);
+  const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
+  const [downloadReceivedMb, setDownloadReceivedMb] = useState<number>(0);
+  const [downloadError, setDownloadError] = useState<string>('');
+
+  const [activeQueueId, setActiveQueueId] = useState<string | null>(null);
+  const [activeOriginalUrl, setActiveOriginalUrl] = useState<string>('');
+  const [registerWatchHistory, setRegisterWatchHistory] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('velox_yt_register_history');
+      return saved ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [videoQuality, setVideoQuality] = useState<VideoQualityTier>(() => {
+    try {
+      const saved = localStorage.getItem('velox_video_quality');
+      const parsed = VideoQualityTierValueSchema.safeParse(saved);
+      return parsed.success ? parsed.data : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [activeQualityLabel, setActiveQualityLabel] = useState<string>('');
+  const [availableQualityLabels, setAvailableQualityLabels] = useState<string[]>([]);
+  const [nativeDimensions, setNativeDimensions] = useState<{ width: number; height: number } | null>(
+    null
+  );
+  const effectiveVideoQuality = resolveEffectiveStreamQuality(
+    videoQuality,
+    appSettings.dataSaverEnabled,
+    appSettings.dataSaverMaxQuality
+  );
+  const effectiveBufferingSpec = getBufferingPresetSpec(
+    appSettings.bufferingPreset,
+    appSettings.dataSaverEnabled
+  );
+  const effectiveAnimatedThumbnails =
+    appSettings.animatedThumbnails && !appSettings.dataSaverEnabled;
+
+  const videoQualityRef = useRef<VideoQualityTier>(effectiveVideoQuality);
+  videoQualityRef.current = effectiveVideoQuality;
+  const [urlPreview, setUrlPreview] = useState<LinkPreviewData | null>(null);
+  const [isLoadingUrlPreview, setIsLoadingUrlPreview] = useState<boolean>(false);
+  const [previewDismissedFor, setPreviewDismissedFor] = useState<string>('');
+  const [loopEnabled, setLoopEnabled] = useState<boolean>(false);
+  const [loopStart, setLoopStart] = useState<number>(0);
+  const [loopEnd, setLoopEnd] = useState<number>(24);
+  const loopResetPendingRef = useRef<boolean>(false);
+  const loopConfigRef = useRef({ enabled: loopEnabled, start: loopStart, end: loopEnd });
+  loopConfigRef.current = { enabled: loopEnabled, start: loopStart, end: loopEnd };
+
+  const [speed, setSpeed] = useState<number>(2.0);
+  const [pitchMode, setPitchMode] = useState<PitchMode>('vocal-boost');
+  const [clarityBoost, setClarityBoost] = useState<number>(70);
+  const [volumeBoost, setVolumeBoost] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('velox_volume_boost');
+      const parsed = saved ? Number(saved) : 100;
+      return Number.isFinite(parsed) ? Math.max(0, Math.min(400, parsed)) : 100;
+    } catch {
+      return 100;
+    }
+  });
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(24);
+  const [bufferedRanges, setBufferedRanges] = useState<Array<{ start: number; end: number }>>([]);
+  const updateBufferedRangesIfChanged = useCallback(
+    (nextRanges: Array<{ start: number; end: number }>) => {
+      setBufferedRanges((prev) => {
+        if (prev.length === nextRanges.length) {
+          let identical = true;
+          for (let i = 0; i < prev.length; i++) {
+            if (
+              Math.abs(prev[i].start - nextRanges[i].start) > 0.05 ||
+              Math.abs(prev[i].end - nextRanges[i].end) > 0.05
+            ) {
+              identical = false;
+              break;
+            }
+          }
+          if (identical) return prev;
+        }
+        return nextRanges;
+      });
+    },
+    []
+  );
+  const syncBufferedFromMedia = useCallback(
+    (media: HTMLMediaElement | null) => {
+      if (!media || !media.buffered) {
+        updateBufferedRangesIfChanged([]);
+        return;
+      }
+      const next: Array<{ start: number; end: number }> = [];
+      for (let i = 0; i < media.buffered.length; i++) {
+        const start = media.buffered.start(i);
+        const end = media.buffered.end(i);
+        if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+          next.push({ start, end });
+        }
+      }
+      updateBufferedRangesIfChanged(next);
+      if (isLiveStreamRef.current) {
+        const nextDvr = getMediaDvrRange(media, media.currentTime || 0, true);
+        setDvrRange((prev) => {
+          if (
+            prev.isLive === nextDvr.isLive &&
+            prev.isSeekable === nextDvr.isSeekable &&
+            prev.atLiveEdge === nextDvr.atLiveEdge &&
+            Math.abs(prev.start - nextDvr.start) < 0.5 &&
+            Math.abs(prev.end - nextDvr.end) < 0.5 &&
+            Math.abs(prev.behindLiveSec - nextDvr.behindLiveSec) < 0.5
+          ) {
+            return prev;
+          }
+          return nextDvr;
+        });
+      }
+    },
+    [updateBufferedRangesIfChanged]
+  );
+  const [seekToRequest, setSeekToRequest] = useState<number | null>(null);
+  const seekRequestSeqRef = useRef<number>(0);
+  const [seekRequestSeq, setSeekRequestSeq] = useState<number>(0);
+  const issueEmbedSeek = useCallback((targetSec: number) => {
+    seekRequestSeqRef.current += 1;
+    setSeekToRequest(targetSec);
+    setSeekRequestSeq(seekRequestSeqRef.current);
+  }, []);
+  const [scrubberPreview, setScrubberPreview] = useState<ScrubberPreviewState | null>(null);
+  const [browserMaxRate, setBrowserMaxRate] = useState<number>(16);
+  const [dspActive, setDspActive] = useState<boolean>(false);
+  const [hudNotice, setHudNotice] = useState<string>('');
+  const [capturedShot, setCapturedShot] = useState<CapturedScreenshot | null>(null);
+  const [screenshotError, setScreenshotError] = useState<string>('');
+  const [screenshotNeedsTabCapture, setScreenshotNeedsTabCapture] = useState<boolean>(false);
+  const [isCapturingTabFrame, setIsCapturingTabFrame] = useState<boolean>(false);
+  const [screenshotCopied, setScreenshotCopied] = useState<boolean>(false);
+  const [savedClips, setSavedClips] = useState<SavedVideoClip[]>([]);
+  const clipperSectionRef = useRef<HTMLDivElement | null>(null);
+  const refreshSavedClips = useCallback(async () => {
+    const list = await listSavedClips();
+    setSavedClips(list);
+  }, []);
+  useEffect(() => {
+    void refreshSavedClips();
+  }, [refreshSavedClips]);
+  const [isPipActive, setIsPipActive] = useState<boolean>(false);
+  const [pipNotice, setPipNotice] = useState<string>('');
+  const [showAdShieldPanel, setShowAdShieldPanel] = useState<boolean>(false);
+  const [adBlockConfig, setAdBlockConfig] = useState<AdBlockConfig>(() =>
+    loadValidatedStorage('velox_adblock_config', AdBlockConfigSchema, DEFAULT_ADBLOCK_CONFIG)
+  );
+  const [adBlockStats, setAdBlockStats] = useState<AdBlockStats>(() =>
+    loadValidatedStorage('velox_adblock_stats', AdBlockStatsSchema, {
+      segmentsSkipped: 0,
+      timeSavedSec: 0,
+      trackersStripped: 0,
+      adsBlocked: 0,
+    })
+  );
+  const [sponsorSegments, setSponsorSegments] = useState<SponsorSegment[]>([]);
+  const [isLoadingSponsorSegments, setIsLoadingSponsorSegments] = useState<boolean>(false);
+  const [sponsorSegmentsError, setSponsorSegmentsError] = useState<string>('');
+  const [ignoredSponsorUuids, setIgnoredSponsorUuids] = useState<string[]>([]);
+  const [lastSkippedNotice, setLastSkippedNotice] = useState<SponsorSegment | null>(null);
+
+  // Shared YouTube Account + Up Next Feed state
+  const [ytCheckingAuth, setYtCheckingAuth] = useState<boolean>(true);
+  const [ytNeedsAuth, setYtNeedsAuth] = useState<boolean>(true);
+  const [ytAccessToken, setYtAccessToken] = useState<string | null>(null);
+  const [ytIsSigningIn, setYtIsSigningIn] = useState<boolean>(false);
+  const [ytChannel, setYtChannel] = useState<YouTubeChannelProfile | null>(null);
+  const [ytPlaylists, setYtPlaylists] = useState<YouTubePlaylistSummary[]>([]);
+  const [ytLoadingAccount, setYtLoadingAccount] = useState<boolean>(false);
+  const [ytAuthError, setYtAuthError] = useState<string>('');
+  const [upNextVideos, setUpNextVideos] = useState<UpNextVideoItem[]>([]);
+  const [upNextLoading, setUpNextLoading] = useState<boolean>(false);
+  const [upNextError, setUpNextError] = useState<string>('');
+  const [upNextFilter, setUpNextFilter] = useState<'all' | 'subscriptions' | 'account'>('all');
+  const [upNextRefreshNonce, setUpNextRefreshNonce] = useState<number>(0);
+  const playedUpNextIdsRef = useRef<string[]>([]);
+  const [ytEngagement, setYtEngagement] = useState<YouTubeVideoEngagement | null>(null);
+  const [ytEngagementLoading, setYtEngagementLoading] = useState<boolean>(false);
+  const [ytRatingSubmitting, setYtRatingSubmitting] = useState<boolean>(false);
+  const [ytEngagementError, setYtEngagementError] = useState<string>('');
+  const [ytEngagementRefreshNonce, setYtEngagementRefreshNonce] = useState<number>(0);
+
+  const [embedInitialSeekSec, setEmbedInitialSeekSec] = useState<number | undefined>(undefined);
+  const pendingResumeSecRef = useRef<number | null>(null);
+  const lastOfflinePosPersistAtRef = useRef<number>(0);
+  const tvCompanionBootedRef = useRef<boolean>(false);
+
+  const autoPipRef = useRef<boolean>(autoPictureInPicture);
+  autoPipRef.current = autoPictureInPicture;
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const sourceTypeRef = useRef<MediaSourceType>(sourceType);
+  sourceTypeRef.current = sourceType;
+  const activeMediaUrlRef = useRef<string>(activeMediaUrl);
+  activeMediaUrlRef.current = activeMediaUrl;
+  const loadNonceRef = useRef<number>(0);
+  const resolveAbortRef = useRef<AbortController | null>(null);
+  const autoPlayTimerRef = useRef<number | null>(null);
+
+  const cancelPendingLoadEffects = useCallback(() => {
+    resolveAbortRef.current?.abort();
+    resolveAbortRef.current = null;
+    if (autoPlayTimerRef.current !== null) {
+      window.clearTimeout(autoPlayTimerRef.current);
+      autoPlayTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_recent_links', JSON.stringify(recentLinks));
+  }, [recentLinks]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_queue', JSON.stringify(queue));
+  }, [queue]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_collections', JSON.stringify(collections));
+  }, [collections]);
+
+  useEffect(() => {
+    safeSetStorageItem(OFFLINE_AUTONEXT_KEY, String(offlineAutoAdvance));
+  }, [offlineAutoAdvance]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_yt_register_history', String(registerWatchHistory));
+  }, [registerWatchHistory]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_video_quality', videoQuality);
+  }, [videoQuality]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_adblock_config', JSON.stringify(adBlockConfig));
+  }, [adBlockConfig]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_adblock_stats', JSON.stringify(adBlockStats));
+  }, [adBlockStats]);
+
+  useEffect(() => {
+    safeSetStorageItem('velox_volume_boost', String(volumeBoost));
+  }, [volumeBoost]);
+
+  const lastHistoryPersistAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    saveLocalShareInbox(shareInbox);
+  }, [shareInbox]);
+
+  const lookupAutoResumeSec = (
+    sourceKind: WatchHistorySourceKind,
+    opts: { videoId?: string; url?: string; fileName?: string },
+    skipForPrivate = false
+  ): number => {
+    if (skipForPrivate || privateMode || !appSettings.autoResumePlayback) return 0;
+    const id = buildHistoryEntryId(sourceKind, opts);
+    const existing = appHistoryRef.current.find((item) => item.id === id);
+    return resolveResumePosition(existing);
+  };
+
+  // Fetch rich video metadata (description, channel, subscribers, views, dates, end screens, recommendations)
+  useEffect(() => {
+    if (sourceType === 'sample') {
+      setVideoDetails({
+        sourceKind: 'sample',
+        title: 'Reference Speech Cadence',
+        channelName: 'Velox Audio Lab',
+        description:
+          'Built-in studio speech cadence clip for testing pitch-preserved speed curves (0.25x–20x), mono audio downmixing, loudness normalization, volume boost, and loop sections.',
+        extraFacts: [{ label: 'Format', value: 'Reference WAV' }],
+        endScreenElements: [],
+        recommendations: [],
+        fetchedAt: Date.now(),
+      });
+      setVideoDetailsError('');
+      setVideoDetailsLoading(false);
+      return;
+    }
+
+    if (sourceType === 'file') {
+      setVideoDetails({
+        sourceKind: 'file',
+        title: sourceLabel || 'Local Video File',
+        channelName: 'Local Device Storage',
+        description:
+          'Playing directly from your device with zero external uploads. Full Web Audio processing (mono downmix, loudness normalization, vocal clarity, and 400% volume boost) is available.',
+        extraFacts: [{ label: 'Storage', value: activeOfflineId ? 'Offline Vault' : 'Local File' }],
+        endScreenElements: [],
+        recommendations: [],
+        fetchedAt: Date.now(),
+      });
+      setVideoDetailsError('');
+      setVideoDetailsLoading(false);
+      return;
+    }
+
+    if (sourceType === 'twitch') {
+      setVideoDetails({
+        sourceKind: 'webpage',
+        url: activeOriginalUrl || `https://www.twitch.tv/${embedVideoId}`,
+        title: sourceLabel || `${embedVideoId} · Twitch Live`,
+        channelName: embedVideoId || 'Twitch Channel',
+        description:
+          'Streaming live directly from Twitch with docked live chat. Use the Chat button inside the player controls to toggle chat visibility.',
+        isLive: true,
+        extraFacts: [{ label: 'Platform', value: 'Twitch Live' }],
+        endScreenElements: [],
+        recommendations: [],
+        fetchedAt: Date.now(),
+      });
+      setVideoDetailsError('');
+      setVideoDetailsLoading(false);
+      return;
+    }
+
+    const queryParams = new URLSearchParams();
+    if (sourceType === 'youtube' && embedVideoId) {
+      queryParams.set('videoId', embedVideoId);
+    } else if (activeOriginalUrl) {
+      queryParams.set('url', activeOriginalUrl);
+    } else if (activeMediaUrl && !activeMediaUrl.startsWith('blob:')) {
+      queryParams.set('url', activeMediaUrl);
+    } else {
+      setVideoDetails(null);
+      setVideoDetailsError('');
+      setVideoDetailsLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setVideoDetailsLoading(true);
+    setVideoDetailsError('');
+
+    fetch(`/api/video-details?${queryParams.toString()}`, { signal: controller.signal })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          details?: VideoDetailsMetadata;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok || !data.details) {
+          setVideoDetailsError(data.error || 'Could not load extra video details.');
+          return;
+        }
+        setVideoDetails(data.details);
+        if (data.details.title) {
+          setSourceLabel((prev) =>
+            !prev ||
+            prev.startsWith('YouTube · ') ||
+            prev.startsWith('Vimeo · ') ||
+            prev === 'Direct Video' ||
+            prev === 'HLS Stream'
+              ? data.details!.title
+              : prev
+          );
+        }
+      })
+      .catch((err) => {
+        if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
+        setVideoDetailsError('Extra video details could not be loaded right now.');
+      })
+      .finally(() => {
+        if (!cancelled) setVideoDetailsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [sourceType, embedVideoId, activeOriginalUrl, activeMediaUrl, activeOfflineId]);
+
+  // Periodically persist watch position, duration, and speed for the active Velox history entry
+  useEffect(() => {
+    if (!recordAppHistory || privateMode || !activeHistoryId || sourceType === 'sample') return;
+    if (currentTime <= 0 && duration <= 0) return;
+
+    const now = Date.now();
+    if (isPlaying && now - lastHistoryPersistAtRef.current < 2000) return;
+    lastHistoryPersistAtRef.current = now;
+
+    onUpdateAppHistory((prev) => {
+      const existing = prev.find((item) => item.id === activeHistoryId);
+      if (!existing) return prev;
+      return upsertWatchHistoryEntry(prev, {
+        id: existing.id,
+        sourceKind: existing.sourceKind,
+        title: existing.title,
+        url: existing.url,
+        videoId: existing.videoId,
+        hostname: existing.hostname,
+        thumbnailUrl: existing.thumbnailUrl,
+        watchedAt: now,
+        lastPositionSec: currentTime,
+        durationSec: duration > 0 ? duration : existing.durationSec,
+        playbackSpeed: speed,
+        incrementWatchCount: false,
+      });
+    });
+  }, [
+    recordAppHistory,
+    privateMode,
+    activeHistoryId,
+    sourceType,
+    currentTime,
+    duration,
+    speed,
+    isPlaying,
+    onUpdateAppHistory,
+  ]);
+
+  // Periodically persist playback resume position for the active offline video
+  useEffect(() => {
+    if (!activeOfflineId || sourceType !== 'file') return;
+    if (currentTime <= 0 && duration <= 0) return;
+    const now = Date.now();
+    if (isPlaying && now - lastOfflinePosPersistAtRef.current < 2000) return;
+    lastOfflinePosPersistAtRef.current = now;
+
+    void updateOfflineVideoPosition(activeOfflineId, currentTime, duration).then(() => {
+      if (!isPlaying) {
+        void onRefreshOfflineRecords();
+      }
+    });
+  }, [activeOfflineId, sourceType, currentTime, duration, isPlaying, onRefreshOfflineRecords]);
+
+  // Load Video Chapters automatically when source switches
+  useEffect(() => {
+    setActiveLoopChapterId(null);
+
+    if (sourceType === 'sample') {
+      setChapters(normalizeChapterBounds(SAMPLE_REFERENCE_CHAPTERS, duration || 24, 'sample'));
+      setChaptersAutoGenerated(false);
+      setChaptersLoading(false);
+      return;
+    }
+
+    if (sourceType === 'youtube' && embedVideoId) {
+      if (!appSettings.autoLoadYouTubeChapters) {
+        setChapters([]);
+        setChaptersAutoGenerated(false);
+        setChaptersLoading(false);
+        return;
+      }
+
+      let cancelled = false;
+      setChaptersLoading(true);
+      setChaptersAutoGenerated(false);
+
+      fetchYouTubeVideoChapters(embedVideoId, duration, ytAccessToken)
+        .then((res) => {
+          if (cancelled) return;
+          setChapters(res.chapters);
+          setChaptersAutoGenerated(res.isAutoGenerated);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setChapters([]);
+            setChaptersAutoGenerated(false);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setChaptersLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setChapters([]);
+    setChaptersAutoGenerated(false);
+    setChaptersLoading(false);
+  }, [sourceType, embedVideoId, activeMediaUrl, appSettings.autoLoadYouTubeChapters]);
+
+  // Keep chapter upper bounds synchronized once full media duration is known
+  useEffect(() => {
+    if (duration <= 0) return;
+    setChapters((prev) =>
+      prev.length > 0
+        ? normalizeChapterBounds(
+            prev,
+            duration,
+            prev[0]?.source || 'custom',
+            Boolean(prev.some((c) => c.isAutoGenerated))
+          )
+        : prev
+    );
+  }, [duration]);
+
+  const handleYouTubeSessionExpired = useCallback((message: string) => {
+    clearCachedYouTubeToken();
+    setYtAccessToken(null);
+    setYtNeedsAuth(true);
+    setYtAuthError(message);
+    setUpNextError(message);
+  }, []);
+
+  const loadYouTubeAccount = useCallback(
+    async (token: string) => {
+      setYtLoadingAccount(true);
+      setYtAuthError('');
+      try {
+        const profile = await fetchMyYouTubeChannel(token);
+        setYtChannel(profile);
+        const list = await fetchMyYouTubePlaylists(token, profile?.likesPlaylistId);
+        setYtPlaylists(list);
+      } catch (err) {
+        if (err instanceof YouTubeAuthExpiredError) {
+          handleYouTubeSessionExpired(err.message);
+        } else {
+          setYtAuthError(
+            err instanceof Error ? err.message : 'Unable to load your YouTube channel data.'
+          );
+        }
+      } finally {
+        setYtLoadingAccount(false);
+      }
+    },
+    [handleYouTubeSessionExpired]
+  );
+
+  useEffect(() => {
+    const unsubscribe = initYouTubeAuth(
+      (_user, token) => {
+        setYtAccessToken(token);
+        setYtNeedsAuth(false);
+        setYtCheckingAuth(false);
+        void loadYouTubeAccount(token);
+      },
+      () => {
+        setYtAccessToken(null);
+        setYtChannel(null);
+        setYtPlaylists([]);
+        setUpNextVideos([]);
+        setYtNeedsAuth(true);
+        setYtCheckingAuth(false);
+      }
+    );
+    return unsubscribe;
+  }, [loadYouTubeAccount]);
+
+  const activeYouTubeVideoId = sourceType === 'youtube' ? embedVideoId : null;
+
+  useEffect(() => {
+    if (!ytAccessToken || ytNeedsAuth) {
+      setUpNextVideos([]);
+      setUpNextLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setUpNextLoading(true);
+    setUpNextError('');
+
+    fetchYouTubeUpNextFeed(ytAccessToken, {
+      excludeVideoId: activeYouTubeVideoId,
+      excludeIds: playedUpNextIdsRef.current,
+      filter: upNextFilter,
+    })
+      .then((items) => {
+        if (!cancelled) {
+          setUpNextVideos(items);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof YouTubeAuthExpiredError) {
+          handleYouTubeSessionExpired(err.message);
+        } else {
+          setUpNextError(
+            err instanceof Error ? err.message : 'Could not load your YouTube Up Next feed.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setUpNextLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    ytAccessToken,
+    ytNeedsAuth,
+    upNextFilter,
+    activeYouTubeVideoId,
+    upNextRefreshNonce,
+    handleYouTubeSessionExpired,
+  ]);
+
+  useEffect(() => {
+    if (!activeYouTubeVideoId) {
+      setYtEngagement(null);
+      setYtEngagementError('');
+      setYtEngagementLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setYtEngagementLoading(true);
+    setYtEngagementError('');
+
+    fetchYouTubeVideoEngagement(activeYouTubeVideoId, ytAccessToken)
+      .then((data) => {
+        if (!cancelled) {
+          setYtEngagement(data);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof YouTubeAuthExpiredError) {
+          handleYouTubeSessionExpired(err.message);
+        } else {
+          setYtEngagementError(
+            err instanceof Error ? err.message : 'Unable to fetch YouTube likes and dislikes.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setYtEngagementLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeYouTubeVideoId, ytAccessToken, ytEngagementRefreshNonce, handleYouTubeSessionExpired]);
+
+  const handleYouTubeSignIn = useCallback(async () => {
+    setYtIsSigningIn(true);
+    setYtAuthError('');
+    setUpNextError('');
+    try {
+      const { accessToken: token } = await signInWithYouTube();
+      setYtAccessToken(token);
+      setYtNeedsAuth(false);
+      await loadYouTubeAccount(token);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Google sign-in was cancelled or blocked. Allow pop-ups and try again.';
+      setYtAuthError(msg);
+      setUpNextError(msg);
+    } finally {
+      setYtIsSigningIn(false);
+    }
+  }, [loadYouTubeAccount]);
+
+  const handleYouTubeSignOut = useCallback(async () => {
+    setYtAuthError('');
+    setUpNextError('');
+    await signOutYouTube();
+    setYtAccessToken(null);
+    setYtChannel(null);
+    setYtPlaylists([]);
+    setUpNextVideos([]);
+    playedUpNextIdsRef.current = [];
+    setYtNeedsAuth(true);
+  }, []);
+
+  const handlePlaylistCreated = useCallback((pl: YouTubePlaylistSummary) => {
+    setYtPlaylists((prev) => (prev.some((p) => p.id === pl.id) ? prev : [pl, ...prev]));
+  }, []);
+
+  // Fetch SponsorBlock community segments whenever a YouTube video loads or categories change
+  useEffect(() => {
+    if (sourceType !== 'youtube' || !embedVideoId || !adBlockConfig.sponsorBlockEnabled) {
+      setSponsorSegments([]);
+      setSponsorSegmentsError('');
+      setIsLoadingSponsorSegments(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingSponsorSegments(true);
+    setSponsorSegmentsError('');
+
+    fetchSponsorSegments(embedVideoId, adBlockConfig.sponsorCategories)
+      .then((segs) => {
+        if (!cancelled) {
+          setSponsorSegments(segs);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSponsorSegments([]);
+          setSponsorSegmentsError(
+            err instanceof Error ? err.message : 'Unable to reach SponsorBlock.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingSponsorSegments(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceType, embedVideoId, adBlockConfig.sponsorBlockEnabled, adBlockConfig.sponsorCategories]);
+
+  // Keep repeat section bounds strictly within the loaded video's duration
+  useEffect(() => {
+    const maxDur = Math.max(0.5, duration);
+    if (loopResetPendingRef.current && duration > 0) {
+      setLoopStart(0);
+      setLoopEnd(maxDur);
+      loopResetPendingRef.current = false;
+      return;
+    }
+    setLoopStart((prevStart) => {
+      const clampedStart = Math.max(0, Math.min(prevStart, Math.max(0, maxDur - 0.5)));
+      setLoopEnd((prevEnd) => {
+        const baseline = prevEnd <= 0 ? maxDur : prevEnd;
+        return Math.min(maxDur, Math.max(clampedStart + 0.5, baseline));
+      });
+      return clampedStart;
+    });
+  }, [duration]);
+
+  useEffect(() => {
+    setBrowserMaxRate(detectBrowserMaxPlaybackRate());
+    const url = createSpeechCadenceWavUrl();
+    setSampleUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      if (activeMediaUrlRef.current && activeMediaUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(activeMediaUrlRef.current);
+      }
+      cancelPendingLoadEffects();
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      if (dspRef.current) {
+        dspRef.current.context.close().catch(() => {});
+        dspRef.current = null;
+      }
+      if (samplePipStreamRef.current) {
+        samplePipStreamRef.current.getTracks().forEach((t) => t.stop());
+        samplePipStreamRef.current = null;
+      }
+    };
+  }, [cancelPendingLoadEffects]);
+
+  const getActiveMedia = (): HTMLMediaElement | null => {
+    if (sourceType === 'sample') return audioRef.current;
+    if (sourceType === 'file' || sourceType === 'url' || sourceType === 'hls') return videoRef.current;
+    return null;
+  };
+
+  // Attach HLS.js or direct video source cleanly
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    setActiveQualityLabel('');
+    setAvailableQualityLabels([]);
+    setNativeDimensions(null);
+    setIsBuffering(false);
+    hlsRecoveryCountRef.current = { network: 0, media: 0 };
+
+    if (sourceType === 'hls' && activeMediaUrl) {
+      if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = activeMediaUrl;
+      } else if (Hls.isSupported()) {
+        const useAdFilter = adBlockConfig.blockVideoAds && adBlockConfig.filterHlsAds;
+        const hlsBuffer = getHlsBufferSettings(
+          appSettings.bufferingPreset,
+          appSettings.dataSaverEnabled
+        );
+        const llEnabled = appSettings.lowLatencyLiveEnabled;
+        const llTarget = Math.max(1, Math.min(3, appSettings.lowLatencyTargetSec || 2));
+        const activePlan = computeThreadPoolPlan({
+          enabled: appSettings.dynamicThreadScalingEnabled,
+          userMaxCap: appSettings.maxWorkerThreadsCap,
+          width: nativeDimensions?.width || 0,
+          height: nativeDimensions?.height || 0,
+          bitrateBps: 0,
+          battery: batterySnapshot,
+          tabHidden: isTabThrottled,
+        });
+        const hls = new Hls({
+          enableWorker: activePlan.enableWorkerPool,
+          capLevelToPlayerSize: true,
+          progressive: llEnabled,
+          lowLatencyMode: llEnabled,
+          backBufferLength: llEnabled ? 12 : 30,
+          liveSyncDuration: llEnabled ? llTarget : undefined,
+          liveMaxLatencyDuration: llEnabled ? llTarget + 2.5 : undefined,
+          liveSyncDurationCount: llEnabled ? 2 : 3,
+          liveMaxLatencyDurationCount: llEnabled ? 5 : 10,
+          maxLiveSyncPlaybackRate: llEnabled ? 1.15 : 1.0,
+          nudgeMaxRetry: 5,
+          fragLoadingMaxRetry: 4,
+          manifestLoadingMaxRetry: 4,
+          fragLoadingTimeOut: llEnabled ? 9000 : 15000,
+          manifestLoadingTimeOut: llEnabled ? 8000 : 12000,
+          maxBufferLength: hlsBuffer.maxBufferLength,
+          maxMaxBufferLength: hlsBuffer.maxMaxBufferLength,
+          maxBufferSize: hlsBuffer.maxBufferSize,
+          startFragPrefetch: hlsBuffer.startFragPrefetch,
+          startLevel: hlsBuffer.startLevel,
+          ...(useAdFilter
+            ? {
+                loader: createAdFilteringHlsLoader((count) => {
+                  setAdBlockStats((prev) => ({
+                    ...prev,
+                    adsBlocked: prev.adsBlocked + count,
+                  }));
+                }),
+              }
+            : {}),
+        });
+        hls.loadSource(activeMediaUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
+          hlsRecoveryCountRef.current = { network: 0, media: 0 };
+          const uniqueHeights = Array.from(
+            new Set(
+              data.levels
+                .map((lvl) => lvl.height || 0)
+                .filter((h) => h > 0)
+                .sort((a, b) => a - b)
+            )
+          );
+          setAvailableQualityLabels(uniqueHeights.map((h) => formatHeightLabel(h)));
+
+          const desired = VIDEO_QUALITY_OPTIONS.find((o) => o.id === videoQualityRef.current);
+          if (desired && desired.height !== null) {
+            const idx = findClosestHlsLevelIndex(data.levels, desired.height);
+            if (idx !== -1) {
+              hls.currentLevel = idx;
+              const matchedH = data.levels[idx]?.height;
+              if (matchedH) setActiveQualityLabel(formatHeightLabel(matchedH));
+            }
+          } else {
+            hls.currentLevel = -1;
+          }
+        });
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_ev, data) => {
+          const h = hls.levels?.[data.level]?.height;
+          if (h) {
+            setActiveQualityLabel(formatHeightLabel(h));
+          }
+        });
+        hls.on(Hls.Events.BUFFER_APPENDED, () => {
+          syncBufferedFromMedia(video);
+        });
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          syncBufferedFromMedia(video);
+          setIsBuffering(false);
+        });
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRecoveryCountRef.current.network < 3) {
+            hlsRecoveryCountRef.current.network += 1;
+            setIsBuffering(true);
+            hls.startLoad();
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hlsRecoveryCountRef.current.media < 3) {
+            hlsRecoveryCountRef.current.media += 1;
+            setIsBuffering(true);
+            hls.recoverMediaError();
+            return;
+          }
+          setIsBuffering(false);
+          setUrlError('Unable to stream that HLS playlist directly due to remote restrictions.');
+        });
+        hlsRef.current = hls;
+      } else {
+        setUrlError('HLS playback is not supported in this browser.');
+      }
+    } else if ((sourceType === 'url' || sourceType === 'file') && activeMediaUrl) {
+      video.src =
+        sourceType === 'url' && proxyAudioEnabled
+          ? `/api/proxy-stream?url=${encodeURIComponent(activeMediaUrl)}`
+          : activeMediaUrl;
+    } else {
+      video.removeAttribute('src');
+      video.load();
+      setBufferedRanges([]);
+      setDvrRange(DEFAULT_DVR_RANGE);
+    }
+  }, [sourceType, activeMediaUrl, proxyAudioEnabled, syncBufferedFromMedia]);
+
+  // Apply selected visual quality and buffering preset dynamically to active HLS.js instance
+  useEffect(() => {
+    const hls = hlsRef.current;
+    if (sourceType !== 'hls' || !hls) return;
+
+    const hlsBuffer = getHlsBufferSettings(
+      appSettings.bufferingPreset,
+      appSettings.dataSaverEnabled
+    );
+    hls.config.maxBufferLength = hlsBuffer.maxBufferLength;
+    hls.config.maxMaxBufferLength = hlsBuffer.maxMaxBufferLength;
+    hls.config.maxBufferSize = hlsBuffer.maxBufferSize;
+    hls.config.startFragPrefetch = hlsBuffer.startFragPrefetch;
+    hls.config.lowLatencyMode = appSettings.lowLatencyLiveEnabled;
+    if (appSettings.lowLatencyLiveEnabled) {
+      const target = Math.max(1, Math.min(3, appSettings.lowLatencyTargetSec || 2));
+      hls.config.liveSyncDuration = target;
+      hls.config.liveMaxLatencyDuration = target + 2.5;
+      hls.config.maxLiveSyncPlaybackRate = 1.15;
+    }
+
+    if (!hls.levels || hls.levels.length === 0) return;
+    const opt = VIDEO_QUALITY_OPTIONS.find((o) => o.id === effectiveVideoQuality);
+    if (!opt || opt.height === null) {
+      hls.currentLevel = -1;
+      return;
+    }
+    const idx = findClosestHlsLevelIndex(hls.levels, opt.height);
+    if (idx !== -1) {
+      hls.currentLevel = idx;
+      const h = hls.levels[idx]?.height;
+      if (h) setActiveQualityLabel(formatHeightLabel(h));
+    }
+  }, [
+    effectiveVideoQuality,
+    appSettings.bufferingPreset,
+    appSettings.dataSaverEnabled,
+    appSettings.lowLatencyLiveEnabled,
+    appSettings.lowLatencyTargetSec,
+    sourceType,
+  ]);
+
+  // Real battery / hardware probe for dynamic thread-pool scaling
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      void probeBatterySnapshot().then((snap) => {
+        if (alive) setBatterySnapshot(snap);
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // Intelligent background tab throttling (drop visual rendering while keeping audio, or pause all)
+  useEffect(() => {
+    const mode = appSettings.backgroundTabThrottleEnabled
+      ? appSettings.backgroundTabMode
+      : 'off';
+    const handleVisibility = () => {
+      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (mode === 'off') {
+        setIsTabThrottled(false);
+        return;
+      }
+      setIsTabThrottled(hidden);
+      if (hidden && mode === 'pause-all') {
+        const media = getActiveMedia();
+        if (media && !media.paused) {
+          media.pause();
+        }
+        setIsPlaying(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleVisibility);
+    window.addEventListener('focus', handleVisibility);
+    handleVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleVisibility);
+      window.removeEventListener('focus', handleVisibility);
+    };
+  }, [appSettings.backgroundTabThrottleEnabled, appSettings.backgroundTabMode]);
+
+  // Sync playbackRate, pitch preservation, and Web Audio DSP whenever controls change
+  useEffect(() => {
+    const media = getActiveMedia();
+    if (!media) return;
+
+    const preserve = pitchMode !== 'raw-rate';
+    applyPitchPreservation(media, preserve);
+
+    const targetNative = Math.min(speed, browserMaxRate);
+    try {
+      media.playbackRate = targetNative;
+    } catch {
+      // Ignore if browser rejects extreme rate
+    }
+
+    updateDSPProfile(dspRef.current, pitchMode, speed, clarityBoost);
+    updateMonoAudio(dspRef.current, appSettings.monoAudioEnabled);
+    updateLoudnessNormalization(dspRef.current, appSettings.loudnessNormalizeEnabled);
+    updateVolumeBoost(dspRef.current, volumeBoost, isMuted);
+    if (!dspActive) {
+      try {
+        media.volume = isMuted ? 0 : Math.min(1, Math.max(0, volumeBoost / 100));
+      } catch {
+        // Ignore read-only volume environments
+      }
+    }
+  }, [
+    speed,
+    pitchMode,
+    clarityBoost,
+    volumeBoost,
+    isMuted,
+    dspActive,
+    browserMaxRate,
+    sourceType,
+    activeMediaUrl,
+    appSettings.monoAudioEnabled,
+    appSettings.loudnessNormalizeEnabled,
+  ]);
+
+  // Frame-step bridge for HTML5 media above the browser's native playbackRate ceiling (e.g. 16x -> 20x)
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = 0;
+
+    const tick = (now: number) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        lastTime = 0;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const media = getActiveMedia();
+      if (media && !media.paused && !media.ended) {
+        const loop = loopConfigRef.current;
+        const clipEnd = clipReplayEndRef.current;
+        if (clipEnd !== null && media.currentTime >= clipEnd) {
+          clipReplayEndRef.current = null;
+          media.pause();
+          media.currentTime = clipEnd;
+          setCurrentTime(clipEnd);
+          setIsPlaying(false);
+          lastTime = now;
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
+        if (speed > browserMaxRate && Number.isFinite(media.duration) && media.duration > 0) {
+          if (lastTime > 0) {
+            const dt = (now - lastTime) / 1000;
+            const extraRate = speed - browserMaxRate;
+            if (dt > 0 && dt < 0.25) {
+              const nextTime = media.currentTime + extraRate * dt;
+              if (clipEnd !== null && nextTime >= clipEnd) {
+                clipReplayEndRef.current = null;
+                media.pause();
+                media.currentTime = clipEnd;
+                setCurrentTime(clipEnd);
+                setIsPlaying(false);
+              } else if (loop.enabled && loop.end > loop.start && nextTime >= loop.end) {
+                media.currentTime = loop.start;
+              } else if (nextTime >= media.duration) {
+                if (loop.enabled) {
+                  media.currentTime = loop.start;
+                } else if (repeatVideoRef.current) {
+                  media.currentTime = 0;
+                } else if (!hasEndedRef.current && now >= replayGuardUntilRef.current) {
+                  media.pause();
+                  media.currentTime = media.duration;
+                  hasEndedRef.current = true;
+                  setIsPlaying(false);
+                  setHasEnded(true);
+                }
+              } else {
+                media.currentTime = nextTime;
+              }
+            }
+          }
+          lastTime = now;
+        } else {
+          lastTime = 0;
+        }
+        if (
+          loop.enabled &&
+          loop.end > loop.start &&
+          (media.currentTime >= loop.end || media.currentTime < loop.start - 0.25)
+        ) {
+          media.currentTime = loop.start;
+        }
+        if (!isScrubbingRef.current && now - lastTimeEmitRef.current >= 80) {
+          lastTimeEmitRef.current = now;
+          setCurrentTime(media.currentTime);
+        }
+        if (dspRef.current?.normActive && Math.floor(now / 250) !== Math.floor(lastNormTick / 250)) {
+          lastNormTick = now;
+          tickLoudnessNormalizer(dspRef.current);
+        }
+      } else {
+        lastTime = 0;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    let lastNormTick = 0;
+
+    if (isActiveTab && (sourceType === 'sample' || sourceType === 'file' || sourceType === 'url' || sourceType === 'hls')) {
+      rafId = requestAnimationFrame(tick);
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [speed, browserMaxRate, sourceType, isActiveTab]);
+
+  // Reference canvas visualizer & live audio spectrum renderer (runs only when sample tab is active & visible)
+  useEffect(() => {
+    if (!isActiveTab || sourceType !== 'sample') return;
+    let animId = 0;
+    const freqData = new Uint8Array(64);
+
+    const renderFrame = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        animId = requestAnimationFrame(renderFrame);
+        return;
+      }
+      const canvas = canvasRef.current;
+      const media = getActiveMedia();
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.fillStyle = '#070910';
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.strokeStyle = 'rgba(0, 240, 255, 0.06)';
+          ctx.lineWidth = 1;
+          for (let x = 0; x <= w; x += 48) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+            ctx.stroke();
+          }
+          for (let y = 0; y <= h; y += 48) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+            ctx.stroke();
+          }
+
+          const t = media ? media.currentTime : 0;
+          const dur =
+            media && Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 24;
+
+          if (dspRef.current) {
+            dspRef.current.analyser.getByteFrequencyData(freqData);
+            const barCount = 36;
+            const barWidth = (w - 48) / barCount;
+            for (let i = 0; i < barCount; i++) {
+              const val = freqData[i] / 255;
+              const barH = Math.max(3, val * (h * 0.36));
+              ctx.fillStyle = val > 0.55 ? 'rgba(255, 42, 109, 0.78)' : 'rgba(0, 240, 255, 0.38)';
+              ctx.fillRect(24 + i * barWidth, h - 18 - barH, Math.max(2, barWidth - 3), barH);
+            }
+          }
+
+          const cx = w / 2;
+          const cy = h / 2 - 14;
+          const radius = Math.min(w, h) * 0.26;
+
+          ctx.strokeStyle = '#182238';
+          ctx.lineWidth = 8;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const angle = ((t * 1.4) % 1) * Math.PI * 2 - Math.PI / 2;
+          ctx.strokeStyle = speed > 12 ? '#FF2A6D' : '#00F0FF';
+          ctx.lineWidth = 8;
+          ctx.lineCap = 'butt';
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, angle - 0.9, angle);
+          ctx.stroke();
+
+          ctx.fillStyle = '#E6F1FF';
+          ctx.textAlign = 'center';
+          ctx.font = '700 28px "JetBrains Mono", monospace';
+          ctx.fillText(`${speed.toFixed(2)}x`, cx, cy + 6);
+
+          ctx.fillStyle = '#8A9BB8';
+          ctx.font = '500 12px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            `${t.toFixed(1)}s / ${dur.toFixed(0)}s · ${pitchMode === 'raw-rate' ? 'Raw Pitch' : 'Pitch Preserved'}`,
+            cx,
+            cy + 30
+          );
+        }
+      }
+      animId = requestAnimationFrame(renderFrame);
+    };
+
+    animId = requestAnimationFrame(renderFrame);
+    return () => {
+      if (animId) cancelAnimationFrame(animId);
+    };
+  }, [sourceType, speed, pitchMode, isActiveTab]);
+
+  const ensureDSPConnected = (media: HTMLMediaElement) => {
+    // Only connect Web Audio MediaElementSource on same-origin / blob media so cross-origin videos never mute due to CORS
+    const src = media.currentSrc || media.getAttribute('src') || '';
+    const isSameOriginOrBlob =
+      src.startsWith('blob:') || src.startsWith(window.location.origin);
+    if (!isSameOriginOrBlob) {
+      setDspActive(false);
+      return;
+    }
+
+    if (dspMediaElRef.current === media && dspRef.current) {
+      if (dspRef.current.context.state === 'suspended') {
+        dspRef.current.context.resume().catch(() => {});
+      }
+      return;
+    }
+    if (dspRef.current) {
+      dspRef.current.context.close().catch(() => {});
+      dspRef.current = null;
+    }
+    const chain = attachAudioDSP(media);
+    if (chain) {
+      dspRef.current = chain;
+      dspMediaElRef.current = media;
+      updateDSPProfile(chain, pitchMode, speed, clarityBoost);
+      updateMonoAudio(chain, appSettings.monoAudioEnabled);
+      updateLoudnessNormalization(chain, appSettings.loudnessNormalizeEnabled);
+      updateVolumeBoost(chain, volumeBoost, isMuted);
+      setDspActive(true);
+    } else {
+      setDspActive(false);
+    }
+  };
+
+  const ensureSamplePipStreamReady = async (): Promise<HTMLVideoElement | null> => {
+    const canvas = canvasRef.current;
+    const pipVid = samplePipVideoRef.current;
+    if (!canvas || !pipVid || typeof canvas.captureStream !== 'function') return null;
+    if (!samplePipStreamRef.current) {
+      try {
+        const stream = canvas.captureStream(30);
+        samplePipStreamRef.current = stream;
+        pipVid.srcObject = stream;
+      } catch {
+        return null;
+      }
+    }
+    try {
+      if (pipVid.paused) {
+        await pipVid.play();
+      }
+    } catch {
+      // Ignore if browser blocks play outside gesture
+    }
+    return pipVid;
+  };
+
+  const getPipTargetVideo = async (): Promise<HTMLVideoElement | null> => {
+    const st = sourceTypeRef.current;
+    if (st === 'file' || st === 'url' || st === 'hls') {
+      return videoRef.current;
+    }
+    if (st === 'sample') {
+      return ensureSamplePipStreamReady();
+    }
+    return null;
+  };
+
+  const requestVideoPiP = async (target: HTMLVideoElement): Promise<boolean> => {
+    const webkitTarget = target as HTMLVideoElement & {
+      webkitSupportsPresentationMode?: (mode: string) => boolean;
+      webkitSetPresentationMode?: (mode: string) => void;
+    };
+    if (typeof target.requestPictureInPicture === 'function') {
+      await target.requestPictureInPicture();
+      return true;
+    }
+    if (
+      typeof webkitTarget.webkitSupportsPresentationMode === 'function' &&
+      webkitTarget.webkitSupportsPresentationMode('picture-in-picture') &&
+      typeof webkitTarget.webkitSetPresentationMode === 'function'
+    ) {
+      webkitTarget.webkitSetPresentationMode('picture-in-picture');
+      return true;
+    }
+    return false;
+  };
+
+  const exitActivePiP = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      const targets = [videoRef.current, samplePipVideoRef.current];
+      for (const vid of targets) {
+        const webkitVid = vid as
+          | (HTMLVideoElement & {
+              webkitPresentationMode?: string;
+              webkitSetPresentationMode?: (mode: string) => void;
+            })
+          | null;
+        if (
+          webkitVid &&
+          webkitVid.webkitPresentationMode === 'picture-in-picture' &&
+          typeof webkitVid.webkitSetPresentationMode === 'function'
+        ) {
+          webkitVid.webkitSetPresentationMode('inline');
+        }
+      }
+    } catch {
+      // Ignore exit errors
+    }
+  };
+
+  // Tear down sample captureStream when switching to a real video/embed source, or prime when playing with Auto-PiP
+  useEffect(() => {
+    if (sourceType === 'sample' && isPlaying && autoPictureInPicture) {
+      void ensureSamplePipStreamReady();
+    }
+  }, [sourceType, isPlaying, autoPictureInPicture]);
+
+  useEffect(() => {
+    if (sourceType !== 'sample' && samplePipStreamRef.current) {
+      if (document.pictureInPictureElement === samplePipVideoRef.current) {
+        void exitActivePiP();
+      }
+      samplePipStreamRef.current.getTracks().forEach((t) => t.stop());
+      samplePipStreamRef.current = null;
+      if (samplePipVideoRef.current) {
+        samplePipVideoRef.current.srcObject = null;
+      }
+    }
+    setPipNotice('');
+  }, [sourceType]);
+
+  // Sync native autoPictureInPicture property & PiP lifecycle listeners
+  useEffect(() => {
+    const targets = [videoRef.current, samplePipVideoRef.current].filter(
+      (v): v is HTMLVideoElement => Boolean(v)
+    );
+
+    const onEnter = () => {
+      setIsPipActive(true);
+      setPipNotice('');
+    };
+    const onLeave = () => {
+      setIsPipActive(false);
+    };
+    const onWebkitMode = (e: Event) => {
+      const el = e.currentTarget as HTMLVideoElement & { webkitPresentationMode?: string };
+      if (el.webkitPresentationMode) {
+        setIsPipActive(el.webkitPresentationMode === 'picture-in-picture');
+      }
+    };
+
+    for (const vid of targets) {
+      if ('autoPictureInPicture' in vid) {
+        try {
+          (vid as HTMLVideoElement & { autoPictureInPicture: boolean }).autoPictureInPicture =
+            autoPictureInPicture;
+        } catch {
+          // Ignore unsupported setter
+        }
+      }
+      vid.addEventListener('enterpictureinpicture', onEnter);
+      vid.addEventListener('leavepictureinpicture', onLeave);
+      vid.addEventListener('webkitpresentationmodechanged', onWebkitMode);
+    }
+
+    return () => {
+      for (const vid of targets) {
+        vid.removeEventListener('enterpictureinpicture', onEnter);
+        vid.removeEventListener('leavepictureinpicture', onLeave);
+        vid.removeEventListener('webkitpresentationmodechanged', onWebkitMode);
+      }
+    };
+  }, [autoPictureInPicture, sourceType, activeMediaUrl]);
+
+  // Sync MediaSession metadata, play/pause handlers, and Chromium Auto-PiP handler
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      if ('MediaMetadata' in window) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: sourceLabel || 'Velox Video',
+          artist: 'Velox Speed Engine',
+        });
+      }
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // Ignore MediaSession errors
+    }
+  }, [sourceLabel, isPlaying]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const isEmbed = sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+
+    const handleAutoEnterPiP = async () => {
+      if (!autoPipRef.current) return;
+      if (
+        sourceTypeRef.current === 'youtube' ||
+        sourceTypeRef.current === 'vimeo' ||
+        sourceTypeRef.current === 'twitch'
+      )
+        return;
+      if (document.pictureInPictureElement) return;
+      const target = await getPipTargetVideo();
+      if (!target) return;
+      try {
+        await requestVideoPiP(target);
+      } catch {
+        // Ignore if browser blocks PiP
+      }
+    };
+
+    try {
+      navigator.mediaSession.setActionHandler(
+        'enterpictureinpicture' as MediaSessionAction,
+        autoPictureInPicture && !isEmbed ? handleAutoEnterPiP : null
+      );
+    } catch {
+      // enterpictureinpicture action is only supported on Chromium browsers
+    }
+
+    return () => {
+      try {
+        navigator.mediaSession.setActionHandler(
+          'enterpictureinpicture' as MediaSessionAction,
+          null
+        );
+      } catch {
+        // Ignore
+      }
+    };
+  }, [autoPictureInPicture, sourceType]);
+
+  // Automatic Picture-in-Picture fallback when leaving the tab or app
+  useEffect(() => {
+    const attemptAutoPiPOnLeave = async () => {
+      if (!autoPipRef.current) return;
+      if (!isPlayingRef.current) return;
+      if (
+        sourceTypeRef.current === 'youtube' ||
+        sourceTypeRef.current === 'vimeo' ||
+        sourceTypeRef.current === 'twitch'
+      )
+        return;
+      if (document.pictureInPictureElement) return;
+      const target = await getPipTargetVideo();
+      if (!target) return;
+      try {
+        await requestVideoPiP(target);
+      } catch {
+        // Browser may require active MediaSession or prior video gesture
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void attemptAutoPiPOnLeave();
+      }
+    };
+
+    const handlePageHide = () => {
+      void attemptAutoPiPOnLeave();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
+
+  const togglePlay = async () => {
+    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      setIsPlaying((prev) => !prev);
+      return;
+    }
+
+    const media = getActiveMedia();
+    if (!media) return;
+    setUrlError('');
+
+    if (media.paused) {
+      ensureDSPConnected(media);
+      if (sourceType === 'sample') {
+        void ensureSamplePipStreamReady();
+      }
+      if (
+        loopEnabled &&
+        loopEnd > loopStart &&
+        (media.currentTime < loopStart || media.currentTime >= loopEnd)
+      ) {
+        media.currentTime = loopStart;
+      }
+      try {
+        await media.play();
+        setIsPlaying(true);
+      } catch {
+        setUrlError('Playback was blocked or the media stream cannot be decoded by this browser.');
+      }
+    } else {
+      media.pause();
+      if (sourceType === 'sample' && samplePipVideoRef.current && !samplePipVideoRef.current.paused) {
+        samplePipVideoRef.current.pause();
+      }
+      setIsPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      setIsMuted((prev) => !prev);
+      return;
+    }
+    const media = getActiveMedia();
+    if (!media) return;
+    media.muted = !media.muted;
+    setIsMuted(media.muted);
+  };
+
+  const handleSeek = (val: number, options?: { fast?: boolean }) => {
+    if (!Number.isFinite(val)) return;
+    if (sourceType === 'twitch') return;
+
+    clipReplayEndRef.current = null;
+    replayGuardUntilRef.current = performance.now() + 450;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+
+    if (sourceType === 'youtube' || sourceType === 'vimeo') {
+      const liveDvr =
+        sourceType === 'youtube' && isLiveStreamRef.current
+          ? getEmbedLiveDvrRange(currentTime, duration, true)
+          : DEFAULT_DVR_RANGE;
+      if (isLiveStreamRef.current && sourceType === 'youtube' && !liveDvr.isSeekable) {
+        return;
+      }
+      const clamped = clampSeekTarget(val, liveDvr, duration);
+      setCurrentTime(clamped);
+      issueEmbedSeek(clamped);
+      if (liveDvr.isLive && liveDvr.isSeekable) {
+        setDvrRange(getEmbedLiveDvrRange(clamped, duration, true));
+      }
+      return;
+    }
+
+    const media = getActiveMedia();
+    if (!media) return;
+    const applied = seekMediaElement(media, val, {
+      fast: options?.fast,
+      isLive: isLiveStreamRef.current,
+    });
+    if (applied === null) return;
+    setCurrentTime(applied);
+    if (isLiveStreamRef.current) {
+      setDvrRange(getMediaDvrRange(media, applied, true));
+    }
+  };
+
+  const scheduleScrubSeek = (val: number) => {
+    setScrubPreviewTime(val);
+    pendingScrubValRef.current = val;
+    if (scrubRafRef.current !== null) return;
+    scrubRafRef.current = requestAnimationFrame(() => {
+      scrubRafRef.current = null;
+      const target = pendingScrubValRef.current;
+      pendingScrubValRef.current = null;
+      if (target !== null && sourceType !== 'youtube' && sourceType !== 'vimeo') {
+        handleSeek(target, { fast: true });
+      }
+    });
+  };
+
+  const commitScrub = (finalVal?: number) => {
+    if (scrubRafRef.current !== null) {
+      cancelAnimationFrame(scrubRafRef.current);
+      scrubRafRef.current = null;
+    }
+    const target = finalVal ?? pendingScrubValRef.current ?? scrubPreviewTime;
+    pendingScrubValRef.current = null;
+    setIsScrubbing(false);
+    setScrubPreviewTime(null);
+    if (target !== null && Number.isFinite(target)) {
+      handleSeek(target, { fast: false });
+    }
+  };
+
+  const recordAppHistoryStart = (params: {
+    sourceKind: WatchHistorySourceKind;
+    title: string;
+    url?: string;
+    videoId?: string;
+    fileName?: string;
+    initialPositionSec?: number;
+    skipForPrivate?: boolean;
+  }) => {
+    if (params.skipForPrivate || privateMode) {
+      onSetActiveHistoryId(null);
+      return;
+    }
+    const id = buildHistoryEntryId(params.sourceKind, {
+      videoId: params.videoId,
+      url: params.url,
+      fileName: params.fileName,
+    });
+    onSetActiveHistoryId(id);
+    if (!recordAppHistory) return;
+
+    let hostname: string | undefined;
+    if (params.url) {
+      try {
+        hostname = new URL(params.url).hostname.replace(/^www\./, '');
+      } catch {
+        hostname = undefined;
+      }
+    }
+
+    lastHistoryPersistAtRef.current = Date.now();
+    onUpdateAppHistory((prev) =>
+      upsertWatchHistoryEntry(prev, {
+        id,
+        sourceKind: params.sourceKind,
+        title: params.title,
+        url: params.url,
+        videoId: params.videoId,
+        hostname,
+        thumbnailUrl: getHistoryThumbnail(params.sourceKind, params.videoId),
+        watchedAt: Date.now(),
+        lastPositionSec: params.initialPositionSec ?? 0,
+        playbackSpeed: speed,
+        incrementWatchCount: true,
+      })
+    );
+  };
+
+  const loadLocalFile = (file: File, options?: { offlineRecordId?: string; resumeSec?: number }) => {
+    loadNonceRef.current += 1;
+    cancelPendingLoadEffects();
+    setIsResolvingLink(false);
+    setUrlError('');
+    if (activeMediaUrl && activeMediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(activeMediaUrl);
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const autoSec =
+      options?.resumeSec === undefined
+        ? lookupAutoResumeSec('file', { fileName: file.name })
+        : 0;
+    const resumeAt =
+      options?.resumeSec !== undefined
+        ? options.resumeSec > 0
+          ? options.resumeSec
+          : 0
+        : autoSec;
+    pendingResumeSecRef.current = resumeAt > 0 ? resumeAt : null;
+    setResumedNotice(resumeAt >= 3 ? { sec: resumeAt, title: file.name } : null);
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setUpNextDismissedFor('');
+    setProxyAudioEnabled(false);
+    setEmbedInitialSeekSec(undefined);
+    setLoopEnabled(false);
+    setActiveLoopChapterId(null);
+    setLoopStart(0);
+    loopResetPendingRef.current = true;
+    setActiveQueueId(null);
+    setActiveOfflineId(options?.offlineRecordId ?? null);
+    setActiveOriginalUrl('');
+    setSourceType('file');
+    setActiveMediaUrl(objectUrl);
+    setEmbedVideoId('');
+    setSourceLabel(file.name);
+    setIsPlaying(false);
+    setCurrentTime(resumeAt);
+    setBufferedRanges([]);
+    recordAppHistoryStart({
+      sourceKind: 'file',
+      title: file.name,
+      fileName: file.name,
+      initialPositionSec: resumeAt,
+    });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    loadLocalFile(file);
+  };
+
+  const recordRecentLink = (url: string, label: string, skipForPrivate = false) => {
+    if (skipForPrivate || privateMode) return;
+    setRecentLinks((prev) => {
+      const filtered = prev.filter((item) => item.url !== url);
+      return [{ url, label }, ...filtered].slice(0, 6);
+    });
+  };
+
+  const loadVideoUrl = async (
+    rawInput: string,
+    options?: {
+      queueItemId?: string | null;
+      titleOverride?: string;
+      resumeSec?: number;
+      privateOverride?: boolean;
+    }
+  ) => {
+    const nonce = ++loadNonceRef.current;
+    const isPrivateLoad = Boolean(options?.privateOverride ?? privateMode);
+    if (options?.privateOverride) {
+      setPrivateMode(true);
+    }
+    cancelPendingLoadEffects();
+    setIsResolvingLink(false);
+    setUrlError('');
+    const parsed = parseVideoLink(rawInput, {
+      stripTrackers: adBlockConfig.stripTrackingParams || isPrivateLoad,
+      strictHttpsOnly: Boolean(appSettings.strictHttpsOnly),
+    });
+    if ('error' in parsed) {
+      setUrlError(parsed.error);
+      return;
+    }
+    if (parsed.strippedTrackerCount && parsed.strippedTrackerCount > 0) {
+      setAdBlockStats((prev) => ({
+        ...prev,
+        trackersStripped: prev.trackersStripped + (parsed.strippedTrackerCount || 0),
+      }));
+    }
+    setIgnoredSponsorUuids([]);
+    setLastSkippedNotice(null);
+
+    if (options && 'queueItemId' in options) {
+      setActiveQueueId(options.queueItemId ?? null);
+    } else {
+      const matchingQueueItem = queue.find((q) => q.url === parsed.originalUrl);
+      setActiveQueueId(matchingQueueItem ? matchingQueueItem.id : null);
+    }
+    setActiveOfflineId(null);
+    setActiveOriginalUrl(parsed.originalUrl);
+
+    if (activeMediaUrl && activeMediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(activeMediaUrl);
+    }
+    setLoopEnabled(false);
+    setActiveLoopChapterId(null);
+    setLoopStart(0);
+    loopResetPendingRef.current = true;
+    setBufferedRanges([]);
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setUpNextDismissedFor('');
+    setProxyAudioEnabled(false);
+
+    const autoSec =
+      options?.resumeSec === undefined && !isPrivateLoad
+        ? lookupAutoResumeSec(
+            parsed.kind === 'youtube'
+              ? 'youtube'
+              : parsed.kind === 'vimeo'
+                ? 'vimeo'
+                : parsed.kind === 'hls'
+                  ? 'hls'
+                  : 'url',
+            {
+              videoId:
+                parsed.kind === 'youtube' || parsed.kind === 'vimeo'
+                  ? parsed.videoId
+                  : undefined,
+              url: parsed.originalUrl,
+            },
+            isPrivateLoad
+          )
+        : 0;
+    const resumeAt =
+      options?.resumeSec !== undefined
+        ? options.resumeSec > 0
+          ? options.resumeSec
+          : 0
+        : autoSec;
+    pendingResumeSecRef.current = resumeAt > 0 ? resumeAt : null;
+
+    const displayLabel = options?.titleOverride || parsed.label;
+    setResumedNotice(resumeAt >= 3 ? { sec: resumeAt, title: displayLabel } : null);
+
+    if (parsed.kind === 'youtube') {
+      setEmbedInitialSeekSec(resumeAt > 0 ? resumeAt : undefined);
+      setSourceType('youtube');
+      setEmbedVideoId(parsed.videoId);
+      setActiveMediaUrl('');
+      setSourceLabel(displayLabel);
+      setIsPlaying(true);
+      setCurrentTime(resumeAt);
+      setDspActive(false);
+      recordRecentLink(parsed.originalUrl, displayLabel, isPrivateLoad);
+      recordAppHistoryStart({
+        sourceKind: 'youtube',
+        title: displayLabel,
+        url: parsed.originalUrl,
+        videoId: parsed.videoId,
+        initialPositionSec: resumeAt,
+        skipForPrivate: isPrivateLoad,
+      });
+      return;
+    }
+
+    if (parsed.kind === 'vimeo') {
+      setEmbedInitialSeekSec(resumeAt > 0 ? resumeAt : undefined);
+      setSourceType('vimeo');
+      setEmbedVideoId(parsed.videoId);
+      setActiveMediaUrl('');
+      setSourceLabel(displayLabel);
+      setIsPlaying(true);
+      setCurrentTime(resumeAt);
+      setDspActive(false);
+      setLiveChatDetectedLive(false);
+      setLiveChatHasData(false);
+      setShowLiveChat(false);
+      recordRecentLink(parsed.originalUrl, displayLabel, isPrivateLoad);
+      recordAppHistoryStart({
+        sourceKind: 'vimeo',
+        title: displayLabel,
+        url: parsed.originalUrl,
+        videoId: parsed.videoId,
+        initialPositionSec: resumeAt,
+        skipForPrivate: isPrivateLoad,
+      });
+      return;
+    }
+
+    if (parsed.kind === 'twitch') {
+      setEmbedInitialSeekSec(undefined);
+      setSourceType('twitch');
+      setEmbedVideoId(parsed.channel);
+      setActiveMediaUrl('');
+      setSourceLabel(displayLabel);
+      setIsPlaying(true);
+      setCurrentTime(0);
+      setDuration(0);
+      setDspActive(false);
+      setLiveChatDetectedLive(true);
+      setLiveChatHasData(true);
+      setShowLiveChat(true);
+      recordRecentLink(parsed.originalUrl, displayLabel, isPrivateLoad);
+      recordAppHistoryStart({
+        sourceKind: 'url',
+        title: displayLabel,
+        url: parsed.originalUrl,
+        initialPositionSec: 0,
+        skipForPrivate: isPrivateLoad,
+      });
+      return;
+    }
+
+    if (parsed.kind === 'hls' || parsed.kind === 'direct') {
+      setEmbedInitialSeekSec(undefined);
+      setSourceType(parsed.kind === 'hls' ? 'hls' : 'url');
+      setActiveMediaUrl(parsed.streamUrl);
+      setEmbedVideoId('');
+      setSourceLabel(displayLabel);
+      setIsPlaying(false);
+      setCurrentTime(resumeAt);
+      recordRecentLink(parsed.originalUrl, displayLabel, isPrivateLoad);
+      recordAppHistoryStart({
+        sourceKind: parsed.kind === 'hls' ? 'hls' : 'url',
+        title: displayLabel,
+        url: parsed.originalUrl,
+        initialPositionSec: resumeAt,
+        skipForPrivate: isPrivateLoad,
+      });
+      // Auto-start playback once metadata loads
+      autoPlayTimerRef.current = window.setTimeout(() => {
+        if (loadNonceRef.current !== nonce) return;
+        const vid = videoRef.current;
+        if (vid) {
+          vid.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+      }, 150);
+      return;
+    }
+
+    // Webpage link fallback: resolve hosted video via backend extractor
+    const controller = new AbortController();
+    resolveAbortRef.current = controller;
+    setIsResolvingLink(true);
+    try {
+      const res = await fetch('/api/resolve-video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: parsed.originalUrl }),
+        signal: controller.signal,
+      });
+      if (loadNonceRef.current !== nonce) return;
+
+      const data = (await res.json()) as {
+        streamUrl?: string;
+        kind?: 'hls' | 'direct';
+        title?: string;
+        error?: string;
+      };
+      if (loadNonceRef.current !== nonce) return;
+
+      if (!res.ok || !data.streamUrl) {
+        setUrlError(
+          data.error ||
+            'No playable stream found on that webpage. Open it in your browser and launch the Velox Floating HUD.'
+        );
+        return;
+      }
+
+      const resolvedLabel = options?.titleOverride || data.title || parsed.label;
+      setEmbedInitialSeekSec(undefined);
+      setSourceType(data.kind === 'hls' ? 'hls' : 'url');
+      setActiveMediaUrl(data.streamUrl);
+      setEmbedVideoId('');
+      setSourceLabel(resolvedLabel);
+      setIsPlaying(false);
+      setCurrentTime(resumeAt);
+      recordRecentLink(parsed.originalUrl, resolvedLabel, isPrivateLoad);
+      recordAppHistoryStart({
+        sourceKind: data.kind === 'hls' ? 'hls' : 'url',
+        title: resolvedLabel,
+        url: parsed.originalUrl,
+        initialPositionSec: resumeAt,
+        skipForPrivate: isPrivateLoad,
+      });
+
+      autoPlayTimerRef.current = window.setTimeout(() => {
+        if (loadNonceRef.current !== nonce) return;
+        const vid = videoRef.current;
+        if (vid) {
+          vid.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+      }, 150);
+    } catch (err) {
+      if (
+        loadNonceRef.current !== nonce ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setUrlError('Could not reach the link resolver. Check your connection or paste a direct video URL.');
+    } finally {
+      if (loadNonceRef.current === nonce) {
+        resolveAbortRef.current = null;
+        setIsResolvingLink(false);
+      }
+    }
+  };
+
+  const handleLoadUrlSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    loadVideoUrl(customUrlInput);
+  };
+
+  const handleOneTapPaste = async () => {
+    setUrlError('');
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        setUrlError('Clipboard read permission unavailable—tap the link box and paste manually.');
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setUrlError('Your clipboard is empty. Copy a video link first.');
+        return;
+      }
+      setCustomUrlInput(text.trim());
+      await loadVideoUrl(text.trim());
+    } catch {
+      setUrlError('Allow clipboard access or paste the link directly into the box.');
+    }
+  };
+
+  const switchToSample = () => {
+    loadNonceRef.current += 1;
+    cancelPendingLoadEffects();
+    setIsResolvingLink(false);
+    setUrlError('');
+    if (activeMediaUrl && activeMediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(activeMediaUrl);
+    }
+    pendingResumeSecRef.current = null;
+    setResumedNotice(null);
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setUpNextDismissedFor('');
+    setProxyAudioEnabled(false);
+    setEmbedInitialSeekSec(undefined);
+    onSetActiveHistoryId(null);
+    setActiveOfflineId(null);
+    setLoopEnabled(false);
+    setActiveLoopChapterId(null);
+    setLoopStart(0);
+    loopResetPendingRef.current = true;
+    setActiveQueueId(null);
+    setActiveOriginalUrl('');
+    setSourceType('sample');
+    setEmbedVideoId('');
+    setActiveMediaUrl('');
+    setSourceLabel('Reference Speech Cadence');
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setBufferedRanges([]);
+    setShowLiveChat(false);
+    setLiveChatDetectedLive(false);
+    setLiveChatHasData(false);
+    setLiveViewerText('');
+  };
+
+  const handlePlaySharedBundle = async (bundle: LocalShareBundle) => {
+    setSpeed(Math.max(0.25, Math.min(20, bundle.playbackSpeed || 1)));
+    onUpdateAppSettings((prev) => ({
+      ...prev,
+      audioOnlyMode: Boolean(bundle.audioOnlyMode),
+      monoAudioEnabled: Boolean(bundle.monoAudioEnabled),
+      loudnessNormalizeEnabled: Boolean(bundle.loudnessNormalizeEnabled),
+    }));
+    if (bundle.embeddedMediaDataUrl && bundle.embeddedMimeType) {
+      try {
+        const blob = await dataUrlToBlob(bundle.embeddedMediaDataUrl);
+        const file = new File([blob], bundle.title || 'shared-video.mp4', {
+          type: bundle.embeddedMimeType,
+        });
+        loadLocalFile(file, { resumeSec: bundle.resumeSec || 0 });
+        return;
+      } catch {
+        setUrlError('Could not unpack the embedded media from this shared video bundle.');
+      }
+    }
+    if (bundle.sourceUrl) {
+      setCustomUrlInput(bundle.sourceUrl);
+      await loadVideoUrl(bundle.sourceUrl, {
+        titleOverride: bundle.title,
+        resumeSec: bundle.resumeSec || 0,
+      });
+    } else if (bundle.sourceKind === 'sample') {
+      switchToSample();
+    } else {
+      setUrlError('This shared item does not include playable media.');
+    }
+  };
+
+  // Boot Smart TV Companion mode & shared video link from query params (?tv=1&src=...&vxshare=...)
+  useEffect(() => {
+    if (tvCompanionBootedRef.current || typeof window === 'undefined') return;
+    tvCompanionBootedRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tv') === '1') {
+      setTvModeActive(true);
+    }
+    const spdParam = parseFloat(params.get('spd') || '');
+    if (Number.isFinite(spdParam) && spdParam >= 0.25 && spdParam <= 20) {
+      setSpeed(Math.round(spdParam * 100) / 100);
+    }
+    const shareCodeParam = params.get('vxshare');
+    if (shareCodeParam) {
+      void fetchServerShareCode(shareCodeParam)
+        .then((bundle) => {
+          setShareInbox((prev) => [bundle, ...prev.filter((i) => i.id !== bundle.id)].slice(0, 40));
+          return handlePlaySharedBundle(bundle);
+        })
+        .catch(() => {
+          setUrlError('Shared video code was not found or has expired.');
+        });
+      return;
+    }
+    const srcParam = params.get('src');
+    const tParam = parseFloat(params.get('t') || '0');
+    if (srcParam) {
+      setCustomUrlInput(srcParam);
+      void loadVideoUrl(srcParam, {
+        resumeSec: Number.isFinite(tParam) && tParam > 0 ? tParam : 0,
+      });
+    }
+  }, []);
+
+  const handlePlayQueueItem = (item: QueueItem) => {
+    setCustomUrlInput(item.url);
+    void loadVideoUrl(item.url, { queueItemId: item.id, titleOverride: item.title });
+  };
+
+  useEffect(() => {
+    if (!historyPlayRequest) return;
+    const { entry, resumeFromSaved } = historyPlayRequest;
+    if (!entry.url) return;
+    const resumeSec = resumeFromSaved && entry.lastPositionSec > 0 ? entry.lastPositionSec : 0;
+    setCustomUrlInput(entry.url);
+    void loadVideoUrl(entry.url, {
+      titleOverride: entry.title,
+      resumeSec,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [historyPlayRequest?.nonce]);
+
+  useEffect(() => {
+    if (!historyQueueRequest) return;
+    const { entry } = historyQueueRequest;
+    if (!entry.url) return;
+    const badge =
+      entry.sourceKind === 'youtube'
+        ? 'YouTube'
+        : entry.sourceKind === 'vimeo'
+          ? 'Vimeo'
+          : entry.sourceKind === 'hls'
+            ? 'HLS'
+            : 'Direct';
+    handleInsertLinks(
+      [
+        {
+          id: `q-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          url: entry.url,
+          title: entry.title,
+          hostname: entry.hostname || 'video',
+          sourceKind: badge,
+          addedAt: Date.now(),
+        },
+      ],
+      false
+    );
+  }, [historyQueueRequest?.nonce]);
+
+  useEffect(() => {
+    if (!historyFileRequest) return;
+    loadLocalFile(historyFileRequest.file);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [historyFileRequest?.nonce]);
+
+  // Live Link Preview before opening when typing or pasting a URL in Speed Lab
+  useEffect(() => {
+    const trimmed = customUrlInput.trim();
+    if (
+      !appSettings.linkPreviewsEnabled ||
+      !trimmed ||
+      trimmed === activeOriginalUrl ||
+      trimmed === previewDismissedFor
+    ) {
+      setUrlPreview(null);
+      setIsLoadingUrlPreview(false);
+      return;
+    }
+
+    const parsed = parseVideoLink(trimmed);
+    if ('error' in parsed) {
+      setUrlPreview(null);
+      setIsLoadingUrlPreview(false);
+      return;
+    }
+
+    const instant = getInstantFallbackPreview(trimmed);
+    setUrlPreview(instant);
+    setIsLoadingUrlPreview(true);
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchLinkPreview(trimmed)
+        .then((rich) => {
+          if (!cancelled && rich) {
+            setUrlPreview(rich);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingUrlPreview(false);
+        });
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    customUrlInput,
+    appSettings.linkPreviewsEnabled,
+    activeOriginalUrl,
+    previewDismissedFor,
+  ]);
+
+  const handleHideChannel = useCallback(
+    (channelName: string) => {
+      const cleaned = channelName.trim();
+      if (!cleaned) return;
+      const key = normalizeChannelKey(cleaned);
+      if (!key) return;
+      onUpdateAppSettings((prev) => {
+        if (prev.hiddenAiChannels.some((c) => normalizeChannelKey(c) === key)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          hiddenAiChannels: [cleaned, ...prev.hiddenAiChannels],
+        };
+      });
+    },
+    [onUpdateAppSettings]
+  );
+
+  const handleUpdateQueueItemMeta = useCallback((id: string, meta: Partial<QueueItem>) => {
+    setQueue((prev) => prev.map((q) => (q.id === id ? { ...q, ...meta } : q)));
+  }, []);
+
+  const handleInsertLinks = (newItems: QueueItem[], playFirstIfIdle: boolean) => {
+    const existingUrls = new Set(queue.map((q) => q.url));
+    const uniqueNew = newItems.filter((item) => !existingUrls.has(item.url));
+    if (uniqueNew.length === 0) return;
+
+    setQueue((prev) => [...prev, ...uniqueNew]);
+    if (playFirstIfIdle && sourceType === 'sample') {
+      handlePlayQueueItem(uniqueNew[0]);
+    }
+
+    if (appSettings.linkPreviewsEnabled && !appSettings.dataSaverEnabled) {
+      uniqueNew
+        .filter((item) => !item.channelTitle || !item.durationLabel)
+        .slice(0, 8)
+        .forEach((item) => {
+          void fetchLinkPreview(item.url).then((rich) => {
+            if (!rich) return;
+            handleUpdateQueueItemMeta(item.id, {
+              title: rich.title || item.title,
+              thumbnailUrl: rich.thumbnailUrl || item.thumbnailUrl,
+              channelTitle: rich.channel || item.channelTitle,
+              durationLabel: rich.durationLabel || item.durationLabel,
+              durationSec: rich.durationSec ?? item.durationSec,
+            });
+          });
+        });
+    }
+  };
+
+  const handleAddPreviewToQueue = (preview: LinkPreviewData) => {
+    const parsed = parseBookmarkOrLinkBatch(preview.url);
+    const baseItem = parsed.items[0];
+    if (!baseItem) return;
+    const enriched: QueueItem = {
+      ...baseItem,
+      title: preview.title || baseItem.title,
+      thumbnailUrl: preview.thumbnailUrl || baseItem.thumbnailUrl,
+      channelTitle: preview.channel || baseItem.channelTitle,
+      durationLabel: preview.durationLabel || baseItem.durationLabel,
+      durationSec: preview.durationSec ?? baseItem.durationSec,
+    };
+    handleInsertLinks([enriched], false);
+    setUrlPreview(null);
+    setPreviewDismissedFor(customUrlInput.trim());
+  };
+
+  const handleAddCurrentLinkToQueue = () => {
+    if (!activeOriginalUrl) return;
+    const parsed = parseBookmarkOrLinkBatch(activeOriginalUrl);
+    if (parsed.items.length === 0) return;
+    const newItem: QueueItem = {
+      ...parsed.items[0],
+      title: sourceLabel || parsed.items[0].title,
+    };
+    const existing = queue.find((q) => q.url === newItem.url);
+    if (existing) {
+      setActiveQueueId(existing.id);
+      return;
+    }
+    setQueue((prev) => [...prev, newItem]);
+    setActiveQueueId(newItem.id);
+  };
+
+  const handleMoveQueueItem = (id: string, direction: 'up' | 'down') => {
+    setQueue((prev) => {
+      const idx = prev.findIndex((item) => item.id === id);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleRemoveQueueItem = (id: string) => {
+    setQueue((prev) => prev.filter((item) => item.id !== id));
+    if (activeQueueId === id) {
+      setActiveQueueId(null);
+    }
+  };
+
+  const handleClearQueue = () => {
+    setQueue([]);
+    setActiveQueueId(null);
+  };
+
+  const handleSaveCollection = (name: string, items: QueueItem[]) => {
+    const cleanName = name.trim();
+    if (!cleanName || items.length === 0) return;
+    const clonedItems = items.map((item, idx) => ({
+      ...item,
+      id: `q-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    setCollections((prev) => [
+      {
+        id: `col-${Date.now()}`,
+        name: cleanName,
+        items: clonedItems,
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleLoadCollection = (
+    collection: BookmarkCollection,
+    mode: 'replace' | 'append'
+  ) => {
+    const freshItems = collection.items.map((item, idx) => ({
+      ...item,
+      id: `q-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    if (freshItems.length === 0) return;
+
+    if (mode === 'replace') {
+      setQueue(freshItems);
+      handlePlayQueueItem(freshItems[0]);
+    } else {
+      handleInsertLinks(freshItems, sourceType === 'sample');
+    }
+  };
+
+  const handleDeleteCollection = (id: string) => {
+    setCollections((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handlePlayUpNextVideo = (item: UpNextVideoItem) => {
+    const nextHistory = [
+      item.videoId,
+      ...playedUpNextIdsRef.current.filter((id) => id !== item.videoId),
+    ].slice(0, 15);
+    playedUpNextIdsRef.current = nextHistory;
+    setUpNextVideos((prev) => prev.filter((v) => v.videoId !== item.videoId));
+    setCustomUrlInput(item.url);
+    void loadVideoUrl(item.url, { queueItemId: null, titleOverride: item.title });
+  };
+
+  const handleAddUpNextToQueue = (item: UpNextVideoItem) => {
+    handleInsertLinks(
+      [
+        {
+          id: `q-upnext-${Date.now()}-${item.videoId}`,
+          url: item.url,
+          title: item.title,
+          hostname: 'youtube.com',
+          sourceKind: 'YouTube',
+          addedAt: Date.now(),
+        },
+      ],
+      false
+    );
+  };
+
+  const handleQueueAllUpNext = (items: UpNextVideoItem[]) => {
+    if (items.length === 0) return;
+    const now = Date.now();
+    const mapped: QueueItem[] = items.map((item, idx) => ({
+      id: `q-upnext-${now}-${idx}-${item.videoId}`,
+      url: item.url,
+      title: item.title,
+      hostname: 'youtube.com',
+      sourceKind: 'YouTube',
+      addedAt: now + idx,
+    }));
+    handleInsertLinks(mapped, sourceType === 'sample');
+  };
+
+  const isQueueItemHiddenByAi = (item: QueueItem): boolean => {
+    const assessment = assessAiContentLikelihood({
+      title: item.title,
+      channelTitle: item.channelTitle,
+      url: item.url,
+      hiddenChannels: appSettings.hiddenAiChannels,
+    });
+    return shouldHideAiItem(
+      assessment,
+      appSettings.hideAiContent,
+      appSettings.aiHideThreshold
+    );
+  };
+
+  const isUpNextHiddenByAi = (item: UpNextVideoItem): boolean => {
+    const assessment = assessAiContentLikelihood({
+      title: item.title,
+      channelTitle: item.channelTitle,
+      url: item.url,
+      hiddenChannels: appSettings.hiddenAiChannels,
+    });
+    return shouldHideAiItem(
+      assessment,
+      appSettings.hideAiContent,
+      appSettings.aiHideThreshold
+    );
+  };
+
+  const stepQueue = (delta: -1 | 1) => {
+    const playableUpNext = upNextVideos.filter((v) => !isUpNextHiddenByAi(v));
+    if (delta > 0 && queue.length === 0 && playableUpNext.length > 0) {
+      handlePlayUpNextVideo(playableUpNext[0]);
+      return;
+    }
+    if (queue.length === 0) return;
+    const idx = activeQueueId ? queue.findIndex((q) => q.id === activeQueueId) : -1;
+    let cursor = idx === -1 ? (delta > 0 ? 0 : queue.length - 1) : idx + delta;
+    while (cursor >= 0 && cursor < queue.length && isQueueItemHiddenByAi(queue[cursor])) {
+      cursor += delta;
+    }
+    if (cursor >= 0 && cursor < queue.length) {
+      handlePlayQueueItem(queue[cursor]);
+    } else if (delta > 0 && playableUpNext.length > 0) {
+      handlePlayUpNextVideo(playableUpNext[0]);
+    }
+  };
+
+  // Sync native OS / browser PiP Media Session action handlers with user-configured PiP controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Unsupported MediaSessionAction in this browser
+      }
+    };
+    const isEmbed = sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+    const pipSet = new Set(appSettings.pipControlIds);
+
+    if (!isEmbed && pipSet.has('play-pause')) {
+      setHandler('play', () => {
+        const media = getActiveMedia();
+        if (media && media.paused) void togglePlay();
+      });
+      setHandler('pause', () => {
+        const media = getActiveMedia();
+        if (media && !media.paused) void togglePlay();
+      });
+    } else {
+      setHandler('play', null);
+      setHandler('pause', null);
+    }
+
+    setHandler(
+      'seekbackward',
+      !isEmbed && pipSet.has('rewind-10')
+        ? (details) => {
+            const media = getActiveMedia();
+            const base = media ? media.currentTime : 0;
+            handleSeek(Math.max(0, base - (details.seekOffset ?? 10)));
+          }
+        : null
+    );
+    setHandler(
+      'seekforward',
+      !isEmbed && pipSet.has('forward-10')
+        ? (details) => {
+            const media = getActiveMedia();
+            const base = media ? media.currentTime : 0;
+            const max = media && Number.isFinite(media.duration) ? media.duration : base + 60;
+            handleSeek(Math.min(max, base + (details.seekOffset ?? 10)));
+          }
+        : null
+    );
+    setHandler('previoustrack', pipSet.has('prev-track') ? () => stepQueue(-1) : null);
+    setHandler('nexttrack', pipSet.has('next-track') ? () => stepQueue(1) : null);
+
+    return () => {
+      setHandler('play', null);
+      setHandler('pause', null);
+      setHandler('seekbackward', null);
+      setHandler('seekforward', null);
+      setHandler('previoustrack', null);
+      setHandler('nexttrack', null);
+    };
+  }, [sourceType, appSettings.pipControlIds, queue, upNextVideos]);
+
+  const handlePlayOfflineVideo = async (record: OfflineVideoRecord, resume: boolean) => {
+    const nonce = ++loadNonceRef.current;
+    cancelPendingLoadEffects();
+    setIsResolvingLink(false);
+    setDownloadError('');
+    setUrlError('');
+    const blob = await getOfflineVideoBlob(record.id);
+    if (loadNonceRef.current !== nonce) return;
+    if (!blob) {
+      setDownloadError('Offline video file was not found in local storage.');
+      return;
+    }
+
+    if (activeMediaUrl && activeMediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(activeMediaUrl);
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+    const isFinished =
+      record.durationSec > 0 &&
+      record.lastPositionSec >= record.durationSec - Math.max(4, record.durationSec * 0.03);
+    const resumeSec =
+      resume && !isFinished && record.lastPositionSec >= 3 ? record.lastPositionSec : 0;
+    pendingResumeSecRef.current = resumeSec > 0 ? resumeSec : null;
+    setResumedNotice(resumeSec >= 3 ? { sec: resumeSec, title: record.title } : null);
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setUpNextDismissedFor('');
+    setProxyAudioEnabled(false);
+    setEmbedInitialSeekSec(undefined);
+    setLoopEnabled(false);
+    setActiveLoopChapterId(null);
+    setLoopStart(0);
+    loopResetPendingRef.current = true;
+    setActiveQueueId(null);
+    setActiveOfflineId(record.id);
+    setActiveOriginalUrl(record.sourceUrl || '');
+    setSourceType('file');
+    setActiveMediaUrl(objectUrl);
+    setEmbedVideoId('');
+    setSourceLabel(record.title);
+    setCurrentTime(resumeSec);
+    setIsPlaying(false);
+    setBufferedRanges([]);
+
+    recordAppHistoryStart({
+      sourceKind: 'file',
+      title: record.title,
+      url: record.sourceUrl || undefined,
+      fileName: record.title,
+      initialPositionSec: resumeSec,
+    });
+
+    autoPlayTimerRef.current = window.setTimeout(() => {
+      if (loadNonceRef.current !== nonce) return;
+      const vid = videoRef.current;
+      if (vid) {
+        vid.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
+    }, 150);
+  };
+
+  const handlePlayOfflineQueue = () => {
+    if (offlineQueue.length === 0) return;
+    const first = offlineRecords.find((r) => r.id === offlineQueue[0]);
+    if (first) {
+      void handlePlayOfflineVideo(first, first.lastPositionSec > 1);
+    }
+  };
+
+  const resolveActiveMediaBlob = async (): Promise<{ blob: Blob; mimeType: string } | null> => {
+    if (sourceType === 'sample' && sampleUrl) {
+      const res = await fetch(sampleUrl);
+      const blob = await res.blob();
+      return { blob, mimeType: blob.type || 'audio/wav' };
+    }
+    if (sourceType === 'file' && activeMediaUrl) {
+      const res = await fetch(activeMediaUrl);
+      const blob = await res.blob();
+      return { blob, mimeType: blob.type || 'video/mp4' };
+    }
+    if (sourceType === 'url' && activeMediaUrl) {
+      setDownloadProgressPct(0);
+      setDownloadReceivedMb(0);
+      return downloadRemoteMediaToBlob({
+        url: activeMediaUrl,
+        onProgress: (pct, receivedBytes) => {
+          setDownloadReceivedMb(receivedBytes / (1024 * 1024));
+          setDownloadProgressPct(pct);
+        },
+      });
+    }
+    return null;
+  };
+
+  const handleSaveActiveOffline = async () => {
+    setDownloadError('');
+    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      setDownloadError(
+        'Embedded YouTube, Vimeo, and Twitch streams cannot be extracted for offline storage. Load a direct .mp4/.webm video link or add a local video file.'
+      );
+      return;
+    }
+    if (sourceType === 'hls') {
+      setDownloadError(
+        'Adaptive HLS (.m3u8) playlists split into many live chunks. Load a direct .mp4/.webm file or import a local video file for offline playback.'
+      );
+      return;
+    }
+
+    setIsDownloadingOffline(true);
+    setDownloadProgressPct(0);
+    setDownloadReceivedMb(0);
+    try {
+      const resolved = await resolveActiveMediaBlob();
+      if (!resolved) {
+        setDownloadError('Load a direct video file or stream first.');
+        return;
+      }
+      const record: OfflineVideoRecord = {
+        id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: sourceLabel || 'Saved Video',
+        sourceUrl: activeOriginalUrl || undefined,
+        sourceKind: sourceType === 'url' ? 'url' : 'file',
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.blob.size,
+        durationSec: duration > 0 ? duration : 0,
+        lastPositionSec: currentTime > 0 ? currentTime : 0,
+        savedAt: Date.now(),
+      };
+      await saveOfflineVideoBlob(record, resolved.blob);
+      await onRefreshOfflineRecords();
+      onSetOfflineQueue((prev) => (prev.includes(record.id) ? prev : [...prev, record.id]));
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : 'Unable to save video for offline playback.'
+      );
+    } finally {
+      setIsDownloadingOffline(false);
+      setDownloadProgressPct(null);
+    }
+  };
+
+  const handleDownloadActiveToDevice = async () => {
+    setDownloadError('');
+    if (
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'hls'
+    ) {
+      setDownloadError(
+        'Direct device download works on .mp4/.webm links, local files, or reference audio clips.'
+      );
+      return;
+    }
+
+    setIsDownloadingOffline(true);
+    setDownloadProgressPct(0);
+    setDownloadReceivedMb(0);
+    try {
+      const resolved = await resolveActiveMediaBlob();
+      if (!resolved) {
+        setDownloadError('Load a playable video file or direct stream first.');
+        return;
+      }
+      const filename = suggestDownloadFilename(sourceLabel || 'velox-video', resolved.mimeType);
+      triggerDeviceFileDownload(resolved.blob, filename);
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : 'Unable to download video file to your device.'
+      );
+    } finally {
+      setIsDownloadingOffline(false);
+      setDownloadProgressPct(null);
+    }
+  };
+
+  const handleImportLocalToOffline = async (file: File) => {
+    setDownloadError('');
+    setIsDownloadingOffline(true);
+    try {
+      const record: OfflineVideoRecord = {
+        id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: file.name,
+        sourceKind: 'file',
+        mimeType: file.type || 'video/mp4',
+        sizeBytes: file.size,
+        durationSec: 0,
+        lastPositionSec: 0,
+        savedAt: Date.now(),
+      };
+      await saveOfflineVideoBlob(record, file);
+      await onRefreshOfflineRecords();
+      onSetOfflineQueue((prev) => (prev.includes(record.id) ? prev : [...prev, record.id]));
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : 'Failed to store local video in Offline Vault.'
+      );
+    } finally {
+      setIsDownloadingOffline(false);
+    }
+  };
+
+  const handleMoveOfflineQueueItem = (id: string, dir: 'up' | 'down') => {
+    onSetOfflineQueue((prev) => {
+      const idx = prev.indexOf(id);
+      if (idx === -1) return prev;
+      const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleRemoveFromOfflineQueue = (id: string) => {
+    onSetOfflineQueue((prev) => prev.filter((qId) => qId !== id));
+  };
+
+  const handleDeleteOfflineVideo = async (id: string) => {
+    await deleteOfflineVideo(id);
+    onSetOfflineQueue((prev) => prev.filter((qId) => qId !== id));
+    if (activeOfflineId === id) {
+      setActiveOfflineId(null);
+    }
+    await onRefreshOfflineRecords();
+  };
+
+  const buildRecommendedItems = (): RecommendedVideoItem[] => {
+    const seen = new Set<string>();
+    const results: RecommendedVideoItem[] = [];
+    const currentYt = sourceType === 'youtube' ? embedVideoId : '';
+
+    const pushItem = (item: RecommendedVideoItem) => {
+      if (!item.url || seen.has(item.url)) return;
+      if (currentYt && item.videoId && item.videoId === currentYt) return;
+      const aiCheck = assessAiContentLikelihood({
+        title: item.title,
+        channelTitle: item.channelTitle,
+        url: item.url,
+        hiddenChannels: appSettings.hiddenAiChannels,
+      });
+      if (shouldHideAiItem(aiCheck, appSettings.hideAiContent, appSettings.aiHideThreshold)) {
+        return;
+      }
+      seen.add(item.url);
+      results.push(item);
+    };
+
+    // Prioritize remaining queue items next
+    if (queue.length > 0) {
+      const idx = activeQueueId ? queue.findIndex((q) => q.id === activeQueueId) : -1;
+      for (let i = idx + 1; i < queue.length; i++) {
+        const q = queue[i];
+        pushItem({
+          id: `q-${q.id}`,
+          videoId: q.sourceKind === 'YouTube' ? q.url.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]{11})/)?.[1] : undefined,
+          url: q.url,
+          title: q.title,
+          channelTitle: q.channelTitle || q.hostname,
+          thumbnailUrl: q.thumbnailUrl,
+          durationLabel: q.durationLabel,
+          source: 'queue',
+        });
+      }
+    }
+
+    // Authenticated Up Next feed
+    for (const v of upNextVideos) {
+      pushItem({
+        id: `un-${v.videoId}`,
+        videoId: v.videoId,
+        url: v.url,
+        title: v.title,
+        channelTitle: v.channelTitle,
+        thumbnailUrl: v.thumbnailUrl,
+        durationLabel: v.durationLabel,
+        source: 'up-next',
+      });
+    }
+
+    // Public YouTube recommendations fetched with video details
+    for (const rec of videoDetails?.recommendations || []) {
+      pushItem(rec);
+    }
+
+    return results;
+  };
+
+  const recommendedItems = buildRecommendedItems();
+  const nextPlayableRecommendation = recommendedItems[0] || null;
+  const activeVideoKey = `${sourceType}:${embedVideoId || activeOriginalUrl || activeMediaUrl || 'sample'}`;
+
+  const handlePlayRecommendation = (item: RecommendedVideoItem) => {
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    if (item.source === 'queue') {
+      const q = queue.find((x) => x.url === item.url);
+      if (q) {
+        handlePlayQueueItem(q);
+        return;
+      }
+    }
+    setCustomUrlInput(item.url);
+    void loadVideoUrl(item.url, { titleOverride: item.title });
+  };
+
+  // Autoplay preview countdown loop when video ends with Auto-Next enabled
+  useEffect(() => {
+    if (!hasEnded || !autoNext || autoplayCancelled || autoplayCountdown === null) return;
+    if (!nextPlayableRecommendation) {
+      setAutoplayCountdown(null);
+      return;
+    }
+    if (autoplayCountdown <= 0) {
+      setAutoplayCountdown(null);
+      handlePlayRecommendation(nextPlayableRecommendation);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoplayCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [hasEnded, autoNext, autoplayCancelled, autoplayCountdown, nextPlayableRecommendation?.id]);
+
+  // Compute when the outro / end-screen begins for "Show Up Next before videos end"
+  const outroTriggerSec = (() => {
+    if (!duration || duration < 15) return Number.POSITIVE_INFINITY;
+    const candidates: number[] = [];
+    const sponsorOutro = sponsorSegments.find((s) => s.category === 'outro');
+    if (sponsorOutro && sponsorOutro.segment[0] > 5) candidates.push(sponsorOutro.segment[0]);
+    const esMinMs = (videoDetails?.endScreenElements || [])
+      .map((el) => el.startMs)
+      .filter((ms) => ms > 5000);
+    if (esMinMs.length > 0) candidates.push(Math.min(...esMinMs) / 1000);
+    const outroChapter = chapters.find(
+      (c) =>
+        c.startSec > duration * 0.5 &&
+        /\b(outro|ending|end\s*screen|credits|wrap\s*up|closing)\b/i.test(c.title)
+    );
+    if (outroChapter) candidates.push(outroChapter.startSec);
+    candidates.push(Math.max(duration * 0.85, duration - 20));
+    return Math.min(...candidates);
+  })();
+
+  const shouldShowUpNextOutro =
+    Boolean(appSettings.showUpNextBeforeEnd) &&
+    !hasEnded &&
+    duration >= 15 &&
+    currentTime >= outroTriggerSec &&
+    currentTime < duration &&
+    Boolean(nextPlayableRecommendation) &&
+    upNextDismissedFor !== activeVideoKey;
+
+  const handleReplayVideo = useCallback(() => {
+    clipReplayEndRef.current = null;
+    replayGuardUntilRef.current = performance.now() + 900;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setCurrentTime(0);
+
+    if (sourceType === 'youtube' || sourceType === 'vimeo') {
+      issueEmbedSeek(0);
+      setIsPlaying(true);
+      return;
+    }
+    const media = getActiveMedia();
+    if (!media) return;
+    try {
+      media.currentTime = 0;
+    } catch {
+      // Ignore seek errors on unready media
+    }
+    ensureDSPConnected(media);
+    media.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+  }, [sourceType, issueEmbedSeek]);
+
+  const handleReplayClip = useCallback(() => {
+    if (!activeClipRange || activeClipRange.end <= activeClipRange.start) return;
+    const startSec = Math.max(0, activeClipRange.start);
+    const endSec = duration > 0 ? Math.min(duration, activeClipRange.end) : activeClipRange.end;
+    clipReplayEndRef.current = endSec > startSec ? endSec : null;
+    replayGuardUntilRef.current = performance.now() + 900;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    setAutoplayCountdown(null);
+    setAutoplayCancelled(false);
+    setForceEndScreenPreview(false);
+    setCurrentTime(startSec);
+
+    if (sourceType === 'youtube' || sourceType === 'vimeo') {
+      issueEmbedSeek(startSec);
+      setIsPlaying(true);
+      return;
+    }
+    const media = getActiveMedia();
+    if (!media) return;
+    try {
+      media.currentTime = startSec;
+    } catch {
+      // Ignore seek errors on unready media
+    }
+    ensureDSPConnected(media);
+    media.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+  }, [activeClipRange, duration, sourceType, issueEmbedSeek]);
+
+  const handleMediaEnded = () => {
+    if (performance.now() < replayGuardUntilRef.current) return;
+    if (clipReplayEndRef.current !== null) {
+      clipReplayEndRef.current = null;
+    }
+    if (loopEnabled && loopEnd > loopStart) {
+      const media = getActiveMedia();
+      if (media) {
+        replayGuardUntilRef.current = performance.now() + 600;
+        hasEndedRef.current = false;
+        setHasEnded(false);
+        media.currentTime = loopStart;
+        media.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      } else if (sourceType === 'youtube' || sourceType === 'vimeo') {
+        handleSeek(loopStart);
+        setIsPlaying(true);
+      }
+      return;
+    }
+    if (appSettings.repeatVideoEnabled) {
+      replayGuardUntilRef.current = performance.now() + 600;
+      hasEndedRef.current = false;
+      setHasEnded(false);
+      setAutoplayCountdown(null);
+      if (sourceType === 'youtube' || sourceType === 'vimeo') {
+        issueEmbedSeek(0);
+        setIsPlaying(true);
+      } else {
+        const media = getActiveMedia();
+        if (media) {
+          media.currentTime = 0;
+          media.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+        }
+      }
+      return;
+    }
+    setIsPlaying(false);
+
+    // Mark active watch history entry as finished so next load starts at 0:00
+    if (recordAppHistory && !privateMode && activeHistoryId && sourceType !== 'sample') {
+      const endDur = duration > 0 ? duration : currentTime;
+      onUpdateAppHistory((prev) => {
+        const existing = prev.find((item) => item.id === activeHistoryId);
+        if (!existing) return prev;
+        return upsertWatchHistoryEntry(prev, {
+          id: existing.id,
+          sourceKind: existing.sourceKind,
+          title: existing.title,
+          url: existing.url,
+          videoId: existing.videoId,
+          hostname: existing.hostname,
+          thumbnailUrl: existing.thumbnailUrl,
+          watchedAt: Date.now(),
+          lastPositionSec: endDur,
+          durationSec: endDur > 0 ? endDur : existing.durationSec,
+          playbackSpeed: speed,
+          incrementWatchCount: false,
+          completed: true,
+        });
+      });
+    }
+
+    // If playing inside the dedicated Offline Playback Queue, advance inside offlineQueue first
+    if (activeOfflineId && offlineAutoAdvance && offlineQueue.length > 0) {
+      const offIdx = offlineQueue.indexOf(activeOfflineId);
+      if (offIdx !== -1 && offIdx + 1 < offlineQueue.length) {
+        const nextRec = offlineRecords.find((r) => r.id === offlineQueue[offIdx + 1]);
+        if (nextRec) {
+          void handlePlayOfflineVideo(nextRec, nextRec.lastPositionSec >= 3);
+          return;
+        }
+      }
+    }
+
+    hasEndedRef.current = true;
+    setHasEnded(true);
+    setForceEndScreenPreview(false);
+    if (autoNext && nextPlayableRecommendation) {
+      setAutoplayCancelled(false);
+      setAutoplayCountdown(Math.max(3, Math.min(20, appSettings.autoplayCountdownSec || 8)));
+    } else {
+      setAutoplayCountdown(null);
+    }
+  };
+
+  const maxLoopDuration = Math.max(0.5, duration);
+  const handleLoopStartChange = (nextStart: number) => {
+    setActiveLoopChapterId(null);
+    const clamped = Math.max(0, Math.min(nextStart, Math.max(0, loopEnd - 0.5)));
+    setLoopStart(Math.round(clamped * 10) / 10);
+  };
+  const handleLoopEndChange = (nextEnd: number) => {
+    setActiveLoopChapterId(null);
+    const clamped = Math.min(maxLoopDuration, Math.max(loopStart + 0.5, nextEnd));
+    setLoopEnd(Math.round(clamped * 10) / 10);
+  };
+  const toggleSectionLoop = () => {
+    setLoopEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        setActiveLoopChapterId(null);
+      } else {
+        const safeEnd = loopEnd <= loopStart ? maxLoopDuration : Math.min(loopEnd, maxLoopDuration);
+        setLoopEnd(safeEnd);
+        if (currentTime < loopStart || currentTime >= safeEnd) {
+          handleSeek(loopStart);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleToggleLoopChapter = (chapter: VideoChapter) => {
+    if (activeLoopChapterId === chapter.id && loopEnabled) {
+      setLoopEnabled(false);
+      setActiveLoopChapterId(null);
+      return;
+    }
+
+    const chStart = Math.max(0, chapter.startSec);
+    const chEnd = Math.max(chStart + 0.5, chapter.endSec);
+    setLoopStart(chStart);
+    setLoopEnd(chEnd);
+    setLoopEnabled(true);
+    setActiveLoopChapterId(chapter.id);
+    if (currentTime < chStart || currentTime >= chEnd) {
+      handleSeek(chStart);
+    }
+  };
+
+  const handleAddCustomChapters = (nextChapters: VideoChapter[]) => {
+    setChapters(normalizeChapterBounds(nextChapters, duration, 'custom', false));
+    setChaptersAutoGenerated(false);
+    setActiveLoopChapterId(null);
+  };
+
+  const handleAddCurrentTimeChapter = (title: string) => {
+    const markerTime = Math.max(0, Math.round(currentTime * 10) / 10);
+    setChapters((prev) => {
+      const next: VideoChapter[] = [
+        ...prev,
+        {
+          id: `ch-custom-${Date.now()}`,
+          title,
+          startSec: markerTime,
+          endSec: duration > markerTime ? duration : markerTime + 10,
+          source: 'custom',
+          isAutoGenerated: false,
+        },
+      ];
+      return normalizeChapterBounds(next, duration, 'custom', false);
+    });
+    setChaptersAutoGenerated(false);
+  };
+
+  const activeQueueIndex = activeQueueId
+    ? queue.findIndex((q) => q.id === activeQueueId)
+    : -1;
+  const canStepPrev = queue.length > 0 && activeQueueIndex > 0;
+  const canStepNext =
+    (queue.length > 0 && (activeQueueIndex === -1 || activeQueueIndex < queue.length - 1)) ||
+    upNextVideos.length > 0;
+  const canAddCurrentLink =
+    Boolean(activeOriginalUrl) && !queue.some((q) => q.url === activeOriginalUrl);
+
+  const togglePictureInPicture = async () => {
+    setPipNotice('');
+    if (isPipActive || document.pictureInPictureElement) {
+      await exitActivePiP();
+      setIsPipActive(false);
+      return;
+    }
+
+    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      setPipNotice(
+        'Embedded players isolate PiP control inside their frame. For Auto-PiP on YouTube/Vimeo/Twitch, use the Cross-Browser HUD directly on the site, or load a direct video file or stream.'
+      );
+      return;
+    }
+
+    if (sourceType === 'sample' && audioRef.current?.paused) {
+      ensureDSPConnected(audioRef.current);
+      try {
+        await audioRef.current.play();
+        setIsPlaying(true);
+      } catch {
+        // Continue to stream setup
+      }
+    }
+
+    const target = await getPipTargetVideo();
+    if (!target) {
+      setPipNotice('Picture-in-Picture is not supported by this browser.');
+      return;
+    }
+
+    try {
+      const ok = await requestVideoPiP(target);
+      if (!ok) {
+        setPipNotice('Picture-in-Picture is not supported in this browser.');
+      }
+    } catch {
+      setPipNotice(
+        'Start playing the video first, or check that your browser allows Picture-in-Picture for this stream.'
+      );
+    }
+  };
+
+  const testFloatingHUD = () => {
+    try {
+      mountVeloxPreviewHud({
+        maxSpeed: 20,
+        defaultSpeed: speed,
+        preservePitch: pitchMode !== 'raw-rate',
+        antiResetGuard: true,
+        vocalCompressor: pitchMode === 'vocal-boost',
+        autoPictureInPicture,
+        sponsorBlockEnabled: adBlockConfig.sponsorBlockEnabled,
+        blockVideoAds: adBlockConfig.blockVideoAds,
+        hudPosition: 'bottom-right',
+      });
+      setHudNotice('Floating HUD active in bottom-right corner. Tap presets inside it to test.');
+      setTimeout(() => setHudNotice(''), 4500);
+    } catch {
+      setHudNotice('Could not open preview HUD.');
+    }
+  };
+
+  const handleToggleSponsorCategory = (cat: SponsorCategory) => {
+    setAdBlockConfig((prev) => {
+      const exists = prev.sponsorCategories.includes(cat);
+      const nextCats = exists
+        ? prev.sponsorCategories.filter((c) => c !== cat)
+        : [...prev.sponsorCategories, cat];
+      return { ...prev, sponsorCategories: nextCats };
+    });
+  };
+
+  const handleSponsorSkipEvent = (seg: SponsorSegment) => {
+    const saved = Math.max(0, seg.segment[1] - seg.segment[0]);
+    setAdBlockStats((prev) => ({
+      ...prev,
+      segmentsSkipped: prev.segmentsSkipped + 1,
+      timeSavedSec: prev.timeSavedSec + saved,
+    }));
+    setLastSkippedNotice(seg);
+    setTimeout(() => {
+      setLastSkippedNotice((cur) => (cur?.UUID === seg.UUID ? null : cur));
+    }, 6500);
+  };
+
+  const handleUndoSponsorSkip = (seg: SponsorSegment) => {
+    setIgnoredSponsorUuids((prev) => (prev.includes(seg.UUID) ? prev : [...prev, seg.UUID]));
+    setLastSkippedNotice(null);
+    handleSeek(Math.max(0, seg.segment[0] + 0.1));
+  };
+
+  const adjustSpeed = (delta: number) => {
+    setSpeed((prev) => {
+      const next = Math.round((prev + delta) * 100) / 100;
+      return Math.max(0.25, Math.min(20, next));
+    });
+  };
+
+  const handleRateYouTubeVideo = async (nextRating: YouTubeRatingValue) => {
+    if (!activeYouTubeVideoId || !ytAccessToken) return;
+    const prev = ytEngagement;
+    setYtRatingSubmitting(true);
+    setYtEngagementError('');
+
+    if (prev) {
+      let nextLikes = prev.likes;
+      let nextDislikes = prev.dislikes;
+      if (prev.userRating === 'like') nextLikes = Math.max(0, nextLikes - 1);
+      if (prev.userRating === 'dislike') nextDislikes = Math.max(0, nextDislikes - 1);
+      if (nextRating === 'like') nextLikes += 1;
+      if (nextRating === 'dislike') nextDislikes += 1;
+      setYtEngagement({
+        ...prev,
+        likes: nextLikes,
+        dislikes: nextDislikes,
+        userRating: nextRating,
+      });
+    }
+
+    try {
+      await rateYouTubeVideo(ytAccessToken, activeYouTubeVideoId, nextRating);
+    } catch (err) {
+      if (prev) setYtEngagement(prev);
+      if (err instanceof YouTubeAuthExpiredError) {
+        handleYouTubeSessionExpired(err.message);
+      } else {
+        setYtEngagementError(
+          err instanceof Error ? err.message : 'Unable to submit rating to YouTube.'
+        );
+      }
+    } finally {
+      setYtRatingSubmitting(false);
+    }
+  };
+
+  const updateScrubberPreviewAtClientX = (clientX: number, rect: DOMRect) => {
+    if (!rect.width) return;
+    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    if (isLiveStreamRef.current && dvrRange.isSeekable && dvrRange.end > dvrRange.start) {
+      const time = dvrRange.start + (pct / 100) * (dvrRange.end - dvrRange.start);
+      setScrubberPreview({ time, pct });
+      return;
+    }
+    const maxDur = Math.max(1, Number.isFinite(duration) ? duration : 1);
+    const time = (pct / 100) * maxDur;
+    setScrubberPreview({ time, pct });
+  };
+
+  const handleTakeScreenshot = async () => {
+    setScreenshotError('');
+    setScreenshotNeedsTabCapture(false);
+    setScreenshotCopied(false);
+
+    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      setScreenshotError(
+        'Embedded players isolate frames from direct export. Capture the current tab frame in full quality below.'
+      );
+      setScreenshotNeedsTabCapture(true);
+      return;
+    }
+
+    const targetEl = sourceType === 'sample' ? canvasRef.current : videoRef.current;
+    if (!targetEl) {
+      setScreenshotError('Load or start a video before taking a screenshot.');
+      return;
+    }
+
+    try {
+      const shot = captureElementFramePng(targetEl, sourceLabel, currentTime);
+      setCapturedShot(shot);
+    } catch (err) {
+      if (err instanceof ScreenshotCorsError) {
+        setScreenshotError(err.message);
+        setScreenshotNeedsTabCapture(true);
+      } else {
+        setScreenshotError(err instanceof Error ? err.message : 'Failed to capture video frame.');
+      }
+    }
+  };
+
+  const handleCaptureTabFrame = async () => {
+    setScreenshotError('');
+    setIsCapturingTabFrame(true);
+    setScreenshotCopied(false);
+    try {
+      const shot = await captureDisplayFramePng(sourceLabel, currentTime);
+      setCapturedShot(shot);
+      setScreenshotNeedsTabCapture(false);
+    } catch (err) {
+      setScreenshotError(
+        err instanceof Error
+          ? err.message
+          : 'Tab capture was cancelled or denied by browser permissions.'
+      );
+    } finally {
+      setIsCapturingTabFrame(false);
+    }
+  };
+
+  const handleDownloadScreenshot = () => {
+    if (!capturedShot) return;
+    const link = document.createElement('a');
+    link.href = capturedShot.dataUrl;
+    link.download = formatScreenshotFilename(capturedShot.sourceTitle, capturedShot.timeSec);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleCopyScreenshot = async () => {
+    if (!capturedShot) return;
+    try {
+      if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+        const res = await fetch(capturedShot.dataUrl);
+        const blob = await res.blob();
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setScreenshotCopied(true);
+        setTimeout(() => setScreenshotCopied(false), 2500);
+      } else {
+        setScreenshotError('Clipboard image copy is unavailable in this browser. Use Save PNG instead.');
+      }
+    } catch {
+      setScreenshotError('Could not copy image to clipboard. Use Save PNG to download.');
+    }
+  };
+
+  const isEmbedSource =
+    sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+  const frameBridgeActive = isEmbedSource ? speed > 2 : speed > browserMaxRate;
+  const isLiveStream =
+    sourceType === 'twitch' ||
+    Boolean(videoDetails?.isLive) ||
+    liveChatDetectedLive ||
+    (sourceType === 'hls' && duration === Number.POSITIVE_INFINITY);
+  isLiveStreamRef.current = isLiveStream;
+
+  // Keep DVR state cleanly reset or synced for embeds
+  useEffect(() => {
+    if (!isLiveStream) {
+      setDvrRange(DEFAULT_DVR_RANGE);
+      return;
+    }
+    if (sourceType === 'youtube') {
+      setDvrRange(getEmbedLiveDvrRange(currentTime, duration, true));
+    } else if (sourceType === 'hls' && videoRef.current) {
+      setDvrRange(getMediaDvrRange(videoRef.current, currentTime, true));
+    } else if (sourceType === 'twitch') {
+      setDvrRange({
+        isLive: true,
+        isSeekable: false,
+        start: 0,
+        end: 0,
+        windowSec: 0,
+        behindLiveSec: 0,
+        atLiveEdge: true,
+      });
+    }
+  }, [isLiveStream, sourceType, currentTime, duration]);
+
+  // Auto-open live chat when a livestream is detected on YouTube or Twitch
+  useEffect(() => {
+    if (videoDetails?.isLive && (sourceType === 'youtube' || sourceType === 'twitch')) {
+      setShowLiveChat(true);
+      setLiveChatDetectedLive(true);
+      if (videoDetails.viewCountText) {
+        setLiveViewerText(videoDetails.viewCountText);
+      }
+    }
+  }, [videoDetails?.isLive, videoDetails?.viewCountText, sourceType]);
+
+  // Reset live detection flags when switching sources
+  useEffect(() => {
+    if (sourceType === 'sample' || sourceType === 'file') {
+      setLiveChatDetectedLive(false);
+      setLiveChatHasData(false);
+      setLiveViewerText('');
+      setShowLiveChat(false);
+    } else if (sourceType === 'twitch') {
+      setLiveChatDetectedLive(true);
+      setLiveChatHasData(true);
+      setShowLiveChat(true);
+    } else {
+      setLiveChatDetectedLive(false);
+      setLiveChatHasData(false);
+      setLiveViewerText('');
+    }
+  }, [sourceType, embedVideoId, activeOriginalUrl]);
+
+  // Cleanup any pending scrub rAF on unmount
+  useEffect(() => {
+    return () => {
+      if (scrubRafRef.current !== null) {
+        cancelAnimationFrame(scrubRafRef.current);
+        scrubRafRef.current = null;
+      }
+    };
+  }, []);
+
+  // Cross-platform fullscreen lifecycle sync (Chromium, Safari, iOS WebKit, Firefox)
+  useEffect(() => {
+    return addFullscreenChangeListener((active) => {
+      setIsFullscreen(active);
+    }, videoRef.current);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (getFullscreenElement(videoRef.current)) {
+      await exitAnyFullscreen(videoRef.current);
+    } else {
+      await requestElementFullscreen(playerContainerRef.current, videoRef.current);
+    }
+  }, []);
+
+  // Auto-hide controls after inactivity while playing
+  const clearControlsHideTimer = useCallback(() => {
+    if (controlsHideTimerRef.current !== null) {
+      window.clearTimeout(controlsHideTimerRef.current);
+      controlsHideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    clearControlsHideTimer();
+    const delaySec = appSettings.controlsAutoHideSec;
+    if (!isPlaying || isSettingsMenuOpen || hudInteracting || isPanningVideo || delaySec === 0) {
+      return;
+    }
+    controlsHideTimerRef.current = window.setTimeout(() => {
+      setControlsVisible(false);
+    }, delaySec * 1000);
+  }, [
+    appSettings.controlsAutoHideSec,
+    isPlaying,
+    isSettingsMenuOpen,
+    hudInteracting,
+    isPanningVideo,
+    clearControlsHideTimer,
+  ]);
+
+  useEffect(() => {
+    if (!isPlaying || isSettingsMenuOpen || hudInteracting || isPanningVideo || appSettings.controlsAutoHideSec === 0) {
+      setControlsVisible(true);
+      clearControlsHideTimer();
+      return;
+    }
+    clearControlsHideTimer();
+    controlsHideTimerRef.current = window.setTimeout(() => {
+      setControlsVisible(false);
+    }, appSettings.controlsAutoHideSec * 1000);
+    return clearControlsHideTimer;
+  }, [
+    isPlaying,
+    isSettingsMenuOpen,
+    hudInteracting,
+    isPanningVideo,
+    appSettings.controlsAutoHideSec,
+    clearControlsHideTimer,
+  ]);
+
+  // Clear temporary drawing & image overlays automatically whenever exiting fullscreen
+  useEffect(() => {
+    if (!isFullscreen) {
+      setDrawMode(false);
+      setOverlayImage((prev) => {
+        if (prev?.url) {
+          try {
+            URL.revokeObjectURL(prev.url);
+          } catch {
+            // Ignore
+          }
+        }
+        return null;
+      });
+    }
+  }, [isFullscreen]);
+
+  const handleInsertOverlayImage = (file: File | null, expectGif = false) => {
+    if (!file) return;
+    if (expectGif) {
+      if (file.type !== 'image/gif' && !file.name.toLowerCase().endsWith('.gif')) {
+        setUrlError('Select a valid animated or static .gif file.');
+        return;
+      }
+      if (file.size > 12 * 1024 * 1024) {
+        setUrlError('Overlay GIF must be 12 MB or smaller.');
+        return;
+      }
+      void file
+        .slice(0, 6)
+        .arrayBuffer()
+        .then((buf) => {
+          const bytes = new Uint8Array(buf);
+          const header = String.fromCharCode(...bytes);
+          if (header !== 'GIF87a' && header !== 'GIF89a') {
+            setUrlError('File does not contain a valid GIF87a/GIF89a header.');
+            return;
+          }
+          const nextUrl = URL.createObjectURL(file);
+          setOverlayImage((prev) => {
+            if (prev?.url) {
+              try {
+                URL.revokeObjectURL(prev.url);
+              } catch {
+                // Ignore
+              }
+            }
+            return {
+              url: nextUrl,
+              xPct: 32,
+              yPct: 22,
+              widthPct: 32,
+              opacity: 0.95,
+              isGif: true,
+              fileName: file.name,
+            };
+          });
+          setDrawMode(false);
+        })
+        .catch(() => {
+          setUrlError('Could not read the selected GIF file.');
+        });
+      return;
+    }
+
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    if (!allowedTypes.has(file.type)) {
+      setUrlError('Only PNG, JPEG, WebP, or GIF images can be overlaid.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUrlError('Overlay image must be 10 MB or smaller.');
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    setOverlayImage((prev) => {
+      if (prev?.url) {
+        try {
+          URL.revokeObjectURL(prev.url);
+        } catch {
+          // Ignore
+        }
+      }
+      return {
+        url: nextUrl,
+        xPct: 35,
+        yPct: 24,
+        widthPct: 28,
+        opacity: 0.95,
+        isGif: file.type === 'image/gif',
+        fileName: file.name,
+      };
+    });
+    setDrawMode(false);
+  };
+
+  const stepFrame = (direction: -1 | 1) => {
+    if (sourceType === 'twitch') return;
+    if (isLiveStream && !dvrRange.isSeekable) return;
+    const fps = appSettings.frameStepFps || 30;
+    const delta = (1 / fps) * direction;
+    const media = getActiveMedia();
+    if (media && !media.paused) {
+      media.pause();
+      setIsPlaying(false);
+    } else if (isPlaying && (sourceType === 'youtube' || sourceType === 'vimeo')) {
+      setIsPlaying(false);
+    }
+    const baseTime = media ? media.currentTime : currentTime;
+    const target = clampSeekTarget(baseTime + delta, dvrRange, duration);
+    handleSeek(target, { fast: false });
+    revealControls();
+  };
+
+  const handleGoLive = () => {
+    if (sourceType === 'hls' && videoRef.current) {
+      const seekable = videoRef.current.seekable;
+      if (seekable && seekable.length > 0) {
+        const edge = seekable.end(seekable.length - 1);
+        handleSeek(Math.max(0, edge - 1.25));
+        if (videoRef.current.paused) {
+          videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+        return;
+      }
+    }
+    if (sourceType === 'youtube' && duration > 0 && Number.isFinite(duration)) {
+      handleSeek(Math.max(0, duration - 1.25));
+      setIsPlaying(true);
+      return;
+    }
+    if (duration > 0 && Number.isFinite(duration)) {
+      handleSeek(Math.max(0, duration - 1.25));
+    }
+  };
+
+  const shortcutHandlersRef = useRef<Record<ShortcutActionId, () => void>>({
+    playPause: () => {},
+    speedUp: () => {},
+    speedDown: () => {},
+    resetSpeed: () => {},
+    seekBack: () => {},
+    seekForward: () => {},
+    muteToggle: () => {},
+    pipToggle: () => {},
+    loopToggle: () => {},
+    screenshot: () => {},
+    nextVideo: () => {},
+    prevVideo: () => {},
+  });
+
+  shortcutHandlersRef.current = {
+    playPause: () => {
+      void togglePlay();
+    },
+    speedUp: () => adjustSpeed(0.25),
+    speedDown: () => adjustSpeed(-0.25),
+    resetSpeed: () => setSpeed(1),
+    seekBack: () => {
+      if (isLiveStream && !dvrRange.isSeekable) return;
+      const minPos = isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
+      handleSeek(Math.max(minPos, currentTime - appSettings.skipStepSeconds));
+    },
+    seekForward: () => {
+      if (isLiveStream && !dvrRange.isSeekable) return;
+      const target = clampSeekTarget(
+        currentTime + appSettings.skipStepSeconds,
+        dvrRange,
+        duration
+      );
+      handleSeek(target);
+    },
+    muteToggle: () => toggleMute(),
+    pipToggle: () => {
+      void togglePictureInPicture();
+    },
+    loopToggle: () => toggleSectionLoop(),
+    screenshot: () => {
+      void handleTakeScreenshot();
+    },
+    nextVideo: () => stepQueue(1),
+    prevVideo: () => stepQueue(-1),
+  };
+
+  useEffect(() => {
+    if (!isActiveTab || !appSettings.keyboardShortcutsEnabled) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e.target)) return;
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        e.preventDefault();
+        revealControls();
+        void toggleFullscreen();
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ',' || e.key === '.')) {
+        e.preventDefault();
+        stepFrame(e.key === ',' ? -1 : 1);
+        return;
+      }
+      const action = matchShortcutAction(e, appSettings.keyboardShortcuts);
+      if (!action) return;
+      e.preventDefault();
+      revealControls();
+      shortcutHandlersRef.current[action]?.();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isActiveTab,
+    appSettings.keyboardShortcutsEnabled,
+    appSettings.keyboardShortcuts,
+    revealControls,
+    toggleFullscreen,
+  ]);
+
+  const effectiveControlsVisible =
+    controlsVisible ||
+    !isPlaying ||
+    isSettingsMenuOpen ||
+    hudInteracting ||
+    isScrubbing ||
+    drawMode ||
+    appSettings.controlsAutoHideSec === 0;
+  const videoClarityCss = buildVideoClarityFilter(
+    appSettings.videoClarityPreset,
+    appSettings.videoBrightness,
+    appSettings.videoContrast,
+    appSettings.videoSaturation,
+    appSettings.videoGamma
+  );
+  const videoAspectClipPath = buildAspectCropClipPath(appSettings.videoAspectCrop);
+  const gammaExponent = 1 / Math.max(0.5, Math.min(2.2, appSettings.videoGamma || 1));
+  const scrubberCanSeek =
+    sourceType !== 'twitch' && (!isLiveStream || dvrRange.isSeekable);
+  const scrubberMin =
+    isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
+  const scrubberMax =
+    isLiveStream && dvrRange.isSeekable
+      ? Math.max(dvrRange.start + 1, dvrRange.end)
+      : Math.max(1, Number.isFinite(duration) ? duration : 1);
+  const scrubberSpan = Math.max(1, scrubberMax - scrubberMin);
+  const displayTimelinePos = isScrubbing && scrubPreviewTime !== null
+    ? scrubPreviewTime
+    : currentTime;
+  const scrubberFillPct =
+    isLiveStream && !dvrRange.isSeekable
+      ? 100
+      : Math.max(0, Math.min(100, ((displayTimelinePos - scrubberMin) / scrubberSpan) * 100));
+
+  return (
+    <div className="space-y-4">
+      {tvModeActive && (
+        <div className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/55 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-[0_0_24px_rgba(0,240,255,0.16)]">
+          <div className="flex items-center gap-2.5">
+            <Tv className="w-5 h-5 text-[#00F0FF]" />
+            <div>
+              <p className="text-sm font-bold text-[#E6F1FF]">
+                TV Big-Screen Companion Mode Active
+              </p>
+              <p className="text-xs text-[#8A9BB8]">
+                High-visibility D-pad friendly controls · {sourceLabel} · {speed.toFixed(2)}x
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="min-h-[44px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF]"
+            >
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustSpeed(-0.25)}
+              className="min-h-[44px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-bold text-[#E6F1FF]"
+            >
+              -0.25x
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustSpeed(0.25)}
+              className="min-h-[44px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-bold text-[#E6F1FF]"
+            >
+              +0.25x
+            </button>
+            <button
+              type="button"
+              onClick={() => setTvModeActive(false)}
+              className="min-h-[44px] px-3 rounded-lg bg-[#FF2A6D] text-xs font-bold text-white"
+            >
+              Exit TV Mode
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className={`grid grid-cols-1 ${tvModeActive ? 'gap-6' : 'lg:grid-cols-12 gap-6'} items-start`}>
+      {/* Left / Primary Column: Paste Link Bar + Interactive Player + Queue Spot */}
+      <div className={`${tvModeActive ? 'w-full' : 'lg:col-span-7'} space-y-6`}>
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF] tracking-wide">
+              Ultra-Speed Playback Lab
+            </h1>
+            <p className="text-xs text-[#8A9BB8] mt-0.5">
+              <span className="truncate max-w-[220px] inline-block align-bottom">{sourceLabel}</span>
+              <span aria-hidden="true"> · </span>
+              <span>
+                {frameBridgeActive
+                  ? `Hybrid ${isEmbedSource ? '2x' : `${browserMaxRate}x`} + Frame Bridge`
+                  : 'Native Engine'}
+              </span>
+              <span aria-hidden="true"> · </span>
+              <span>
+                {dspActive
+                  ? 'DSP Clarity Active'
+                  : pitchMode === 'raw-rate'
+                    ? 'Raw Pitch'
+                    : 'Pitch Locked'}
+              </span>
+              <span aria-hidden="true"> · </span>
+              <span className={isPipActive ? 'text-[#00F0FF]' : undefined}>
+                {isPipActive
+                  ? 'PiP Active'
+                  : autoPictureInPicture
+                    ? 'Auto-PiP On'
+                    : 'Auto-PiP Off'}
+              </span>
+              <span aria-hidden="true"> · </span>
+              <span className={autoNext ? 'text-[#00F0FF]' : undefined}>
+                {autoNext ? 'Auto-Next On' : 'Auto-Next Off'}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open Velox Settings"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.98] transition whitespace-nowrap shrink-0"
+            >
+              <Settings className="w-4 h-4 text-[#00F0FF]" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.98] transition whitespace-nowrap shrink-0"
+            >
+              <FolderOpen className="w-4 h-4 text-[#00F0FF]" />
+              Open File
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/*,audio/*"
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+          </div>
+        </div>
+
+        {/* Copy & Paste Video Link Bar */}
+        <form onSubmit={handleLoadUrlSubmit} className="mb-4 space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1 flex items-center">
+              <Link2 className="w-4 h-4 text-[#00F0FF]/70 absolute left-3.5 pointer-events-none" />
+              <input
+                type="text"
+                inputMode="url"
+                value={customUrlInput}
+                onChange={(e) => setCustomUrlInput(e.target.value)}
+                placeholder="Paste YouTube, Twitch, Vimeo, DuckDuckGo, .mp4, or .m3u8 link..."
+                aria-label="Paste video or livestream link"
+                className="w-full min-h-[44px] rounded-lg bg-[#070910] border border-[#23304C] pl-10 pr-10 text-sm text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+              />
+              {customUrlInput && (
+                <button
+                  type="button"
+                  onClick={() => setCustomUrlInput('')}
+                  aria-label="Clear link input"
+                  className="absolute right-1 min-h-[40px] min-w-[40px] flex items-center justify-center text-[#8A9BB8] hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOneTapPaste}
+                disabled={isResolvingLink}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <ClipboardPaste className="w-4 h-4 text-[#00F0FF]" />
+                Paste
+              </button>
+
+              {isLikelySearchQuery(customUrlInput) ? (
+                <a
+                  href={buildDuckDuckGoVideoSearchUrl(customUrlInput)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
+                >
+                  <Search className="w-4 h-4" />
+                  Search DuckDuckGo
+                </a>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={isResolvingLink || !customUrlInput.trim()}
+                    onClick={() => void loadVideoUrl(customUrlInput, { privateOverride: true })}
+                    data-tip="Open Private"
+                    title="Open in Private / Incognito Mode (no watch history or embed cookies)"
+                    aria-label="Open link in private mode"
+                    className="vx-tip min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#A78BFA]/60 hover:text-[#DDD6FE] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-45"
+                  >
+                    <EyeOff className="w-4 h-4 text-[#A78BFA]" />
+                    <span className="hidden md:inline">Private</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isResolvingLink}
+                    className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-60 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
+                  >
+                    {isResolvingLink ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Loading...
+                      </>
+                    ) : (
+                      'Play Link'
+                    )}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <a
+              href={buildDuckDuckGoVideoSearchUrl(
+                isLikelySearchQuery(customUrlInput) ? customUrlInput : 'video'
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8A9BB8] hover:text-[#00F0FF] transition"
+            >
+              <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
+              Find videos on DuckDuckGo Search
+            </a>
+
+            {recentLinks.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <span className="text-[11px] text-[#8A9BB8] whitespace-nowrap shrink-0">
+                  Recent:
+                </span>
+                {recentLinks.map((item) => (
+                  <button
+                    key={item.url}
+                    type="button"
+                    onClick={() => {
+                      setCustomUrlInput(item.url);
+                      loadVideoUrl(item.url);
+                    }}
+                    className="min-h-[36px] px-2.5 py-1 rounded-md bg-[#070910] border border-[#23304C] text-[11px] text-[#C7D4EA] hover:text-[#00F0FF] hover:border-[#00F0FF]/50 truncate max-w-[180px] shrink-0 transition"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {appSettings.linkPreviewsEnabled && (
+            <LinkPreviewCard
+              preview={urlPreview}
+              isLoading={isLoadingUrlPreview}
+              animatedThumbnails={effectiveAnimatedThumbnails}
+              hiddenAiChannels={appSettings.hiddenAiChannels}
+              onPlayNow={(url, title) => {
+                setUrlPreview(null);
+                setPreviewDismissedFor(customUrlInput.trim());
+                void loadVideoUrl(url, { titleOverride: title });
+              }}
+              onAddToQueue={handleAddPreviewToQueue}
+              onHideChannel={handleHideChannel}
+              onDismiss={() => {
+                setUrlPreview(null);
+                setPreviewDismissedFor(customUrlInput.trim());
+              }}
+            />
+          )}
+        </form>
+
+        {privateMode && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#19132B] border border-[#A78BFA]/45 px-3 py-2 text-xs"
+          >
+            <span className="inline-flex items-center gap-2 text-[#EDE9FE]">
+              <EyeOff className="w-4 h-4 text-[#A78BFA] shrink-0" />
+              <span>
+                <strong>Private Mode Active</strong> — No app history, recent links, resume points, or embed cookies recorded.
+              </span>
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  switchToSample();
+                  setCustomUrlInput('');
+                  setPrivateMode(false);
+                }}
+                className="min-h-[30px] rounded-md bg-[#2A2044] border border-[#A78BFA]/40 px-2.5 text-[11px] font-semibold text-[#EDE9FE] hover:border-[#A78BFA]"
+              >
+                Clear Session
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrivateMode(false)}
+                className="min-h-[30px] rounded-md bg-[#0F0B1A] border border-[#3B2E5E] px-2.5 text-[11px] font-semibold text-[#C4B5FD] hover:text-white"
+              >
+                Exit Private
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Player Viewport + Optional Docked Live Chat Split */}
+        <div
+          className={`flex flex-col ${
+            showLiveChat ? 'lg:flex-row gap-3 items-stretch' : ''
+          }`}
+        >
+        <div
+          className={`relative flex-1 min-w-0 w-full aspect-video ${
+            appSettings.ambilightEnabled ? 'overflow-visible' : 'overflow-hidden'
+          }`}
+        >
+        <AmbilightBackdrop
+          enabled={appSettings.ambilightEnabled && !isFullscreen}
+          videoRef={videoRef}
+          isEmbedSource={isEmbedSource}
+          blurPx={appSettings.ambilightBlurPx}
+          brightness={appSettings.ambilightBrightness}
+          saturation={appSettings.ambilightSaturation}
+          throttled={isTabThrottled}
+        />
+        <div
+          ref={playerContainerRef}
+          onMouseMove={revealControls}
+          onMouseEnter={revealControls}
+          onTouchStart={revealControls}
+          onFocusCapture={revealControls}
+          onMouseLeave={() => {
+            if (
+              isPlaying &&
+              !isSettingsMenuOpen &&
+              !hudInteracting &&
+              appSettings.controlsAutoHideSec > 0
+            ) {
+              setControlsVisible(false);
+            }
+          }}
+          className={`relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
+            privateMode ? 'border-[#A78BFA]/55' : 'border-[#00F0FF]/25'
+          } ${
+            videoTransform.zoom > 1 && !isEmbedSource
+              ? isPanningVideo
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : isPlaying && !effectiveControlsVisible && !isEmbedSource
+                ? 'cursor-none'
+                : ''
+          }`}
+          onClick={(e) => {
+            if (
+              isEmbedSource ||
+              (e.target as HTMLElement)?.closest('button, a, input, [role="dialog"], [role="menu"]')
+            ) {
+              return;
+            }
+            if (!effectiveControlsVisible) {
+              revealControls();
+              return;
+            }
+            revealControls();
+            void togglePlay();
+          }}
+          onPointerDown={(e) => {
+            revealControls();
+            if (videoTransform.zoom <= 1 || isEmbedSource) return;
+            if ((e.target as HTMLElement)?.closest('button, a, input, [role="dialog"]')) return;
+            panDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              originX: videoTransform.panX,
+              originY: videoTransform.panY,
+            };
+            setIsPanningVideo(true);
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const drag = panDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            const dx = e.clientX - drag.startX;
+            const dy = e.clientY - drag.startY;
+            setVideoTransform((prev) => ({
+              ...prev,
+              panX: Math.max(-400, Math.min(400, drag.originX + dx)),
+              panY: Math.max(-240, Math.min(240, drag.originY + dy)),
+            }));
+          }}
+          onPointerUp={() => {
+            panDragRef.current = null;
+            setIsPanningVideo(false);
+          }}
+          onPointerCancel={() => {
+            panDragRef.current = null;
+            setIsPanningVideo(false);
+          }}
+        >
+          {/* Hidden SVG filter definition for real-time hardware-accelerated gamma correction */}
+          <svg aria-hidden="true" width="0" height="0" className="absolute pointer-events-none">
+            <defs>
+              <filter id="velox-gamma-filter" colorInterpolationFilters="sRGB">
+                <feComponentTransfer>
+                  <feFuncR type="gamma" amplitude="1" exponent={gammaExponent} offset="0" />
+                  <feFuncG type="gamma" amplitude="1" exponent={gammaExponent} offset="0" />
+                  <feFuncB type="gamma" amplitude="1" exponent={gammaExponent} offset="0" />
+                </feComponentTransfer>
+              </filter>
+            </defs>
+          </svg>
+
+          <div
+            className={`w-full h-full origin-center vx-video-clarity relative ${isPanningVideo ? '' : 'transition-[transform,filter,clip-path] duration-150 ease-out'}`}
+            style={{
+              transform: buildVideoTransformCss(videoTransform),
+              filter: customShaderEnabled && !isEmbedSource
+                ? undefined
+                : videoClarityCss === 'none'
+                  ? undefined
+                  : videoClarityCss,
+              clipPath: videoAspectClipPath,
+            }}
+          >
+          <canvas
+            ref={canvasRef}
+            width={640}
+            height={360}
+            className={`w-full h-full object-cover ${sourceType === 'sample' ? 'block' : 'hidden'}`}
+          />
+
+          <video
+            ref={samplePipVideoRef}
+            muted
+            playsInline
+            aria-hidden="true"
+            className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+          />
+
+          <audio
+            ref={audioRef}
+            src={sampleUrl || undefined}
+            loop={appSettings.repeatVideoEnabled}
+            onLoadedMetadata={(e) => {
+              setDuration(e.currentTarget.duration || 24);
+              syncBufferedFromMedia(e.currentTarget);
+            }}
+            onLoadedData={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onCanPlay={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onProgress={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onTimeUpdate={(e) => {
+              syncBufferedFromMedia(e.currentTarget);
+              const clipEnd = clipReplayEndRef.current;
+              if (clipEnd !== null && !e.currentTarget.paused && e.currentTarget.currentTime >= clipEnd) {
+                clipReplayEndRef.current = null;
+                e.currentTarget.pause();
+                e.currentTarget.currentTime = clipEnd;
+                setCurrentTime(clipEnd);
+                setIsPlaying(false);
+              }
+            }}
+            onPlay={(e) => {
+              ensureDSPConnected(e.currentTarget);
+              if (hasEndedRef.current) {
+                hasEndedRef.current = false;
+                setHasEnded(false);
+                setAutoplayCountdown(null);
+              }
+              setIsPlaying(true);
+            }}
+            onEnded={handleMediaEnded}
+          />
+
+          <video
+            ref={videoRef}
+            playsInline
+            preload={effectiveBufferingSpec.preloadAttr}
+            {...({ 'x-webkit-airplay': 'allow' } as Record<string, string>)}
+            className={`w-full h-full object-contain bg-black ${
+              sourceType === 'file' || sourceType === 'url' || sourceType === 'hls'
+                ? isTabThrottled && appSettings.backgroundTabMode === 'drop-video'
+                  ? 'block opacity-0'
+                  : 'block'
+                : 'hidden'
+            }`}
+            onLoadedMetadata={(e) => {
+              const vid = e.currentTarget;
+              setDuration(vid.duration || 0);
+              syncBufferedFromMedia(vid);
+              if (pendingResumeSecRef.current !== null && pendingResumeSecRef.current > 0) {
+                const safePos =
+                  vid.duration && Number.isFinite(vid.duration)
+                    ? Math.min(pendingResumeSecRef.current, Math.max(0, vid.duration - 0.5))
+                    : pendingResumeSecRef.current;
+                vid.currentTime = safePos;
+                setCurrentTime(safePos);
+                pendingResumeSecRef.current = null;
+              }
+              if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                setNativeDimensions({ width: vid.videoWidth, height: vid.videoHeight });
+                if (sourceType !== 'hls') {
+                  setActiveQualityLabel(formatHeightLabel(vid.videoHeight));
+                }
+              }
+              try {
+                const tracks = vid.textTracks;
+                for (let i = 0; i < tracks.length; i++) {
+                  const track = tracks[i];
+                  if (track.kind === 'chapters' && track.cues && track.cues.length > 0) {
+                    const extracted: VideoChapter[] = [];
+                    for (let j = 0; j < track.cues.length; j++) {
+                      const cue = track.cues[j] as VTTCue;
+                      extracted.push({
+                        id: `ch-vtt-${j}`,
+                        title: (cue.text || `Chapter ${j + 1}`).trim(),
+                        startSec: cue.startTime,
+                        endSec: cue.endTime,
+                        source: 'track',
+                        isAutoGenerated: false,
+                      });
+                    }
+                    if (extracted.length > 0) {
+                      setChapters(normalizeChapterBounds(extracted, vid.duration || 0, 'track', false));
+                      setChaptersAutoGenerated(false);
+                    }
+                    break;
+                  }
+                }
+              } catch {
+                // Ignore inaccessible text tracks
+              }
+            }}
+            onLoadedData={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onCanPlay={(e) => {
+              setIsBuffering(false);
+              syncBufferedFromMedia(e.currentTarget);
+            }}
+            onWaiting={() => setIsBuffering(true)}
+            onStalled={() => setIsBuffering(true)}
+            onPlaying={() => setIsBuffering(false)}
+            onProgress={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onSeeked={(e) => {
+              setIsBuffering(false);
+              syncBufferedFromMedia(e.currentTarget);
+            }}
+            onResize={(e) => {
+              const vid = e.currentTarget;
+              if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                setNativeDimensions({ width: vid.videoWidth, height: vid.videoHeight });
+                if (sourceType !== 'hls') {
+                  setActiveQualityLabel(formatHeightLabel(vid.videoHeight));
+                }
+              }
+            }}
+            onTimeUpdate={(e) => {
+              syncBufferedFromMedia(e.currentTarget);
+              if (isScrubbingRef.current) return;
+              const cur = e.currentTarget.currentTime;
+              const clipEnd = clipReplayEndRef.current;
+              if (clipEnd !== null && !e.currentTarget.paused && cur >= clipEnd) {
+                clipReplayEndRef.current = null;
+                e.currentTarget.pause();
+                e.currentTarget.currentTime = clipEnd;
+                setCurrentTime(clipEnd);
+                setIsPlaying(false);
+                return;
+              }
+              const loop = loopConfigRef.current;
+              if (loop.enabled && loop.end > loop.start && !e.currentTarget.paused && cur >= loop.end) {
+                e.currentTarget.currentTime = loop.start;
+                setCurrentTime(loop.start);
+                return;
+              }
+              const now = performance.now();
+              if (now - lastTimeEmitRef.current >= 80) {
+                lastTimeEmitRef.current = now;
+                setCurrentTime(cur);
+              }
+            }}
+            onPlay={(e) => {
+              ensureDSPConnected(e.currentTarget);
+              if (hasEndedRef.current) {
+                hasEndedRef.current = false;
+                setHasEnded(false);
+                setAutoplayCountdown(null);
+              }
+              setIsBuffering(false);
+              setIsPlaying(true);
+            }}
+            onPause={() => {
+              setIsBuffering(false);
+              setIsPlaying(false);
+            }}
+            onEnded={handleMediaEnded}
+            onError={() => {
+              setIsBuffering(false);
+              if (sourceType === 'url') {
+                setUrlError(
+                  'Unable to decode that link directly. If the host blocks external embeds, open it in your browser and tap the Velox Floating HUD.'
+                );
+              }
+            }}
+          />
+
+          {(sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') &&
+            embedVideoId && (
+              <EmbedPlayer
+                kind={sourceType}
+                videoId={embedVideoId}
+                speed={speed}
+                quality={effectiveVideoQuality}
+                isPlaying={isPlaying}
+                muted={isMuted}
+                isLive={isLiveStream}
+                seekToRequest={seekToRequest}
+                seekRequestSeq={seekRequestSeq}
+                onPlayStateChange={(playing) => {
+                  setIsPlaying(playing);
+                  if (playing) {
+                    setIsBuffering(false);
+                    if (hasEndedRef.current) {
+                      hasEndedRef.current = false;
+                      setHasEnded(false);
+                      setAutoplayCountdown(null);
+                    }
+                  }
+                }}
+                onBufferingChange={setIsBuffering}
+                onTimeUpdate={(cur, dur) => {
+                  const clipEnd = clipReplayEndRef.current;
+                  if (clipEnd !== null && cur >= clipEnd) {
+                    clipReplayEndRef.current = null;
+                    setIsPlaying(false);
+                    setCurrentTime(clipEnd);
+                    issueEmbedSeek(clipEnd);
+                    if (dur > 0) setDuration(dur);
+                    return;
+                  }
+                  if (!isScrubbingRef.current) {
+                    setCurrentTime(cur);
+                  }
+                  if (dur > 0) setDuration(dur);
+                }}
+                onBufferUpdate={updateBufferedRangesIfChanged}
+                onQualityInfo={(active, avail) => {
+                  setActiveQualityLabel(active);
+                  setAvailableQualityLabels(avail);
+                }}
+                onError={(msg) => setUrlError(msg)}
+                onEnded={handleMediaEnded}
+                registerWatchHistory={registerWatchHistory && !privateMode}
+                loopRange={{ enabled: loopEnabled, start: loopStart, end: loopEnd }}
+                sponsorSegments={adBlockConfig.sponsorBlockEnabled ? sponsorSegments : []}
+                autoSkipSponsors={
+                  adBlockConfig.sponsorBlockEnabled && adBlockConfig.autoSkipSponsors
+                }
+                ignoredSegmentUuids={ignoredSponsorUuids}
+                onSponsorSkip={handleSponsorSkipEvent}
+                initialSeekSec={embedInitialSeekSec}
+                onInitialSeekApplied={() => setEmbedInitialSeekSec(undefined)}
+              />
+            )}
+
+            {/* Real-time WebGL Custom Fragment Shader Overlay */}
+            <ShaderCanvasOverlay
+              active={customShaderEnabled && !isEmbedSource}
+              fragmentSource={customShaderSource}
+              sourceEl={sourceType === 'sample' ? canvasRef.current : videoRef.current}
+              brightness={appSettings.videoBrightness}
+              contrast={appSettings.videoContrast}
+              saturation={appSettings.videoSaturation}
+              gamma={appSettings.videoGamma}
+              onError={setCustomShaderError}
+            />
+          </div>
+
+          {/* Temporary Fullscreen Drawing & Image Overlay */}
+          <FullscreenAnnotationOverlay
+            isFullscreen={isFullscreen}
+            drawMode={drawMode}
+            onCloseDrawMode={() => setDrawMode(false)}
+            overlayImage={overlayImage}
+            onChangeOverlayImage={setOverlayImage}
+            onRemoveOverlayImage={() => {
+              setOverlayImage((prev) => {
+                if (prev?.url) {
+                  try {
+                    URL.revokeObjectURL(prev.url);
+                  } catch {
+                    // Ignore
+                  }
+                }
+                return null;
+              });
+            }}
+            onTriggerInsertImage={() => overlayImageInputRef.current?.click()}
+            onTriggerInsertGif={() => overlayGifInputRef.current?.click()}
+            controlsVisible={effectiveControlsVisible}
+          />
+          <input
+            ref={overlayImageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              e.target.value = '';
+              handleInsertOverlayImage(file, false);
+            }}
+          />
+          <input
+            ref={overlayGifInputRef}
+            type="file"
+            accept="image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              e.target.value = '';
+              handleInsertOverlayImage(file, true);
+            }}
+          />
+
+          {/* Real-Time Stats for Nerds Telemetry HUD */}
+          <StatsForNerdsOverlay
+            open={showStatsOverlay}
+            onClose={() => setShowStatsOverlay(false)}
+            sourceType={sourceType}
+            activeMediaUrl={activeMediaUrl}
+            videoRef={videoRef}
+            audioRef={audioRef}
+            hlsRef={hlsRef}
+            activeQualityLabel={activeQualityLabel}
+            playbackSpeed={speed}
+            isLive={isLiveStream}
+            dvrRange={dvrRange}
+            monoAudio={appSettings.monoAudioEnabled}
+            loudnessNormalized={appSettings.loudnessNormalizeEnabled}
+            currentTime={currentTime}
+            duration={duration}
+            bufferedAheadSec={(() => {
+              for (const r of bufferedRanges) {
+                if (currentTime >= r.start - 0.5 && currentTime <= r.end + 0.5) {
+                  return Math.max(0, r.end - currentTime);
+                }
+              }
+              return 0;
+            })()}
+            lowLatencyLabel={
+              sourceType === 'hls' || isLiveStream
+                ? appSettings.lowLatencyLiveEnabled
+                  ? `ON (target ${appSettings.lowLatencyTargetSec.toFixed(1)}s)`
+                  : 'Standard HLS'
+                : undefined
+            }
+            threadPlanLabel={(() => {
+              const p = computeThreadPoolPlan({
+                enabled: appSettings.dynamicThreadScalingEnabled,
+                userMaxCap: appSettings.maxWorkerThreadsCap,
+                width: nativeDimensions?.width || 0,
+                height: nativeDimensions?.height || 0,
+                bitrateBps: 0,
+                battery: batterySnapshot,
+                tabHidden: isTabThrottled,
+              });
+              return `${p.recommendedThreads}/${p.hardwareCores} (${p.profileLabel})`;
+            })()}
+            bgThrottled={isTabThrottled}
+          />
+
+          {/* Crisp centered buffering indicator when waiting on network/decoder */}
+          {isBuffering && !hasEnded && !appSettings.audioOnlyMode && (
+            <div
+              aria-live="polite"
+              aria-label="Buffering video"
+              className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/25"
+            >
+              <div className="w-11 h-11 rounded-full bg-black/65 border border-white/15 flex items-center justify-center shadow-lg">
+                <Loader2 className="w-5 h-5 text-[#00F0FF] animate-spin" />
+              </div>
+            </div>
+          )}
+
+          {/* Slim edge reveal zone so controls can always be summoned over iframes */}
+          {!effectiveControlsVisible && (
+            <button
+              type="button"
+              onMouseEnter={revealControls}
+              onClick={(e) => {
+                e.stopPropagation();
+                revealControls();
+              }}
+              aria-label="Show player controls"
+              className="absolute inset-x-0 bottom-0 h-10 z-20 cursor-pointer bg-transparent focus:outline-none"
+            />
+          )}
+
+          {/* Top Auto-Hiding HUD Scrim (Title, Live/Private label + Fullscreen Quick Action Bar) */}
+          {(!hasEnded || isFullscreen) && (
+            <div
+              aria-hidden={!effectiveControlsVisible && !isFullscreen}
+              className={`vx-hud-top-scrim absolute inset-x-0 top-0 px-3 pt-2.5 pb-6 z-40 flex items-center justify-between gap-2 transition-all duration-200 ${
+                effectiveControlsVisible || (hasEnded && isFullscreen)
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 -translate-y-2 pointer-events-none'
+              }`}
+            >
+            <div className="min-w-0 flex items-center gap-2 text-xs text-white/95 drop-shadow">
+              <span className="font-semibold truncate max-w-[200px] sm:max-w-[340px]">
+                {videoDetails?.title || sourceLabel}
+              </span>
+              {isLiveStream && (
+                <span className="font-mono-tabular text-[11px] font-bold text-[#FF4D7D] shrink-0">
+                  · LIVE{liveViewerText ? ` (${liveViewerText})` : ''}
+                </span>
+              )}
+              {privateMode && (
+                <span className="font-mono-tabular text-[10px] font-bold text-[#C4B5FD] shrink-0">
+                  · PRIVATE
+                </span>
+              )}
+              {loopEnabled && !isFullscreen && (
+                <span className="text-[10px] font-mono-tabular font-bold text-[#FF6B9A] shrink-0 drop-shadow">
+                  · A–B {formatTime(loopStart)}–{formatTime(loopEnd)}
+                </span>
+              )}
+            </div>
+
+            {isFullscreen ? (
+              <div
+                className="flex items-center gap-1 shrink-0"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => setDrawMode((prev) => !prev)}
+                  aria-pressed={drawMode}
+                  data-tip={drawMode ? 'Stop Drawing' : 'Draw'}
+                  title={drawMode ? 'Exit drawing mode' : 'Temporarily draw on video'}
+                  aria-label="Toggle temporary drawing"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    drawMode
+                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <PenTool className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => overlayImageInputRef.current?.click()}
+                  data-tip="Add Image"
+                  title="Overlay a temporary image on video"
+                  aria-label="Add temporary overlay image"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    overlayImage && !overlayImage.isGif
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <ImagePlus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => overlayGifInputRef.current?.click()}
+                  data-tip="Add GIF"
+                  title="Upload a temporary animated GIF overlay"
+                  aria-label="Add temporary GIF overlay"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    overlayImage?.isGif
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <Film className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStatsOverlay((prev) => !prev)}
+                  aria-pressed={showStatsOverlay}
+                  data-tip="Stats"
+                  title="Toggle Stats for Nerds telemetry overlay"
+                  aria-label="Toggle Stats for Nerds"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    showStatsOverlay
+                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <Activity className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exitAnyFullscreen(videoRef.current).finally(() => setCastModalOpen(true));
+                  }}
+                  data-tip="Cast TV"
+                  title="Cast to TV"
+                  aria-label="Cast to TV"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    tvModeActive
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <Cast className="w-4 h-4" />
+                </button>
+                {(sourceType === 'url' || sourceType === 'file' || sourceType === 'sample') && (
+                  <button
+                    type="button"
+                    disabled={isDownloadingOffline}
+                    onClick={() => void handleSaveActiveOffline()}
+                    data-tip="Save Offline"
+                    title="Save Video for Offline Playback"
+                    aria-label="Save video offline"
+                    className="vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition disabled:opacity-45"
+                  >
+                    <HardDriveDownload className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exitAnyFullscreen(videoRef.current).finally(() => setShareModalOpen(true));
+                  }}
+                  data-tip="Share"
+                  title="Share video locally through Velox"
+                  aria-label="Share video"
+                  className="vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrivateMode((prev) => {
+                      const next = !prev;
+                      if (next) onSetActiveHistoryId(null);
+                      return next;
+                    });
+                  }}
+                  aria-pressed={privateMode}
+                  data-tip={privateMode ? 'Exit Private' : 'Private Mode'}
+                  title={privateMode ? 'Exit Private Mode' : 'Private / Incognito Mode'}
+                  aria-label="Toggle private mode"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    privateMode
+                      ? 'bg-[#A78BFA]/35 border-[#A78BFA] text-[#EDE9FE]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#A78BFA]/70'
+                  }`}
+                >
+                  <EyeOff className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exitAnyFullscreen(videoRef.current).finally(() => {
+                      window.setTimeout(() => {
+                        clipperSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }, 120);
+                    });
+                  }}
+                  data-tip="Clip"
+                  title="Open Video Clipper"
+                  aria-label="Clip video"
+                  className="vx-tip vx-tip-below vx-tip-end min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition"
+                >
+                  <Scissors className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <div
+                className="flex items-center gap-2 shrink-0"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {loopEnabled && (
+                  <span className="text-[10px] font-mono-tabular font-bold text-[#FF6B9A] shrink-0 drop-shadow">
+                    A–B {formatTime(loopStart)}–{formatTime(loopEnd)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateAppSettings((prev) => ({
+                      ...prev,
+                      ambilightEnabled: !prev.ambilightEnabled,
+                    }))
+                  }
+                  aria-pressed={appSettings.ambilightEnabled}
+                  data-tip="Ambilight"
+                  title="Toggle Ambilight dynamic glow"
+                  aria-label="Toggle Ambilight mode"
+                  className={`vx-tip vx-tip-below min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${
+                    appSettings.ambilightEnabled
+                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMiniPlayer((prev) => !prev)}
+                  aria-pressed={showMiniPlayer}
+                  data-tip="Mini-Player"
+                  title="Toggle customizable floating Mini-Player"
+                  aria-label="Toggle floating Mini-Player"
+                  className={`vx-tip vx-tip-below min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${
+                    showMiniPlayer
+                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStatsOverlay((prev) => !prev)}
+                  aria-pressed={showStatsOverlay}
+                  data-tip="Stats"
+                  title="Toggle Stats for Nerds telemetry overlay"
+                  aria-label="Toggle Stats for Nerds"
+                  className={`vx-tip vx-tip-below vx-tip-end min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${
+                    showStatsOverlay
+                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            </div>
+          )}
+
+          {/* Audio-Only Listening Deck Overlay (keeps embed/video mounted underneath for continuous audio) */}
+          {appSettings.audioOnlyMode && (
+            <AudioOnlyDeck
+              title={videoDetails?.title || sourceLabel}
+              channelName={videoDetails?.channelName || ''}
+              thumbnailUrl={videoDetails?.thumbnailUrl}
+              isPlaying={isPlaying}
+              currentTime={currentTime}
+              duration={duration}
+              speed={speed}
+              monoAudio={appSettings.monoAudioEnabled}
+              loudnessNormalized={appSettings.loudnessNormalizeEnabled}
+              onTogglePlay={() => void togglePlay()}
+              onSwitchToVideo={() =>
+                onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: false }))
+              }
+            />
+          )}
+
+          {/* YouTube End-Screen Annotations Overlay */}
+          {sourceType === 'youtube' &&
+            !appSettings.audioOnlyMode &&
+            !hasEnded &&
+            appSettings.showYouTubeEndScreens &&
+            (videoDetails?.endScreenElements?.length || 0) > 0 && (
+              <EndScreenAnnotationsOverlay
+                elements={videoDetails?.endScreenElements || []}
+                currentTimeMs={currentTime * 1000}
+                forcePreview={forceEndScreenPreview}
+                onDismiss={() => setForceEndScreenPreview(false)}
+                onPlayVideoId={(vidId, vidTitle) => {
+                  const url = `https://www.youtube.com/watch?v=${vidId}`;
+                  setCustomUrlInput(url);
+                  void loadVideoUrl(url, { titleOverride: vidTitle });
+                }}
+              />
+            )}
+
+          {/* Up Next Card shown as soon as outro or end screen begins */}
+          {shouldShowUpNextOutro && nextPlayableRecommendation && (
+            <UpNextOutroCard
+              item={nextPlayableRecommendation}
+              onPlayNow={handlePlayRecommendation}
+              onDismiss={() => setUpNextDismissedFor(activeVideoKey)}
+            />
+          )}
+
+          {/* Autoplay Preview & Countdown Overlay */}
+          {hasEnded &&
+            autoNext &&
+            !autoplayCancelled &&
+            nextPlayableRecommendation &&
+            autoplayCountdown !== null && (
+              <AutoplayCountdownOverlay
+                nextItem={nextPlayableRecommendation}
+                secondsLeft={autoplayCountdown}
+                totalSeconds={Math.max(3, Math.min(20, appSettings.autoplayCountdownSec || 8))}
+                posterUrl={videoDetails?.thumbnailUrl}
+                onPlayNow={() => handlePlayRecommendation(nextPlayableRecommendation)}
+                onCancel={() => {
+                  setAutoplayCancelled(true);
+                  setAutoplayCountdown(null);
+                }}
+              />
+            )}
+
+          {/* Finished Video Darkened Poster + Up to 6 Recommendations */}
+          {hasEnded && (!autoNext || autoplayCancelled || !nextPlayableRecommendation) && (
+            <EndedRecommendationsOverlay
+              posterUrl={videoDetails?.thumbnailUrl}
+              title={videoDetails?.title || sourceLabel}
+              recommendations={recommendedItems}
+              showRecommendations={
+                appSettings.showEndScreenRecommendations &&
+                !appSettings.hideEndScreenRecommendations
+              }
+              isFullscreen={isFullscreen}
+              clipRange={activeClipRange}
+              onReplay={handleReplayVideo}
+              onReplayClip={handleReplayClip}
+              onSelectRecommendation={handlePlayRecommendation}
+            />
+          )}
+
+          {/* Bottom Auto-Hiding In-Video Overlay Control Bar */}
+          {!hasEnded && (
+            <div
+              onMouseEnter={() => {
+                setHudInteracting(true);
+                revealControls();
+              }}
+              onMouseLeave={() => setHudInteracting(false)}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-hidden={!effectiveControlsVisible}
+              className={`vx-hud-bottom-scrim absolute inset-x-0 bottom-0 px-2.5 sm:px-3.5 pt-8 pb-2 z-30 transition-all duration-200 ${
+                effectiveControlsVisible
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 translate-y-3 pointer-events-none'
+              }`}
+            >
+              {/* Scrubber Bar elevated cleanly above button hover tooltips */}
+              {scrubberCanSeek && (
+                <div
+                  className="relative z-10 mb-5"
+                  onPointerMove={(e) =>
+                    updateScrubberPreviewAtClientX(e.clientX, e.currentTarget.getBoundingClientRect())
+                  }
+                  onPointerLeave={() => {
+                    if (!isScrubbing) setScrubberPreview(null);
+                  }}
+                  onTouchMove={(e) => {
+                    const touch = e.touches[0];
+                    if (touch) {
+                      updateScrubberPreviewAtClientX(
+                        touch.clientX,
+                        e.currentTarget.getBoundingClientRect()
+                      );
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    if (!isScrubbing) setScrubberPreview(null);
+                  }}
+                >
+                  {appSettings.scrubberPreviewsEnabled && !isLiveStream && (
+                    <ScrubberPreview
+                      preview={scrubberPreview}
+                      sourceType={sourceType}
+                      activeMediaUrl={activeMediaUrl}
+                      embedVideoId={embedVideoId}
+                      duration={duration}
+                      activeQualityLabel={activeQualityLabel}
+                      sponsorSegments={adBlockConfig.sponsorBlockEnabled ? sponsorSegments : []}
+                      chapters={chapters}
+                    />
+                  )}
+
+                  {/* Compact DVR hover time label when scrubbing a livestream */}
+                  {isLiveStream && dvrRange.isSeekable && scrubberPreview && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/85 border border-white/15 font-mono-tabular text-[10px] font-semibold text-white whitespace-nowrap z-20"
+                      style={{ left: `${Math.max(6, Math.min(94, scrubberPreview.pct))}%` }}
+                    >
+                      {dvrRange.end - scrubberPreview.time <= 6
+                        ? 'LIVE'
+                        : formatBehindLive(dvrRange.end - scrubberPreview.time)}
+                    </div>
+                  )}
+
+                  {/* Layered Base Track + Pre-loaded Buffer Bar + Theme-Colored Progress Fill */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 -translate-y-1/2 inset-x-0 h-1.5 rounded-full overflow-hidden velox-progress-track z-[1]"
+                  >
+                    {bufferedRanges.map((range, idx) => {
+                      const leftPct = Math.max(
+                        0,
+                        Math.min(100, ((range.start - scrubberMin) / scrubberSpan) * 100)
+                      );
+                      const widthPct = Math.max(
+                        0,
+                        Math.min(100 - leftPct, ((range.end - range.start) / scrubberSpan) * 100)
+                      );
+                      if (widthPct <= 0) return null;
+                      return (
+                        <div
+                          key={`buf-${idx}-${range.start.toFixed(1)}`}
+                          className="absolute inset-y-0 velox-progress-buffer transition-[width,left] duration-150 ease-out"
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        />
+                      );
+                    })}
+                    <div
+                      className="absolute inset-y-0 left-0 velox-progress-fill"
+                      style={{ width: `${scrubberFillPct}%` }}
+                    />
+                  </div>
+
+                  {!isLiveStream &&
+                    chapters.length > 1 &&
+                    duration > 0 &&
+                    chapters.slice(1).map((ch) => {
+                      const pct = Math.max(0, Math.min(100, (ch.startSec / duration) * 100));
+                      return (
+                        <div
+                          key={`tick-${ch.id}`}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-0.5 h-2.5 bg-[#E6F1FF]/80 z-[5]"
+                          style={{ left: `${pct}%` }}
+                        />
+                      );
+                    })}
+
+                  {!isLiveStream &&
+                    adBlockConfig.sponsorBlockEnabled &&
+                    sponsorSegments.length > 0 &&
+                    duration > 0 &&
+                    sponsorSegments.map((seg) => {
+                      const leftPct = Math.max(0, Math.min(100, (seg.segment[0] / duration) * 100));
+                      const widthPct = Math.max(
+                        0.6,
+                        Math.min(100 - leftPct, ((seg.segment[1] - seg.segment[0]) / duration) * 100)
+                      );
+                      const meta = getSponsorCategoryMeta(seg.category);
+                      return (
+                        <div
+                          key={seg.UUID}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-1.5 rounded-sm opacity-85 z-[3]"
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                            backgroundColor: meta.color,
+                          }}
+                        />
+                      );
+                    })}
+
+                  {!isLiveStream && loopEnabled && maxLoopDuration > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-[#FF2A6D]/55 border border-[#FF2A6D] z-[4]"
+                      style={{
+                        left: `${Math.max(0, Math.min(100, (loopStart / maxLoopDuration) * 100))}%`,
+                        width: `${Math.max(1, Math.min(100 - (loopStart / maxLoopDuration) * 100, ((loopEnd - loopStart) / maxLoopDuration) * 100))}%`,
+                      }}
+                    />
+                  )}
+
+                  {/* Vertical Cursor Line on Progress Bar Hover */}
+                  {scrubberPreview && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[2px] h-4 rounded-full velox-progress-cursor-line z-[6]"
+                      style={{ left: `${scrubberPreview.pct}%` }}
+                    />
+                  )}
+
+                  <input
+                    type="range"
+                    min={scrubberMin}
+                    max={scrubberMax}
+                    step={0.1}
+                    value={Math.max(scrubberMin, Math.min(scrubberMax, displayTimelinePos))}
+                    onPointerDown={() => setIsScrubbing(true)}
+                    onPointerUp={(e) => commitScrub(parseFloat((e.target as HTMLInputElement).value))}
+                    onPointerCancel={() => commitScrub()}
+                    onTouchStart={() => setIsScrubbing(true)}
+                    onTouchEnd={() => commitScrub()}
+                    onChange={(e) => {
+                      const nextVal = parseFloat(e.target.value);
+                      if (!Number.isFinite(nextVal)) return;
+                      if (isScrubbing) {
+                        scheduleScrubSeek(nextVal);
+                      } else {
+                        handleSeek(nextVal);
+                      }
+                    }}
+                    aria-label={isLiveStream ? 'Livestream DVR position' : 'Playback position'}
+                    className="studio-progress-slider relative z-10"
+                  />
+                </div>
+              )}
+
+              {/* Compact Symbol Control Row Inside Video (z-20 so all button tooltips appear in front of the bar) */}
+              <div className="relative z-20 flex items-center justify-between gap-1.5">
+                {/* Left cluster: Play, Frame -/+, Skip -/+, Mute, Prev/Next, Timestamp / LIVE */}
+                <div className="flex items-center gap-1 min-w-0">
+                  {sourceType !== 'twitch' && (
+                    <button
+                      type="button"
+                      onClick={togglePlay}
+                      data-tip={isPlaying ? 'Pause' : 'Play'}
+                      title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                      aria-label={isPlaying ? 'Pause playback' : 'Start playback'}
+                      className="vx-tip vx-tip-start min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#00F0FF] text-[#07080D] hover:opacity-90 active:scale-95 transition shrink-0"
+                    >
+                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                    </button>
+                  )}
+
+                  {scrubberCanSeek && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const minPos =
+                            isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
+                          handleSeek(Math.max(minPos, currentTime - appSettings.skipStepSeconds));
+                        }}
+                        disabled={
+                          isLiveStream &&
+                          dvrRange.isSeekable &&
+                          currentTime <= dvrRange.start + 0.5
+                        }
+                        data-tip={
+                          isLiveStream
+                            ? `Rewind ${appSettings.skipStepSeconds}s`
+                            : `Back ${appSettings.skipStepSeconds}s`
+                        }
+                        title={`Skip backward ${appSettings.skipStepSeconds} seconds`}
+                        aria-label={`Skip backward ${appSettings.skipStepSeconds} seconds`}
+                        className="vx-tip min-h-[38px] px-1.5 inline-flex items-center justify-center gap-0.5 rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 disabled:opacity-35 disabled:cursor-not-allowed transition font-mono-tabular text-[11px] font-bold shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        <span className="hidden xs:inline sm:inline">-{appSettings.skipStepSeconds}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = clampSeekTarget(
+                            currentTime + appSettings.skipStepSeconds,
+                            dvrRange,
+                            duration
+                          );
+                          handleSeek(target);
+                        }}
+                        disabled={isLiveStream && dvrRange.atLiveEdge}
+                        data-tip={
+                          isLiveStream && dvrRange.atLiveEdge
+                            ? 'At Live Edge'
+                            : `Forward ${appSettings.skipStepSeconds}s`
+                        }
+                        title={`Skip forward ${appSettings.skipStepSeconds} seconds`}
+                        aria-label={`Skip forward ${appSettings.skipStepSeconds} seconds`}
+                        className="vx-tip min-h-[38px] px-1.5 inline-flex items-center justify-center gap-0.5 rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 disabled:opacity-35 disabled:cursor-not-allowed transition font-mono-tabular text-[11px] font-bold shrink-0"
+                      >
+                        <span className="hidden xs:inline sm:inline">+{appSettings.skipStepSeconds}</span>
+                        <RotateCw className="w-3.5 h-3.5 text-[#00F0FF]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepFrame(-1)}
+                        data-tip="Prev Frame (,)"
+                        title={`Previous frame (-1/${appSettings.frameStepFps}s) · Key: ,`}
+                        aria-label="Step back one frame"
+                        className="vx-tip hidden sm:inline-flex min-h-[38px] px-1.5 items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition shrink-0"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        <span className="font-mono-tabular text-[10px] font-bold">1F</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => stepFrame(1)}
+                        data-tip="Next Frame (.)"
+                        title={`Next frame (+1/${appSettings.frameStepFps}s) · Key: .`}
+                        aria-label="Step forward one frame"
+                        className="vx-tip hidden sm:inline-flex min-h-[38px] px-1.5 items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition shrink-0"
+                      >
+                        <span className="font-mono-tabular text-[10px] font-bold">1F</span>
+                        <ChevronRight className="w-3.5 h-3.5 text-[#00F0FF]" />
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    data-tip={isMuted ? 'Unmute' : 'Mute'}
+                    title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+                    aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                    className="vx-tip min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition shrink-0"
+                  >
+                    {isMuted ? (
+                      <VolumeX className="w-4 h-4 text-[#FF6B9A]" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-[#00F0FF]" />
+                    )}
+                  </button>
+
+                  {queue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => stepQueue(-1)}
+                      disabled={!canStepPrev}
+                      data-tip="Previous"
+                      aria-label="Previous video"
+                      className="vx-tip hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 disabled:opacity-35 transition shrink-0"
+                    >
+                      <SkipBack className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {(queue.length > 0 || upNextVideos.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => stepQueue(1)}
+                      disabled={!canStepNext}
+                      data-tip="Next"
+                      aria-label="Next video"
+                      className="vx-tip hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 disabled:opacity-35 transition shrink-0"
+                    >
+                      <SkipForward className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {isLiveStream ? (
+                    <button
+                      type="button"
+                      onClick={handleGoLive}
+                      disabled={sourceType === 'twitch' || (dvrRange.atLiveEdge && !dvrRange.isSeekable)}
+                      title={
+                        dvrRange.isSeekable && !dvrRange.atLiveEdge
+                          ? 'Click to jump back to the live edge'
+                          : 'Live broadcast'
+                      }
+                      className={`ml-1 inline-flex items-center gap-1.5 text-[11px] font-mono-tabular font-bold transition shrink-0 whitespace-nowrap ${
+                        dvrRange.isSeekable && !dvrRange.atLiveEdge
+                          ? 'text-[#00F0FF] hover:text-white cursor-pointer'
+                          : 'text-[#FF4D7D] disabled:opacity-95'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          dvrRange.isSeekable && !dvrRange.atLiveEdge
+                            ? 'bg-[#8A9BB8]'
+                            : 'bg-[#FF4D7D]'
+                        }`}
+                      />
+                      {dvrRange.isSeekable && !dvrRange.atLiveEdge
+                        ? `DVR ${formatBehindLive(dvrRange.behindLiveSec)} · Go Live`
+                        : 'LIVE'}
+                    </button>
+                  ) : (
+                    <span className="ml-1 font-mono-tabular text-[11px] text-white/90 whitespace-nowrap shrink-0">
+                      {formatClockSec(displayTimelinePos)}
+                      <span className="text-white/50"> / {formatClockSec(duration)}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Right cluster: Loop, Screenshot, PiP, Chat, Unified Settings, Fullscreen */}
+                <div className="flex items-center gap-1 shrink-0">
+                  {sourceType !== 'twitch' && (
+                    <button
+                      type="button"
+                      onClick={toggleSectionLoop}
+                      aria-pressed={loopEnabled}
+                      data-tip={loopEnabled ? 'Loop On' : 'Loop'}
+                      title={loopEnabled ? 'Disable A–B Loop' : 'Enable A–B Loop'}
+                      aria-label="Toggle loop"
+                      className={`vx-tip hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border transition ${
+                        loopEnabled
+                          ? 'bg-[#FF2A6D] border-[#FF2A6D] text-white'
+                          : 'bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                      }`}
+                    >
+                      <Repeat className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleTakeScreenshot}
+                    data-tip="Screenshot"
+                    title="Capture Video Screenshot"
+                    aria-label="Screenshot frame"
+                    className="vx-tip hidden md:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition"
+                  >
+                    <Camera className="w-4 h-4 text-[#00F0FF]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={togglePictureInPicture}
+                    aria-pressed={isPipActive}
+                    data-tip="PiP"
+                    title={isPipActive ? 'Exit Picture-in-Picture' : 'Picture-in-Picture'}
+                    aria-label="Toggle Picture-in-Picture"
+                    className={`vx-tip hidden md:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border transition ${
+                      isPipActive
+                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                        : 'bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                    }`}
+                  >
+                    <PictureInPicture2 className="w-4 h-4" />
+                  </button>
+
+                  {(isLiveStream ||
+                    sourceType === 'youtube' ||
+                    liveChatHasData) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowLiveChat((prev) => !prev)}
+                      aria-pressed={showLiveChat}
+                      data-tip={showLiveChat ? 'Hide Chat' : 'Live Chat'}
+                      title={showLiveChat ? 'Hide Live Chat' : 'Open Extracted Live Chat'}
+                      aria-label="Toggle live chat"
+                      className={`vx-tip min-h-[38px] px-2 inline-flex items-center justify-center gap-1 rounded-lg border transition ${
+                        showLiveChat
+                          ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                          : 'bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                      }`}
+                    >
+                      <MessageSquare className="w-4 h-4" />
+                      <span className="hidden sm:inline text-[11px] font-bold">Chat</span>
+                    </button>
+                  )}
+
+                  <PlayerSettingsMenu
+                    open={isSettingsMenuOpen}
+                    onOpenChange={setIsSettingsMenuOpen}
+                    appSettings={appSettings}
+                    onUpdateAppSettings={onUpdateAppSettings}
+                    videoQuality={videoQuality}
+                    onChangeVideoQuality={setVideoQuality}
+                    activeQualityLabel={activeQualityLabel}
+                    availableQualityLabels={availableQualityLabels}
+                    nativeDimensions={nativeDimensions}
+                    loopEnabled={loopEnabled}
+                    loopStart={loopStart}
+                    loopEnd={loopEnd}
+                    duration={maxLoopDuration}
+                    currentTime={currentTime}
+                    onToggleLoop={toggleSectionLoop}
+                    onLoopStartChange={handleLoopStartChange}
+                    onLoopEndChange={handleLoopEndChange}
+                    onLoopFullVideo={() => {
+                      setLoopStart(0);
+                      setLoopEnd(maxLoopDuration);
+                      setLoopEnabled(true);
+                    }}
+                    videoTransform={videoTransform}
+                    onChangeTransform={setVideoTransform}
+                    onResetTransform={() => setVideoTransform(DEFAULT_VIDEO_TRANSFORM)}
+                    autoPictureInPicture={autoPictureInPicture}
+                    onToggleAutoPictureInPicture={onToggleAutoPictureInPicture}
+                    autoNext={autoNext}
+                    onToggleAutoNext={onToggleAutoNext}
+                    privateMode={privateMode}
+                    onTogglePrivateMode={() => {
+                      setPrivateMode((prev) => {
+                        const next = !prev;
+                        if (next) onSetActiveHistoryId(null);
+                        return next;
+                      });
+                    }}
+                    registerWatchHistory={registerWatchHistory}
+                    onToggleRegisterWatchHistory={() => setRegisterWatchHistory((prev) => !prev)}
+                    adBlockConfig={adBlockConfig}
+                    onUpdateAdBlockConfig={setAdBlockConfig}
+                    sponsorSegmentCount={sponsorSegments.length}
+                    onOpenSponsorPanel={() => setShowAdShieldPanel(true)}
+                    onOpenAppSettings={onOpenSettings}
+                    formatClock={formatTime}
+                    customShaderSource={customShaderSource}
+                    customShaderEnabled={customShaderEnabled}
+                    customShaderError={customShaderError}
+                    onChangeCustomShader={(src, enable = true) => {
+                      setCustomShaderSource(src);
+                      setCustomShaderError('');
+                      setCustomShaderEnabled(enable);
+                    }}
+                    onToggleCustomShader={(enabled) => {
+                      setCustomShaderError('');
+                      setCustomShaderEnabled(enabled);
+                    }}
+                    isEmbedSource={isEmbedSource}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => void toggleFullscreen()}
+                    data-tip={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                    title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                    aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                    className="vx-tip vx-tip-end min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition"
+                  >
+                    {isFullscreen ? (
+                      <Minimize className="w-4 h-4 text-[#00F0FF]" />
+                    ) : (
+                      <Maximize className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        </div>
+
+        {/* Docked Livestream Chat Panel */}
+        {showLiveChat && (
+          <LiveChatPanel
+            sourceType={sourceType}
+            videoId={embedVideoId}
+            sourceUrl={activeOriginalUrl || activeMediaUrl}
+            onLiveDetected={(info) => {
+              setLiveChatDetectedLive(info.isLive);
+              setLiveChatHasData(info.hasChat);
+              if (info.viewerCountText) setLiveViewerText(info.viewerCountText);
+            }}
+            onClose={() => setShowLiveChat(false)}
+          />
+        )}
+        </div>
+
+        {/* Resume Playback Inline Notice */}
+        {resumedNotice && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#070910] border border-[#00F0FF]/35 px-3 py-2 text-xs">
+            <span className="text-[#E6F1FF]">
+              Resumed from{' '}
+              <span className="font-mono-tabular font-bold text-[#00F0FF]">
+                {formatClockSec(resumedNotice.sec)}
+              </span>
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleSeek(0);
+                  setResumedNotice(null);
+                }}
+                className="min-h-[30px] rounded-md bg-[#151B2B] border border-[#293858] px-2.5 text-[11px] font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50"
+              >
+                Start from Beginning
+              </button>
+              <button
+                type="button"
+                onClick={() => setResumedNotice(null)}
+                aria-label="Dismiss resume notice"
+                className="min-h-[30px] min-w-[30px] flex items-center justify-center text-[#8A9BB8] hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Streamlined Utility Action Rail Below Video */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1" role="group" aria-label="Playback listening mode">
+            <button
+              type="button"
+              onClick={() => onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: false }))}
+              aria-pressed={!appSettings.audioOnlyMode}
+              data-tip="Video Mode"
+              title="Video Mode"
+              className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                !appSettings.audioOnlyMode
+                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              Video
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: true }))}
+              aria-pressed={appSettings.audioOnlyMode}
+              data-tip="Audio-Only Mode"
+              title="Audio-Only Listening Mode"
+              className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                appSettings.audioOnlyMode
+                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              Audio
+            </button>
+          </div>
+
+          {!isFullscreen && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                clipperSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              data-tip="Clip Video"
+              title="Open Video Clipper"
+              aria-label="Clip video"
+              className="vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+            >
+              <Scissors className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <span className="hidden sm:inline">Clip</span>
+              {savedClips.length > 0 && (
+                <span className="font-mono-tabular text-[11px] text-[#00F0FF]">
+                  {savedClips.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              data-tip="Share Locally"
+              title="Share video locally through Velox"
+              aria-label="Share video"
+              className="vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <span className="hidden sm:inline">Share</span>
+              {shareInbox.length > 0 && (
+                <span className="font-mono-tabular text-[11px] text-[#00F0FF]">
+                  {shareInbox.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCastModalOpen(true)}
+              data-tip="Cast to TV"
+              title="Cast to TV"
+              aria-label="Cast to TV"
+              className={`vx-tip min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border transition ${
+                tvModeActive
+                  ? 'bg-[#00F0FF]/15 border-[#00F0FF]/60 text-[#00F0FF]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Cast className="w-3.5 h-3.5 text-[#00F0FF]" />
+            </button>
+
+            {(sourceType === 'url' || sourceType === 'file' || sourceType === 'sample') && (
+              <button
+                type="button"
+                disabled={isDownloadingOffline}
+                onClick={() => void handleSaveActiveOffline()}
+                data-tip="Save Offline"
+                title="Save Video for Offline Playback"
+                aria-label="Save video offline"
+                className="vx-tip min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition disabled:opacity-50"
+              >
+                <HardDriveDownload className="w-3.5 h-3.5 text-[#00F0FF]" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPrivateMode((prev) => {
+                  const next = !prev;
+                  if (next) onSetActiveHistoryId(null);
+                  return next;
+                });
+              }}
+              aria-pressed={privateMode}
+              data-tip={privateMode ? 'Exit Private Mode' : 'Private Mode'}
+              title={privateMode ? 'Exit Private Mode' : 'Private / Incognito Mode'}
+              className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
+                privateMode
+                  ? 'bg-[#A78BFA]/20 border-[#A78BFA] text-[#EDE9FE]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#A78BFA]/60'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5 text-[#A78BFA]" />
+              <span className="hidden sm:inline">Private</span>
+            </button>
+
+            {(sourceType === 'youtube' || sourceType === 'twitch' || isLiveStream) && (
+              <button
+                type="button"
+                onClick={() => setShowLiveChat((prev) => !prev)}
+                aria-pressed={showLiveChat}
+                data-tip={showLiveChat ? 'Hide Live Chat' : 'Show Live Chat'}
+                title={showLiveChat ? 'Hide Live Chat' : 'Extract & Show Live Chat'}
+                className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
+                  showLiveChat
+                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                    : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#00F0FF]" />
+                <span className="hidden sm:inline">Chat</span>
+              </button>
+            )}
+
+            {sourceType === 'youtube' && (videoDetails?.endScreenElements?.length || 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setForceEndScreenPreview((prev) => !prev)}
+                data-tip={forceEndScreenPreview ? 'Hide End Screen' : 'Preview End Screen'}
+                title={forceEndScreenPreview ? 'Hide End Screen' : 'Preview End Screen Annotations'}
+                className={`vx-tip min-h-[38px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-medium border transition whitespace-nowrap ${
+                  forceEndScreenPreview
+                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                    : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                }`}
+              >
+                {forceEndScreenPreview
+                  ? 'Hide End'
+                  : `End (${videoDetails?.endScreenElements?.length || 0})`}
+              </button>
+            )}
+
+            {!isDefaultVideoTransform(videoTransform) && (
+              <button
+                type="button"
+                onClick={() => setVideoTransform(DEFAULT_VIDEO_TRANSFORM)}
+                data-tip="Reset Zoom/Rotate"
+                title="Reset zoom, rotation, and mirroring"
+                className="vx-tip min-h-[38px] px-2.5 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/50 text-[11px] font-mono-tabular font-semibold text-[#00F0FF]"
+              >
+                {videoTransform.zoom.toFixed(1)}x Reset
+              </button>
+            )}
+
+            {sourceType !== 'sample' && (
+              <button
+                type="button"
+                onClick={switchToSample}
+                data-tip="Reference Clip"
+                title="Return to Reference Speech Clip"
+                aria-label="Switch to reference clip"
+                className="vx-tip min-h-[38px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#8A9BB8] hover:text-white transition whitespace-nowrap"
+              >
+                Ref
+              </button>
+            )}
+          </div>
+          )}
+        </div>
+
+        <FloatingMiniPlayer
+          open={showMiniPlayer}
+          onClose={() => setShowMiniPlayer(false)}
+          onExpand={() => {
+            setShowMiniPlayer(false);
+            playerContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+          title={videoDetails?.title || sourceLabel}
+          isPlaying={isPlaying}
+          isMuted={isMuted}
+          speed={speed}
+          currentTime={currentTime}
+          duration={duration}
+          controls={appSettings.pipControlIds}
+          defaultCorner={appSettings.pipCornerSnap}
+          onTogglePlay={() => void togglePlay()}
+          onSeekDelta={(delta) => handleSeek(Math.max(0, currentTime + delta))}
+          onPrevTrack={() => stepQueue(-1)}
+          onNextTrack={() => stepQueue(1)}
+          onToggleMute={toggleMute}
+          onToggleSubtitles={() => {
+            const vid = videoRef.current;
+            const next = !subtitlesEnabled;
+            setSubtitlesEnabled(next);
+            if (vid?.textTracks) {
+              for (let i = 0; i < vid.textTracks.length; i++) {
+                const tr = vid.textTracks[i];
+                if (tr.kind === 'subtitles' || tr.kind === 'captions') {
+                  tr.mode = next ? 'showing' : 'hidden';
+                }
+              }
+            }
+          }}
+          onCycleSpeed={() => {
+            const stops = [1, 1.5, 2, 3, 4];
+            const idx = stops.findIndex((s) => s > speed + 0.05);
+            setSpeed(idx === -1 ? stops[0] : stops[idx]);
+          }}
+          subtitlesActive={subtitlesEnabled}
+        />
+
+        {sourceType === 'youtube' && embedVideoId && (
+          <YouTubeRatingBar
+            engagement={ytEngagement}
+            isLoading={ytEngagementLoading}
+            isSubmitting={ytRatingSubmitting}
+            isSignedIn={Boolean(ytAccessToken) && !ytNeedsAuth}
+            isSigningIn={ytIsSigningIn}
+            error={ytEngagementError}
+            onRate={handleRateYouTubeVideo}
+            onSignIn={handleYouTubeSignIn}
+            onRefresh={() => setYtEngagementRefreshNonce((n) => n + 1)}
+          />
+        )}
+
+        <VideoDetailsPanel
+          details={videoDetails}
+          isLoading={videoDetailsLoading}
+          error={videoDetailsError}
+          engagement={sourceType === 'youtube' ? ytEngagement : null}
+          fallbackTitle={sourceLabel}
+          duration={duration}
+          chapters={chapters}
+          onSeek={handleSeek}
+        />
+
+        <TimestampNotesPanel
+          videoKey={activeVideoKey}
+          videoTitle={videoDetails?.title || sourceLabel}
+          currentTime={currentTime}
+          duration={duration}
+          onSeek={handleSeek}
+        />
+
+        {urlError && (
+          <div className="mt-3">
+            <ActionableErrorBanner
+              compact
+              kind={urlError.toLowerCase().includes('connection') ? 'network' : 'media'}
+              error={urlError}
+              onDismiss={() => setUrlError('')}
+              actions={[
+                ...(activeOriginalUrl
+                  ? [
+                      {
+                        label: 'Retry Link',
+                        onClick: () => {
+                          setUrlError('');
+                          void loadVideoUrl(activeOriginalUrl);
+                        },
+                        variant: 'primary' as const,
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Play Reference Clip',
+                  onClick: () => {
+                    setUrlError('');
+                    switchToSample();
+                  },
+                },
+                {
+                  label: 'Open Bridge',
+                  onClick: onOpenBridge,
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        <div className="mt-3">
+          {(screenshotError || capturedShot) && (
+            <div className="mt-3 rounded-lg bg-[#070910] border border-[#23304C] p-3.5 space-y-3">
+              {screenshotError && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-[#C7D4EA]">{screenshotError}</span>
+                  <div className="flex items-center gap-2">
+                    {screenshotNeedsTabCapture && (
+                      <button
+                        type="button"
+                        disabled={isCapturingTabFrame}
+                        onClick={handleCaptureTabFrame}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 rounded bg-[#00F0FF] px-3 py-1.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap disabled:opacity-60"
+                      >
+                        <Monitor className="w-3.5 h-3.5" />
+                        {isCapturingTabFrame ? 'Capturing...' : 'Capture Tab Frame'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScreenshotError('');
+                        setScreenshotNeedsTabCapture(false);
+                      }}
+                      className="min-h-[36px] px-2 text-[#8A9BB8] hover:text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {capturedShot && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[#E6F1FF]">
+                        Captured Video Frame (PNG)
+                      </p>
+                      <p className="text-[11px] font-mono-tabular text-[#8A9BB8]">
+                        {capturedShot.width}×{capturedShot.height} · {formatTime(capturedShot.timeSec)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadScreenshot}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md bg-[#00F0FF] px-3 py-1.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Save PNG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyScreenshot}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md bg-[#151B2B] border border-[#293858] px-3 py-1.5 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                      >
+                        {screenshotCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#00F0FF]" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 text-[#00F0FF]" />
+                            Copy Image
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCapturedShot(null)}
+                        aria-label="Close screenshot preview"
+                        className="min-h-[38px] px-2.5 rounded-md bg-[#151B2B] border border-[#293858] text-xs text-[#8A9BB8] hover:text-white"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                  <div className="rounded-md overflow-hidden border border-[#23304C] bg-black max-h-60 flex items-center justify-center">
+                    <img
+                      src={capturedShot.dataUrl}
+                      alt={`Screenshot of ${capturedShot.sourceTitle}`}
+                      className="max-h-60 w-auto object-contain"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {lastSkippedNotice && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#070910] border border-[#00F0FF]/40 px-3.5 py-2.5 text-xs text-[#E6F1FF]">
+              <span>
+                Skipped{' '}
+                <strong className="text-[#00F0FF]">
+                  {getSponsorCategoryMeta(lastSkippedNotice.category).label}
+                </strong>{' '}
+                <span className="font-mono-tabular text-[#8A9BB8]">
+                  ({formatTime(lastSkippedNotice.segment[0])} → {formatTime(lastSkippedNotice.segment[1])})
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => handleUndoSponsorSkip(lastSkippedNotice)}
+                className="min-h-[36px] px-3 rounded bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+              >
+                Undo Skip
+              </button>
+            </div>
+          )}
+
+          {(pipNotice || isPipActive) && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#070910] border border-[#23304C] px-3.5 py-2.5 text-xs text-[#C7D4EA]">
+              <span>
+                {pipNotice ||
+                  'Picture-in-Picture is active. Keep watching even while switching tabs or apps.'}
+              </span>
+              <div className="flex items-center gap-2">
+                {pipNotice && isEmbedSource && (
+                  <button
+                    type="button"
+                    onClick={onOpenBridge}
+                    className="min-h-[36px] px-2.5 rounded bg-[#151B2B] border border-[#293858] text-[11px] font-semibold text-[#00F0FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                  >
+                    Open Bridge HUD
+                  </button>
+                )}
+                {pipNotice && (
+                  <button
+                    type="button"
+                    onClick={() => setPipNotice('')}
+                    aria-label="Dismiss Picture-in-Picture notice"
+                    className="min-h-[36px] px-2 text-[#8A9BB8] hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showAdShieldPanel && (
+            <div className="mt-3 space-y-2">
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAdShieldPanel(false)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#8A9BB8] hover:text-[#E6F1FF]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Hide SponsorBlock Panel
+                </button>
+              </div>
+              <SponsorBlockPanel
+                config={adBlockConfig}
+                stats={adBlockStats}
+                isYouTubeSource={sourceType === 'youtube'}
+                segments={sponsorSegments}
+                isLoadingSegments={isLoadingSponsorSegments}
+                segmentsError={sponsorSegmentsError}
+                registerWatchHistory={registerWatchHistory}
+                onToggleRegisterWatchHistory={() => setRegisterWatchHistory((prev) => !prev)}
+                onUpdateConfig={setAdBlockConfig}
+                onToggleCategory={handleToggleSponsorCategory}
+                onJumpToTime={handleSeek}
+                onResetStats={() =>
+                  setAdBlockStats({
+                    segmentsSkipped: 0,
+                    timeSavedSec: 0,
+                    trackersStripped: 0,
+                    adsBlocked: 0,
+                  })
+                }
+                onOpenBridge={onOpenBridge}
+              />
+            </div>
+          )}
+        </div>
+        </section>
+
+        <div ref={clipperSectionRef}>
+          <VideoClipperPanel
+            sourceType={sourceType}
+            sourceLabel={sourceLabel}
+            activeMediaUrl={activeMediaUrl}
+            activeOriginalUrl={activeOriginalUrl}
+            currentTime={currentTime}
+            duration={duration}
+            playbackSpeed={speed}
+            loopEnabled={loopEnabled}
+            loopStart={loopStart}
+            loopEnd={loopEnd}
+            videoElement={videoRef.current}
+            canvasElement={canvasRef.current}
+            activeTransform={videoTransform}
+            monoAudioEnabled={appSettings.monoAudioEnabled}
+            loudnessNormalizeEnabled={appSettings.loudnessNormalizeEnabled}
+            clips={savedClips}
+            onRefreshClips={refreshSavedClips}
+            onSeek={handleSeek}
+            onClipRangeChange={setActiveClipRange}
+            onStartPreviewPlayback={(startSec) => {
+              handleSeek(startSec);
+              if (sourceType === 'youtube' || sourceType === 'vimeo') {
+                setIsPlaying(true);
+              } else {
+                const media = getActiveMedia();
+                if (media) {
+                  ensureDSPConnected(media);
+                  media.play().then(() => setIsPlaying(true)).catch(() => {});
+                }
+              }
+            }}
+            onSaveClipToOfflineVault={async (clip, blob) => {
+              const rec: OfflineVideoRecord = {
+                id: `off-clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                title: clip.title,
+                sourceUrl: clip.sourceUrl,
+                sourceKind: 'file',
+                mimeType: clip.mimeType,
+                sizeBytes: blob.size,
+                durationSec: clip.durationSec,
+                thumbnailUrl: clip.thumbnailDataUrl,
+                savedAt: Date.now(),
+                lastPositionSec: 0,
+              };
+              await saveOfflineVideoBlob(rec, blob);
+              await onRefreshOfflineRecords();
+              onSetOfflineQueue((prev) => (prev.includes(rec.id) ? prev : [...prev, rec.id]));
+            }}
+          />
+        </div>
+
+        <LinkQueueSpot
+          queue={queue}
+          activeQueueId={activeQueueId}
+          autoAdvance={autoNext}
+          collections={collections}
+          canAddCurrentLink={canAddCurrentLink}
+          animatedThumbnails={effectiveAnimatedThumbnails}
+          dataSaverEnabled={appSettings.dataSaverEnabled}
+          linkPreviewsEnabled={appSettings.linkPreviewsEnabled}
+          hideAiContent={appSettings.hideAiContent}
+          aiHideThreshold={appSettings.aiHideThreshold}
+          hiddenAiChannels={appSettings.hiddenAiChannels}
+          onAddCurrentLinkToQueue={handleAddCurrentLinkToQueue}
+          onInsertLinks={handleInsertLinks}
+          onPlayQueueItem={handlePlayQueueItem}
+          onMoveQueueItem={handleMoveQueueItem}
+          onRemoveQueueItem={handleRemoveQueueItem}
+          onClearQueue={handleClearQueue}
+          onToggleAutoAdvance={onToggleAutoNext}
+          onToggleHideAiContent={() =>
+            onUpdateAppSettings((prev) => ({
+              ...prev,
+              hideAiContent: !prev.hideAiContent,
+            }))
+          }
+          onHideChannel={handleHideChannel}
+          onUpdateQueueItemMeta={handleUpdateQueueItemMeta}
+          onSaveCollection={handleSaveCollection}
+          onLoadCollection={handleLoadCollection}
+          onDeleteCollection={handleDeleteCollection}
+        />
+
+        <OfflineLibraryPanel
+          records={offlineRecords}
+          offlineQueue={offlineQueue}
+          activeOfflineId={activeOfflineId}
+          autoAdvanceOffline={offlineAutoAdvance}
+          animatedThumbnails={effectiveAnimatedThumbnails}
+          canSaveActiveSource={
+            sourceType === 'url' || sourceType === 'file' || sourceType === 'sample'
+          }
+          isActiveEmbed={isEmbedSource}
+          isDownloading={isDownloadingOffline}
+          downloadProgressPct={downloadProgressPct}
+          downloadReceivedMb={downloadReceivedMb}
+          downloadError={downloadError}
+          onSaveActiveOffline={() => void handleSaveActiveOffline()}
+          onDownloadActiveToDevice={() => void handleDownloadActiveToDevice()}
+          onImportLocalToOffline={(file) => void handleImportLocalToOffline(file)}
+          onPlayOfflineVideo={(rec, resume) => void handlePlayOfflineVideo(rec, resume)}
+          onPlayOfflineQueue={handlePlayOfflineQueue}
+          onAddToOfflineQueue={(id) =>
+            onSetOfflineQueue((prev) => (prev.includes(id) ? prev : [...prev, id]))
+          }
+          onMoveOfflineQueueItem={handleMoveOfflineQueueItem}
+          onRemoveFromOfflineQueue={handleRemoveFromOfflineQueue}
+          onToggleAutoAdvanceOffline={() => setOfflineAutoAdvance((prev) => !prev)}
+          onDeleteOfflineVideo={(id) => void handleDeleteOfflineVideo(id)}
+        />
+      </div>
+
+      {/* Right / Thumb-First Speed, Chapters & Feed Rack */}
+      <section className={`${tvModeActive ? 'w-full' : 'lg:col-span-5'} space-y-6`}>
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#E6F1FF]">
+                Playback Velocity
+              </h2>
+              <p className="text-xs text-[#8A9BB8] mt-0.5">
+                0.25x to 20.00x · Native cap {isEmbedSource ? '2x (Embed)' : `${browserMaxRate}x`}
+              </p>
+            </div>
+            <div className="text-right">
+              <span
+                className={`font-display font-mono-tabular text-3xl sm:text-4xl font-bold ${
+                  speed > 12 ? 'vx-glow-magenta' : 'vx-glow-cyan'
+                }`}
+              >
+                {speed.toFixed(2)}x
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => adjustSpeed(-0.25)}
+              aria-label="Decrease speed by 0.25x"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+
+            <input
+              type="range"
+              min={0.25}
+              max={20}
+              step={0.25}
+              value={speed}
+              onChange={(e) => setSpeed(parseFloat(e.target.value))}
+              aria-label="Playback speed multiplier"
+              className="studio-slider flex-1"
+            />
+
+            <button
+              type="button"
+              onClick={() => adjustSpeed(0.25)}
+              aria-label="Increase speed by 0.25x"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Preset Tap Grid */}
+          {presets.length === 0 ? (
+            <div className="mt-4">
+              <EmptyStateCard
+                compact
+                visual="presets"
+                title="No speed presets saved yet"
+                description="Save your active speed above or load a starter preset pack in one click."
+                actions={[
+                  ...(onRestoreDefaultPresets
+                    ? [
+                        {
+                          label: 'Restore Defaults',
+                          onClick: onRestoreDefaultPresets,
+                          variant: 'primary' as const,
+                        },
+                      ]
+                    : []),
+                  ...(onApplyPresetBundle
+                    ? [
+                        {
+                          label: 'Study Set (1x–3x)',
+                          onClick: () =>
+                            onApplyPresetBundle([
+                              { id: 'ps-1', label: '1.0x', speed: 1 },
+                              { id: 'ps-125', label: '1.25x', speed: 1.25 },
+                              { id: 'ps-15', label: '1.5x', speed: 1.5 },
+                              { id: 'ps-2', label: '2.0x', speed: 2 },
+                              { id: 'ps-25', label: '2.5x', speed: 2.5 },
+                              { id: 'ps-3', label: '3.0x', speed: 3 },
+                            ]),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: `Save ${speed.toFixed(1)}x`,
+                    onClick: () => onSavePreset(speed),
+                  },
+                ]}
+              />
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-4 gap-2">
+              {presets.map((preset) => {
+                const active = Math.abs(speed - preset.speed) < 0.05;
+                const highSpeed = preset.speed > 12;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setSpeed(preset.speed)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      onDeletePreset(preset.id);
+                    }}
+                    title="Right-click to remove preset"
+                    className={`vx-chamfer-sm min-h-[44px] font-display font-mono-tabular text-xs font-bold transition active:scale-[0.97] whitespace-nowrap ${
+                      active
+                        ? highSpeed
+                          ? 'bg-[#FF2A6D] text-white shadow-[0_0_14px_rgba(255,42,109,0.4)]'
+                          : 'bg-[#00F0FF]/18 text-[#00F0FF] border border-[#00F0FF] shadow-[0_0_14px_rgba(0,240,255,0.28)]'
+                        : 'bg-[#121726] text-[#E6F1FF] border border-[#2A3A5C] hover:border-[#00F0FF]/65 hover:text-[#00F0FF]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={() => onSavePreset(speed)}
+              className="vx-btn-cyber vx-chamfer-sm min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+            >
+              + Save {speed.toFixed(2)}x
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpeed(1)}
+              className="vx-btn-dashed vx-chamfer-sm min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+            >
+              Reset 1.00x
+            </button>
+          </div>
+        </div>
+
+        {/* Audio Pitch Correction & Clarity Card */}
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <AudioWaveform className="w-4 h-4 text-[#00F0FF]" />
+              <h2 className="font-display text-base font-bold text-[#E6F1FF]">
+                Smooth Pitch Correction
+              </h2>
+            </div>
+            <span className="text-xs text-[#8A9BB8]">
+              {pitchMode === 'raw-rate' ? 'Off' : 'Active'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#070910] border border-[#23304C]">
+            <button
+              type="button"
+              onClick={() => setPitchMode('vocal-boost')}
+              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                pitchMode === 'vocal-boost'
+                  ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+              }`}
+            >
+              Vocal Clarity
+            </button>
+            <button
+              type="button"
+              onClick={() => setPitchMode('natural')}
+              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                pitchMode === 'natural'
+                  ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+              }`}
+            >
+              Natural Lock
+            </button>
+            <button
+              type="button"
+              onClick={() => setPitchMode('raw-rate')}
+              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                pitchMode === 'raw-rate'
+                  ? 'bg-[#151B2B] text-[#FF2A6D] border border-[#FF2A6D]/35'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+              }`}
+            >
+              Raw Speed
+            </button>
+          </div>
+
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-xs text-[#8A9BB8]">
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#00F0FF]" />
+                Speech Formant &amp; Limiter Boost
+              </span>
+              <span className="font-mono-tabular text-[#E6F1FF]">{clarityBoost}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={clarityBoost}
+              disabled={pitchMode === 'raw-rate'}
+              onChange={(e) => setClarityBoost(parseInt(e.target.value, 10))}
+              aria-label="Speech formant clarity boost"
+              className="studio-slider disabled:opacity-40"
+            />
+          </div>
+
+          <div className="mt-3 pt-4 border-t border-[#23304C] flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={testFloatingHUD}
+              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+            >
+              <Maximize2 className="w-4 h-4 text-[#00F0FF]" />
+              Preview Floating HUD
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBridge}
+              className="flex-1 min-h-[44px] inline-flex items-center justify-center rounded-lg bg-[#FF2A6D] px-4 py-2 text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap shadow-[0_0_14px_rgba(255,42,109,0.25)]"
+            >
+              Use in Other Apps
+            </button>
+          </div>
+
+          {hudNotice && <p className="mt-3 text-xs text-[#C7D4EA]">{hudNotice}</p>}
+        </div>
+
+        {/* Audio Volume Booster (0% - 400% with Anti-Clipping Limiter) */}
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-[#00F0FF]" />
+                Volume Booster
+              </h2>
+              <p className="text-xs text-[#8A9BB8] mt-0.5">
+                {isEmbedSource
+                  ? 'Use the YouTube/Vimeo player bar for embed audio; 400% boost active for files & streams'
+                  : dspActive
+                    ? 'Web Audio 400% gain + brickwall anti-clipping limiter active'
+                    : '0%–100% direct volume; 101%–400% gain boost unlocks on local/CORS streams'}
+              </p>
+            </div>
+            <span
+              className={`font-mono-tabular text-2xl font-bold shrink-0 ${
+                volumeBoost > 250
+                  ? 'text-[#FF2A6D]'
+                  : volumeBoost > 100
+                    ? 'text-[#00F0FF]'
+                    : 'text-[#E6F1FF]'
+              }`}
+            >
+              {volumeBoost}%
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={400}
+            step={10}
+            value={volumeBoost}
+            disabled={isEmbedSource}
+            onChange={(e) => setVolumeBoost(parseInt(e.target.value, 10))}
+            aria-label="Volume booster percentage"
+            className="studio-slider disabled:opacity-40"
+          />
+
+          <div className="mt-2 grid grid-cols-5 gap-1.5">
+            {[100, 150, 200, 300, 400].map((level) => {
+              const selected = volumeBoost === level;
+              const isHigh = level >= 300;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  disabled={isEmbedSource}
+                  onClick={() => setVolumeBoost(level)}
+                  className={`min-h-[40px] rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap disabled:opacity-40 ${
+                    selected
+                      ? isHigh
+                        ? 'bg-[#FF2A6D] text-white'
+                        : 'bg-[#00F0FF] text-[#07080D]'
+                      : 'bg-[#151B2B] text-[#E6F1FF] border border-[#293858] hover:border-[#00F0FF]/50'
+                  }`}
+                >
+                  {level}%
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 pt-3 border-t border-[#23304C] grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isEmbedSource}
+              onClick={() =>
+                onUpdateAppSettings((prev) => ({
+                  ...prev,
+                  monoAudioEnabled: !prev.monoAudioEnabled,
+                }))
+              }
+              aria-pressed={appSettings.monoAudioEnabled}
+              className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold border transition disabled:opacity-40 ${
+                appSettings.monoAudioEnabled
+                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Radio className="w-3.5 h-3.5" />
+              Mono Audio: {appSettings.monoAudioEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              disabled={isEmbedSource}
+              onClick={() =>
+                onUpdateAppSettings((prev) => ({
+                  ...prev,
+                  loudnessNormalizeEnabled: !prev.loudnessNormalizeEnabled,
+                }))
+              }
+              aria-pressed={appSettings.loudnessNormalizeEnabled}
+              className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold border transition disabled:opacity-40 ${
+                appSettings.loudnessNormalizeEnabled
+                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              Normalize: {appSettings.loudnessNormalizeEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {sourceType === 'url' && !dspActive && (
+            <div className="mt-2.5 rounded-lg bg-[#070910] border border-[#23304C] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-[#8A9BB8]">
+                {proxyAudioEnabled
+                  ? 'Proxy stream enabled — reloading unlocks Mono, Normalize, and 400% boost.'
+                  : 'External stream blocks direct audio processing. Route through Velox proxy?'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setProxyAudioEnabled((prev) => !prev)}
+                className="min-h-[34px] rounded-md bg-[#151B2B] border border-[#00F0FF]/50 px-2.5 font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/10 whitespace-nowrap"
+              >
+                {proxyAudioEnabled ? 'Use Direct Stream' : 'Enable Audio Processing'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {appSettings.showChaptersPanel && (
+          <VideoChaptersPanel
+            chapters={chapters}
+            isLoading={chaptersLoading}
+            isAutoGenerated={chaptersAutoGenerated}
+            currentTime={currentTime}
+            duration={duration}
+            panelHeight={appSettings.chaptersPanelHeight}
+            activeLoopChapterId={activeLoopChapterId}
+            onChangePanelHeight={(height) =>
+              onUpdateAppSettings((prev) => ({ ...prev, chaptersPanelHeight: height }))
+            }
+            onSeek={handleSeek}
+            onToggleLoopChapter={handleToggleLoopChapter}
+            onAddCustomChapters={handleAddCustomChapters}
+            onAddCurrentTimeChapter={handleAddCurrentTimeChapter}
+          />
+        )}
+
+        <UpNextFeedPanel
+          isCheckingAuth={ytCheckingAuth}
+          needsAuth={ytNeedsAuth}
+          isSigningIn={ytIsSigningIn}
+          authError={upNextError}
+          channelTitle={ytChannel?.title}
+          videos={upNextVideos}
+          isLoading={upNextLoading}
+          feedFilter={upNextFilter}
+          autoPlayUpNext={autoNext}
+          animatedThumbnails={effectiveAnimatedThumbnails}
+          hideAiContent={appSettings.hideAiContent}
+          aiHideThreshold={appSettings.aiHideThreshold}
+          hiddenAiChannels={appSettings.hiddenAiChannels}
+          activeVideoId={activeYouTubeVideoId}
+          onSignIn={handleYouTubeSignIn}
+          onRefresh={() => setUpNextRefreshNonce((n) => n + 1)}
+          onChangeFilter={setUpNextFilter}
+          onToggleAutoPlay={onToggleAutoNext}
+          onPlayVideo={handlePlayUpNextVideo}
+          onAddToQueue={handleAddUpNextToQueue}
+          onQueueAll={handleQueueAllUpNext}
+          onHideChannel={handleHideChannel}
+        />
+
+        <YouTubeSyncPanel
+          activeYouTubeId={activeYouTubeVideoId}
+          activeYouTubeTitle={sourceLabel}
+          registerWatchHistory={registerWatchHistory}
+          onToggleRegisterWatchHistory={() => setRegisterWatchHistory((prev) => !prev)}
+          onImportPlaylistToQueue={(items, mode, title) => {
+            if (items.length === 0) return;
+            if (mode === 'replace') {
+              setQueue(items);
+              handlePlayQueueItem(items[0]);
+            } else {
+              handleInsertLinks(items, sourceType === 'sample');
+            }
+            handleSaveCollection(`YouTube · ${title}`, items);
+          }}
+          isCheckingAuth={ytCheckingAuth}
+          needsAuth={ytNeedsAuth}
+          accessToken={ytAccessToken}
+          isSigningIn={ytIsSigningIn}
+          channel={ytChannel}
+          playlists={ytPlaylists}
+          isLoadingAccount={ytLoadingAccount}
+          parentAuthError={ytAuthError}
+          onSignIn={handleYouTubeSignIn}
+          onSignOut={handleYouTubeSignOut}
+          onRefreshAccount={() => ytAccessToken && void loadYouTubeAccount(ytAccessToken)}
+          onSessionExpired={handleYouTubeSessionExpired}
+          onPlaylistCreated={handlePlaylistCreated}
+        />
+      </section>
+      </div>
+
+      <CastToTvModal
+        isOpen={castModalOpen}
+        onClose={() => setCastModalOpen(false)}
+        sourceType={sourceType === 'twitch' ? 'url' : sourceType}
+        sourceLabel={sourceLabel}
+        embedVideoId={embedVideoId}
+        activeMediaUrl={activeMediaUrl}
+        activeOriginalUrl={activeOriginalUrl}
+        currentTime={currentTime}
+        speed={speed}
+        videoElement={videoRef.current}
+        tvModeActive={tvModeActive}
+        onToggleTvMode={() => setTvModeActive((prev) => !prev)}
+      />
+
+      <ShareVideoModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        sourceType={sourceType === 'twitch' ? 'url' : sourceType}
+        sourceLabel={videoDetails?.title || sourceLabel}
+        embedVideoId={embedVideoId}
+        activeMediaUrl={activeMediaUrl}
+        activeOriginalUrl={activeOriginalUrl}
+        currentTime={currentTime}
+        duration={duration}
+        speed={speed}
+        audioOnlyMode={appSettings.audioOnlyMode}
+        monoAudioEnabled={appSettings.monoAudioEnabled}
+        loudnessNormalizeEnabled={appSettings.loudnessNormalizeEnabled}
+        details={videoDetails}
+        inbox={shareInbox}
+        onSaveToInbox={(bundle) =>
+          setShareInbox((prev) => [bundle, ...prev.filter((i) => i.id !== bundle.id)].slice(0, 40))
+        }
+        onDeleteFromInbox={(id) => setShareInbox((prev) => prev.filter((i) => i.id !== id))}
+        onPlayBundle={(bundle) => {
+          void handlePlaySharedBundle(bundle);
+        }}
+      />
+    </div>
+  );
+};
