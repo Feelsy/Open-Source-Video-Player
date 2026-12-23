@@ -73,6 +73,7 @@ interface SettingsViewProps {
   offlineTotalBytes: number;
   onClearOfflineDownloads: () => void;
   onNavigateTab: (tab: AppTab) => void;
+  accountSlot?: React.ReactNode;
 }
 
 function formatBytes(bytes: number): string {
@@ -137,6 +138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   offlineTotalBytes,
   onClearOfflineDownloads,
   onNavigateTab,
+  accountSlot,
 }) => {
   const [confirmClearOffline, setConfirmClearOffline] = useState(false);
   const [channelInput, setChannelInput] = useState('');
@@ -264,6 +266,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </section>
+
+      {accountSlot}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* 1. Thumbnails & Previews */}

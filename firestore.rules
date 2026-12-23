@@ -1,0 +1,479 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalHttpsUrl(val) {
+      return val is string && val.size() <= 600 && (val == '' || val.matches('^https?://.+'));
+    }
+
+    function isBootstrappedOwner() {
+      return isEmailVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'thekinggb12@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasActiveProfile() {
+      return isSignedIn()
+        && exists(userDocPath(request.auth.uid))
+        && get(userDocPath(request.auth.uid)).data.status == 'active';
+    }
+
+    function currentRole() {
+      return isBootstrappedOwner()
+        ? 'owner'
+        : (hasActiveProfile() ? get(userDocPath(request.auth.uid)).data.role : 'none');
+    }
+
+    function isOwner() {
+      return isEmailVerified() && currentRole() == 'owner';
+    }
+
+    function isAdminOrOwner() {
+      return isEmailVerified() && currentRole() in ['owner', 'admin'];
+    }
+
+    function isModeratorOrAbove() {
+      return isEmailVerified() && currentRole() in ['owner', 'admin', 'moderator'];
+    }
+
+    function isStaff() {
+      return isEmailVerified() && currentRole() in ['owner', 'admin', 'moderator', 'viewer'];
+    }
+
+    function isSelf(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints (called on BOTH create & update) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'lastSeenAt', 'updatedBy'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'inviteId', 'createdAt', 'lastSeenAt', 'updatedBy'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || isOptionalHttpsUrl(data.photoURL))
+        && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 64 && data.inviteId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.role in ['owner', 'admin', 'moderator', 'viewer', 'user']
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function hasValidRoleInvite(inviteId, email, role) {
+      return inviteId is string
+        && inviteId.size() >= 8
+        && inviteId.size() <= 64
+        && isValidId(inviteId)
+        && exists(/databases/$(database)/documents/roleInvites/$(inviteId))
+        && get(/databases/$(database)/documents/roleInvites/$(inviteId)).data.email == email.lower()
+        && get(/databases/$(database)/documents/roleInvites/$(inviteId)).data.role == role;
+    }
+
+    function isValidRoleInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'note', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['email', 'role', 'note', 'createdAt', 'createdBy'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.role in ['admin', 'moderator', 'viewer']
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidGlobalConfig(data) {
+      return data.keys().hasAll([
+          'multiSyncEnabled',
+          'pluginEcosystemEnabled',
+          'ambilightDefault',
+          'lowLatencyLiveDefault',
+          'dynamicThreadScalingDefault',
+          'sponsorBlockDefault',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'globalMaxSpeed',
+          'defaultAutoplayCountdownSec',
+          'defaultBufferingPreset',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'multiSyncEnabled',
+          'pluginEcosystemEnabled',
+          'ambilightDefault',
+          'lowLatencyLiveDefault',
+          'dynamicThreadScalingDefault',
+          'sponsorBlockDefault',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'globalMaxSpeed',
+          'defaultAutoplayCountdownSec',
+          'defaultBufferingPreset',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.multiSyncEnabled is bool
+        && data.pluginEcosystemEnabled is bool
+        && data.ambilightDefault is bool
+        && data.lowLatencyLiveDefault is bool
+        && data.dynamicThreadScalingDefault is bool
+        && data.sponsorBlockDefault is bool
+        && data.maintenanceMode is bool
+        && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 280
+        && data.globalMaxSpeed is number && data.globalMaxSpeed >= 1 && data.globalMaxSpeed <= 20
+        && data.defaultAutoplayCountdownSec is number && data.defaultAutoplayCountdownSec >= 0 && data.defaultAutoplayCountdownSec <= 30
+        && data.defaultBufferingPreset in ['low-data', 'balanced', 'smooth-20x', 'max-preload']
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 200;
+    }
+
+    function isValidSiteRule(data) {
+      return data.keys().hasAll([
+          'domain',
+          'name',
+          'defaultSpeed',
+          'preservePitch',
+          'antiResetGuard',
+          'hybridFrameBridge',
+          'vocalCompressor',
+          'enabled',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'domain',
+          'name',
+          'defaultSpeed',
+          'preservePitch',
+          'antiResetGuard',
+          'hybridFrameBridge',
+          'vocalCompressor',
+          'enabled',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.domain is string && data.domain.size() >= 3 && data.domain.size() <= 160
+        && data.domain.matches('^[a-z0-9.-]+\\.[a-z]{2,}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.defaultSpeed is number && data.defaultSpeed >= 1 && data.defaultSpeed <= 20
+        && data.preservePitch is bool
+        && data.antiResetGuard is bool
+        && data.hybridFrameBridge is bool
+        && data.vocalCompressor is bool
+        && data.enabled is bool
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 200;
+    }
+
+    function isValidExtensionEntry(data) {
+      return data.keys().hasAll(['name', 'store', 'extensionUrl', 'status', 'notes', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['name', 'store', 'extensionUrl', 'status', 'notes', 'updatedAt', 'updatedBy'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.store in ['chrome', 'edge', 'firefox', 'userscript']
+        && data.extensionUrl is string && data.extensionUrl.size() >= 8 && data.extensionUrl.size() <= 500
+        && data.extensionUrl.matches('^https?://.+')
+        && data.status in ['approved', 'review', 'blocked']
+        && data.notes is string && data.notes.size() <= 400
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 200;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'module',
+          'action',
+          'targetId',
+          'targetLabel',
+          'summary',
+          'beforeSnapshot',
+          'afterSnapshot',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'module',
+          'action',
+          'targetId',
+          'targetLabel',
+          'summary',
+          'beforeSnapshot',
+          'afterSnapshot',
+          'createdAt'
+        ])
+        && data.actorUid is string && data.actorUid == request.auth.uid && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
+        && data.actorRole in ['owner', 'admin', 'moderator', 'viewer']
+        && data.module in ['users', 'flags', 'rules', 'extensions', 'server']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetLabel is string && data.targetLabel.size() <= 160
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.beforeSnapshot is map && data.beforeSnapshot.size() <= 30
+        && data.afterSnapshot is map && data.afterSnapshot.size() <= 30
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII restricted to owner/staff) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isSelf(userId) || isStaff());
+      allow list: if isStaff() && (existing().role in ['owner', 'admin', 'moderator', 'viewer', 'user']);
+
+      allow create: if isValidId(userId)
+        && isEmailVerified()
+        && isSelf(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (incoming().role == 'user')
+          || (isBootstrappedOwner() && incoming().role == 'owner')
+          || ('inviteId' in incoming() && hasValidRoleInvite(incoming().inviteId, request.auth.token.email, incoming().role))
+        );
+
+      allow update: if isValidId(userId)
+        && isEmailVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastSeenAt == request.time
+        && (
+          // Action: Self profile refresh (cannot alter role or status)
+          (
+            isSelf(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().updatedBy == existing().updatedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastSeenAt'])
+          )
+          // Action: Owner role/status management (cannot demote or suspend self)
+          || (
+            isOwner()
+            && (!isSelf(userId) || (incoming().role == 'owner' && incoming().status == 'active'))
+            && incoming().updatedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedBy', 'lastSeenAt'])
+          )
+          // Action: Admin manages non-owner/non-admin users up to moderator/viewer/user
+          || (
+            isAdminOrOwner()
+            && !isOwner()
+            && !isSelf(userId)
+            && existing().role in ['moderator', 'viewer', 'user']
+            && incoming().role in ['moderator', 'viewer', 'user']
+            && incoming().updatedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedBy', 'lastSeenAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isOwner() && !isSelf(userId);
+    }
+
+    // --- Collection: /roleInvites/{inviteId} ---
+    match /roleInvites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && isEmailVerified()
+        && (
+          isStaff()
+          || (resource != null && existing().email == request.auth.token.email.lower())
+        );
+      allow list: if isAdminOrOwner() && existing().role in ['admin', 'moderator', 'viewer'];
+
+      allow create: if isValidId(inviteId)
+        && isAdminOrOwner()
+        && isValidRoleInvite(incoming())
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().email == incoming().email.lower()
+        && (isOwner() || incoming().role in ['moderator', 'viewer']);
+
+      allow update: if isValidId(inviteId)
+        && isAdminOrOwner()
+        && isValidRoleInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && (isOwner() || (existing().role in ['moderator', 'viewer'] && incoming().role in ['moderator', 'viewer']))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'note']);
+
+      allow delete: if isValidId(inviteId)
+        && isEmailVerified()
+        && (
+          isOwner()
+          || (isAdminOrOwner() && existing().role in ['moderator', 'viewer'])
+          || (existing().email == request.auth.token.email.lower())
+        );
+    }
+
+    // --- Collection: /config/{configId} (Singleton 'global' feature flags) ---
+    match /config/{configId} {
+      allow get: if isValidId(configId) && configId == 'global';
+      allow list: if false;
+
+      allow create: if isValidId(configId)
+        && configId == 'global'
+        && isAdminOrOwner()
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (isOwner() || incoming().maintenanceMode == false);
+
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && isAdminOrOwner()
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          isOwner()
+          || (
+            incoming().maintenanceMode == existing().maintenanceMode
+            && incoming().maintenanceMessage == existing().maintenanceMessage
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'multiSyncEnabled',
+              'pluginEcosystemEnabled',
+              'ambilightDefault',
+              'lowLatencyLiveDefault',
+              'dynamicThreadScalingDefault',
+              'sponsorBlockDefault',
+              'globalMaxSpeed',
+              'defaultAutoplayCountdownSec',
+              'defaultBufferingPreset',
+              'updatedAt',
+              'updatedBy'
+            ])
+          )
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'multiSyncEnabled',
+          'pluginEcosystemEnabled',
+          'ambilightDefault',
+          'lowLatencyLiveDefault',
+          'dynamicThreadScalingDefault',
+          'sponsorBlockDefault',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'globalMaxSpeed',
+          'defaultAutoplayCountdownSec',
+          'defaultBufferingPreset',
+          'updatedAt',
+          'updatedBy'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /globalSiteRules/{ruleId} ---
+    match /globalSiteRules/{ruleId} {
+      allow get: if isValidId(ruleId) && (isStaff() || (isSignedIn() && existing().enabled == true));
+      allow list: if isStaff() || (isSignedIn() && existing().enabled == true);
+
+      allow create: if isValidId(ruleId)
+        && isModeratorOrAbove()
+        && isValidSiteRule(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isValidId(ruleId)
+        && isModeratorOrAbove()
+        && isValidSiteRule(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'domain',
+          'name',
+          'defaultSpeed',
+          'preservePitch',
+          'antiResetGuard',
+          'hybridFrameBridge',
+          'vocalCompressor',
+          'enabled',
+          'updatedAt',
+          'updatedBy'
+        ]);
+
+      allow delete: if isValidId(ruleId) && isModeratorOrAbove();
+    }
+
+    // --- Collection: /extensionAllowlist/{extId} ---
+    match /extensionAllowlist/{extId} {
+      allow get: if isValidId(extId) && (isStaff() || (isSignedIn() && existing().status == 'approved'));
+      allow list: if isStaff() || (isSignedIn() && existing().status == 'approved');
+
+      allow create: if isValidId(extId)
+        && isModeratorOrAbove()
+        && isValidExtensionEntry(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isValidId(extId)
+        && isModeratorOrAbove()
+        && isValidExtensionEntry(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'store',
+          'extensionUrl',
+          'status',
+          'notes',
+          'updatedAt',
+          'updatedBy'
+        ]);
+
+      allow delete: if isValidId(extId) && isModeratorOrAbove();
+    }
+
+    // --- Collection: /auditLogs/{logId} (Append-Only) ---
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff() && existing().module in ['users', 'flags', 'rules', 'extensions', 'server'];
+
+      allow create: if isValidId(logId)
+        && isModeratorOrAbove()
+        && isValidAuditLog(incoming())
+        && incoming().actorRole == currentRole()
+        && incoming().actorEmail == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(logId) && isOwner();
+    }
+  }
+}

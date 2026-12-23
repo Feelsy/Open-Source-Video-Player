@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Velox user account profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified lowercase email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional avatar URL (HTTPS only)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "moderator", "viewer", "user"],
+          "description": "Assigned RBAC role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Account access status."
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Optional pre-authorized role invite document ID used at creation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last activity timestamp."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID or email of the actor who last modified role or status."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "lastSeenAt", "updatedBy"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Pre-authorized email-to-role grant applied on first Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Normalized lowercase invited email."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "moderator", "viewer"],
+          "description": "Pre-assigned admin panel role."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional invite note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of admin or owner who created the invite."
+        }
+      },
+      "required": ["email", "role", "note", "createdAt", "createdBy"]
+    },
+    "GlobalConfig": {
+      "title": "GlobalConfig",
+      "description": "Singleton feature flags and global player defaults for Velox.",
+      "type": "object",
+      "properties": {
+        "multiSyncEnabled": { "type": "boolean" },
+        "pluginEcosystemEnabled": { "type": "boolean" },
+        "ambilightDefault": { "type": "boolean" },
+        "lowLatencyLiveDefault": { "type": "boolean" },
+        "dynamicThreadScalingDefault": { "type": "boolean" },
+        "sponsorBlockDefault": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "globalMaxSpeed": {
+          "type": "number",
+          "description": "Maximum allowed playback speed multiplier (1 to 20)."
+        },
+        "defaultAutoplayCountdownSec": {
+          "type": "number",
+          "description": "Default countdown duration in seconds (0 to 30)."
+        },
+        "defaultBufferingPreset": {
+          "type": "string",
+          "enum": ["low-data", "balanced", "smooth-20x", "max-preload"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "multiSyncEnabled",
+        "pluginEcosystemEnabled",
+        "ambilightDefault",
+        "lowLatencyLiveDefault",
+        "dynamicThreadScalingDefault",
+        "sponsorBlockDefault",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "globalMaxSpeed",
+        "defaultAutoplayCountdownSec",
+        "defaultBufferingPreset",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "GlobalSiteRule": {
+      "title": "GlobalSiteRule",
+      "description": "Cloud-managed anti-breakage site compatibility rule.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "defaultSpeed": { "type": "number" },
+        "preservePitch": { "type": "boolean" },
+        "antiResetGuard": { "type": "boolean" },
+        "hybridFrameBridge": { "type": "boolean" },
+        "vocalCompressor": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": [
+        "domain",
+        "name",
+        "defaultSpeed",
+        "preservePitch",
+        "antiResetGuard",
+        "hybridFrameBridge",
+        "vocalCompressor",
+        "enabled",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "ExtensionAllowEntry": {
+      "title": "ExtensionAllowEntry",
+      "description": "Curated third-party browser extension entry for Chrome, Edge, Firefox AMO, or Userscripts.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "store": { "type": "string", "enum": ["chrome", "edge", "firefox", "userscript"] },
+        "extensionUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https?://.+"
+        },
+        "status": { "type": "string", "enum": ["approved", "review", "blocked"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["name", "store", "extensionUrl", "status", "notes", "updatedAt", "updatedBy"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable append-only record of administrative actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "actorRole": { "type": "string", "enum": ["owner", "admin", "moderator", "viewer"] },
+        "module": { "type": "string", "enum": ["users", "flags", "rules", "extensions", "server"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "beforeSnapshot": { "type": "object" },
+        "afterSnapshot": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "module",
+        "action",
+        "targetId",
+        "targetLabel",
+        "summary",
+        "beforeSnapshot",
+        "afterSnapshot",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profiles, RBAC role assignments, and active/suspended status."
+    },
+    "/roleInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Pre-assigned role grants keyed by hashed lowercase email."
+    },
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/GlobalConfig" },
+      "description": "Global singleton config document at /config/global storing feature flags and defaults."
+    },
+    "/globalSiteRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/GlobalSiteRule" },
+      "description": "Cloud-managed site compatibility and anti-reset guard rules."
+    },
+    "/extensionAllowlist/{extId}": {
+      "schema": { "$ref": "#/entities/ExtensionAllowEntry" },
+      "description": "Curated allowlist and blocklist of third-party browser extensions."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only chronological audit trail for all administrative mutations."
+    }
+  }
+}

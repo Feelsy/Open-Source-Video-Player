@@ -64,6 +64,293 @@ interface MediaCapabilities {
 
 let cachedMediaCapabilities: MediaCapabilities | null = null;
 
+interface TrackedMediaJob {
+  id: string;
+  kind: 'probe' | 'encode';
+  status: 'running' | 'completed' | 'failed';
+  detail: string;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+}
+
+const MAX_RECENT_MEDIA_JOBS = 20;
+const recentMediaJobs: TrackedMediaJob[] = [];
+
+function startTrackedMediaJob(kind: 'probe' | 'encode', detail: string): TrackedMediaJob {
+  const job: TrackedMediaJob = {
+    id: `${kind}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    kind,
+    status: 'running',
+    detail: sanitizePlainText(detail, 120) || kind,
+    startedAt: Date.now(),
+  };
+  recentMediaJobs.unshift(job);
+  if (recentMediaJobs.length > MAX_RECENT_MEDIA_JOBS) {
+    recentMediaJobs.length = MAX_RECENT_MEDIA_JOBS;
+  }
+  return job;
+}
+
+function finishTrackedMediaJob(job: TrackedMediaJob, status: 'completed' | 'failed'): void {
+  job.status = status;
+  job.finishedAt = Date.now();
+  job.durationMs = Math.max(0, job.finishedAt - job.startedAt);
+}
+
+type ServerStaffRole = 'owner' | 'admin' | 'moderator' | 'viewer';
+const BOOTSTRAPPED_OWNER_EMAIL = 'thekinggb12@gmail.com';
+
+interface FirebasePublicConfig {
+  projectId: string;
+  firestoreDatabaseId?: string;
+}
+
+let cachedFirebaseConfig: FirebasePublicConfig | null = null;
+async function loadServerFirebaseConfig(): Promise<FirebasePublicConfig | null> {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+  try {
+    const raw = await fs.readFile(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FirebasePublicConfig>;
+    if (typeof parsed.projectId === 'string' && parsed.projectId.length > 0) {
+      cachedFirebaseConfig = {
+        projectId: parsed.projectId,
+        firestoreDatabaseId:
+          typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.length > 0
+            ? parsed.firestoreDatabaseId
+            : '(default)',
+      };
+      return cachedFirebaseConfig;
+    }
+  } catch {
+    // Missing config
+  }
+  return null;
+}
+
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedGoogleCerts && now < cachedGoogleCerts.expiresAt) {
+    return cachedGoogleCerts.certs;
+  }
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!res.ok) {
+    throw new Error('Unable to fetch Firebase public signing certificates.');
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600 * 1000;
+  cachedGoogleCerts = { certs, expiresAt: now + ttlMs };
+  return certs;
+}
+
+function base64UrlToBuffer(input: string): Buffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(normalized + '='.repeat(padLen), 'base64');
+}
+
+interface VerifiedTokenClaims {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+async function verifyFirebaseIdToken(
+  token: string,
+  projectId: string
+): Promise<VerifiedTokenClaims> {
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('Malformed bearer token.');
+  const [headerB64, payloadB64, signatureB64] = parts;
+
+  const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Invalid token algorithm.');
+  }
+
+  const certs = await fetchGoogleSecureTokenCerts();
+  const pem = certs[header.kid];
+  if (!pem) {
+    throw new Error('Unknown token signing key.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = base64UrlToBuffer(signatureB64);
+  if (!verifier.verify(pem, sigBuf)) {
+    throw new Error('Invalid token signature.');
+  }
+
+  const claims = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8')) as {
+    iss?: string;
+    aud?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (claims.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Invalid token issuer.');
+  }
+  if (claims.aud !== projectId) {
+    throw new Error('Invalid token audience.');
+  }
+  if (typeof claims.sub !== 'string' || claims.sub.length < 1 || claims.sub.length > 128) {
+    throw new Error('Invalid token subject.');
+  }
+  if (typeof claims.exp !== 'number' || claims.exp <= nowSec) {
+    throw new Error('Token expired.');
+  }
+  if (typeof claims.iat !== 'number' || claims.iat > nowSec + 300) {
+    throw new Error('Invalid token issued-at time.');
+  }
+  if (typeof claims.email !== 'string' || claims.email_verified !== true) {
+    throw new Error('Verified email required.');
+  }
+
+  return {
+    uid: claims.sub,
+    email: claims.email.trim().toLowerCase(),
+    emailVerified: true,
+  };
+}
+
+async function resolveAdminCallerRole(
+  req: Request
+): Promise<{ uid: string; email: string; role: ServerStaffRole } | { status: number; error: string }> {
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    return { status: 401, error: 'Missing Authorization bearer token.' };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token || token.length > 4096) {
+    return { status: 401, error: 'Invalid Authorization token.' };
+  }
+
+  const fbConfig = await loadServerFirebaseConfig();
+  if (!fbConfig) {
+    return { status: 503, error: 'Firebase configuration unavailable on server.' };
+  }
+
+  let claims: VerifiedTokenClaims;
+  try {
+    claims = await verifyFirebaseIdToken(token, fbConfig.projectId);
+  } catch (err) {
+    return {
+      status: 401,
+      error: err instanceof Error ? err.message : 'Unable to verify sign-in token.',
+    };
+  }
+
+  if (claims.email === BOOTSTRAPPED_OWNER_EMAIL) {
+    return { uid: claims.uid, email: claims.email, role: 'owner' };
+  }
+
+  const envAdmins = String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (envAdmins.includes(claims.email)) {
+    return { uid: claims.uid, email: claims.email, role: 'admin' };
+  }
+
+  // Zero-IAM role verification: read the caller's own profile via Firestore REST with their own token
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fbConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/users/${encodeURIComponent(claims.uid)}`;
+
+  try {
+    const profileRes = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!profileRes.ok) {
+      return { status: 403, error: 'Admin panel access required.' };
+    }
+    const docJson = (await profileRes.json()) as {
+      fields?: {
+        role?: { stringValue?: string };
+        status?: { stringValue?: string };
+      };
+    };
+    const statusVal = docJson.fields?.status?.stringValue;
+    const roleVal = docJson.fields?.role?.stringValue;
+    if (
+      statusVal === 'active' &&
+      (roleVal === 'owner' || roleVal === 'admin' || roleVal === 'moderator' || roleVal === 'viewer')
+    ) {
+      return { uid: claims.uid, email: claims.email, role: roleVal };
+    }
+    return { status: 403, error: 'Admin panel access required.' };
+  } catch {
+    return { status: 403, error: 'Unable to verify account role permissions.' };
+  }
+}
+
+async function buildAdminHealthSnapshot(callerRole: ServerStaffRole, forceReprobe = false) {
+  if (forceReprobe) {
+    cachedMediaCapabilities = null;
+  }
+  const caps = await detectMediaCapabilities();
+  const totalBytes = os.totalmem();
+  const freeBytes = os.freemem();
+  const memUsage = process.memoryUsage();
+  const load = os.loadavg();
+  const now = Date.now();
+  let activeShares = 0;
+  for (const [, v] of localShareStore.entries()) {
+    if (v.expiresAt > now) activeShares += 1;
+  }
+
+  return {
+    status: caps.ffmpegAvailable && caps.ffprobeAvailable ? 'healthy' : 'degraded',
+    checkedAt: now,
+    uptimeSec: Math.floor(process.uptime()),
+    nodeVersion: process.version,
+    platform: `${os.platform()} ${os.arch()}`,
+    cpuCount: Math.max(1, os.cpus().length),
+    loadAvg: [
+      Math.round((load[0] || 0) * 100) / 100,
+      Math.round((load[1] || 0) * 100) / 100,
+      Math.round((load[2] || 0) * 100) / 100,
+    ] as [number, number, number],
+    memory: {
+      totalBytes,
+      freeBytes,
+      usedBytes: Math.max(0, totalBytes - freeBytes),
+      rssBytes: memUsage.rss,
+      heapUsedBytes: memUsage.heapUsed,
+    },
+    media: {
+      ffmpegAvailable: caps.ffmpegAvailable,
+      ffprobeAvailable: caps.ffprobeAvailable,
+      encoders: caps.encoders,
+      activeJobs: activeMediaJobs,
+      maxConcurrentJobs: MAX_CONCURRENT_MEDIA_JOBS,
+      maxInputBytes: caps.maxInputBytes,
+      recentJobs: recentMediaJobs.map((j) => ({ ...j })),
+    },
+    shares: {
+      activeCount: activeShares,
+      maxCapacity: MAX_LOCAL_SHARES,
+    },
+    callerRole,
+  };
+}
+
 function runProcess(
   bin: string,
   args: string[],
@@ -1390,6 +1677,9 @@ function isBlockedStaticPath(reqPath: string, originalUrl = reqPath): boolean {
     'tsconfig.json',
     'server.ts',
     'vite.config.ts',
+    'firebase-blueprint.json',
+    'firestore.rules',
+    'eslint.config.js',
   ]);
   return forbiddenNames.has(base);
 }
@@ -2374,6 +2664,8 @@ async function startServer() {
     }
 
     activeMediaJobs += 1;
+    const probeJob = startTrackedMediaJob('probe', parsed.data.url.slice(0, 120));
+    let probeOk = false;
     let tempDir = '';
     try {
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'velox-probe-'));
@@ -2428,6 +2720,7 @@ async function startServer() {
 
       await fs.writeFile(tempFile, Buffer.concat(chunks));
       const info = await probeLocalFileWithFfprobe(tempFile);
+      probeOk = true;
       res.json({ info });
     } catch (err) {
       res.status(400).json({
@@ -2437,6 +2730,7 @@ async function startServer() {
             : 'Unable to inspect remote media stream.',
       });
     } finally {
+      finishTrackedMediaJob(probeJob, probeOk ? 'completed' : 'failed');
       activeMediaJobs = Math.max(0, activeMediaJobs - 1);
       if (tempDir) {
         await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -2497,6 +2791,10 @@ async function startServer() {
       }
 
       activeMediaJobs += 1;
+      const encodeJob = startTrackedMediaJob(
+        'encode',
+        String(req.headers['content-type'] || 'media clip').slice(0, 60)
+      );
       let tempDir = '';
       try {
         tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'velox-encode-'));
@@ -2621,6 +2919,7 @@ async function startServer() {
         res.setHeader('X-Velox-Encoder', format === 'mp4' ? 'ffmpeg-h264' : 'ffmpeg-vp9');
         res.send(outBuf);
       } catch (err) {
+        finishTrackedMediaJob(encodeJob, 'failed');
         if (!res.headersSent) {
           res.status(500).json({
             error:
@@ -2630,6 +2929,9 @@ async function startServer() {
           });
         }
       } finally {
+        if (encodeJob.status === 'running') {
+          finishTrackedMediaJob(encodeJob, 'completed');
+        }
         activeMediaJobs = Math.max(0, activeMediaJobs - 1);
         if (tempDir) {
           await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -3216,6 +3518,33 @@ async function startServer() {
             : 'Unable to extract live chat from the hosting site.',
       });
     }
+  });
+
+  // Protected Admin Health & Media Job Monitor routes (Firebase ID token + RBAC check)
+  app.get('/api/admin/health', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    const snapshot = await buildAdminHealthSnapshot(caller.role, false);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(snapshot);
+  });
+
+  app.post('/api/admin/reprobe', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    if (caller.role !== 'owner' && caller.role !== 'admin') {
+      res.status(403).json({ error: 'Only Owner or Admin accounts can re-probe encoders.' });
+      return;
+    }
+    const snapshot = await buildAdminHealthSnapshot(caller.role, true);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(snapshot);
   });
 
   app.all('/api/*', (_req, res) => {

@@ -1,4 +1,12 @@
-export type AppTab = 'studio' | 'multisync' | 'history' | 'bridge' | 'sites' | 'guide' | 'settings';
+export type AppTab =
+  | 'studio'
+  | 'multisync'
+  | 'history'
+  | 'bridge'
+  | 'sites'
+  | 'guide'
+  | 'settings'
+  | 'admin';
 
 export type VeloxThemeId =
   | 'cyber-dark'
@@ -463,4 +471,139 @@ export interface LiveChatResponse {
   embedChatUrl?: string | null;
   note?: string;
 }
+
+export type AdminRole = 'owner' | 'admin' | 'moderator' | 'viewer' | 'user';
+export type StaffRole = 'owner' | 'admin' | 'moderator' | 'viewer';
+export type UserAccountStatus = 'active' | 'suspended';
+
+export type AdminSectionId = 'users' | 'flags' | 'rules' | 'health' | 'audit';
+
+export interface VeloxUserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  role: AdminRole;
+  status: UserAccountStatus;
+  inviteId?: string;
+  createdAt: number;
+  lastSeenAt: number;
+  updatedBy: string;
+}
+
+export interface RoleInviteRecord {
+  id: string;
+  email: string;
+  role: 'admin' | 'moderator' | 'viewer';
+  note: string;
+  createdAt: number;
+  createdBy: string;
+}
+
+export interface GlobalFeatureConfig {
+  multiSyncEnabled: boolean;
+  pluginEcosystemEnabled: boolean;
+  ambilightDefault: boolean;
+  lowLatencyLiveDefault: boolean;
+  dynamicThreadScalingDefault: boolean;
+  sponsorBlockDefault: boolean;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  globalMaxSpeed: number;
+  defaultAutoplayCountdownSec: number;
+  defaultBufferingPreset: BufferingPresetId;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface GlobalSiteRuleRecord {
+  id: string;
+  domain: string;
+  name: string;
+  defaultSpeed: number;
+  preservePitch: boolean;
+  antiResetGuard: boolean;
+  hybridFrameBridge: boolean;
+  vocalCompressor: boolean;
+  enabled: boolean;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export type ExtensionAllowStatus = 'approved' | 'review' | 'blocked';
+
+export interface ExtensionAllowRecord {
+  id: string;
+  name: string;
+  store: ExtensionStoreKind;
+  extensionUrl: string;
+  status: ExtensionAllowStatus;
+  notes: string;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export type AuditModule = 'users' | 'flags' | 'rules' | 'extensions' | 'server';
+
+export interface AuditLogRecord {
+  id: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: StaffRole;
+  module: AuditModule;
+  action: string;
+  targetId: string;
+  targetLabel: string;
+  summary: string;
+  beforeSnapshot: Record<string, string | number | boolean | null>;
+  afterSnapshot: Record<string, string | number | boolean | null>;
+  createdAt: number;
+}
+
+export interface AdminMediaJobRecord {
+  id: string;
+  kind: 'probe' | 'encode';
+  status: 'running' | 'completed' | 'failed';
+  detail: string;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+}
+
+export interface AdminServerHealthSnapshot {
+  status: 'healthy' | 'degraded';
+  checkedAt: number;
+  uptimeSec: number;
+  nodeVersion: string;
+  platform: string;
+  cpuCount: number;
+  loadAvg: [number, number, number];
+  memory: {
+    totalBytes: number;
+    freeBytes: number;
+    usedBytes: number;
+    rssBytes: number;
+    heapUsedBytes: number;
+  };
+  media: {
+    ffmpegAvailable: boolean;
+    ffprobeAvailable: boolean;
+    encoders: {
+      h264: boolean;
+      vp9: boolean;
+      aac: boolean;
+      opus: boolean;
+    };
+    activeJobs: number;
+    maxConcurrentJobs: number;
+    maxInputBytes: number;
+    recentJobs: AdminMediaJobRecord[];
+  };
+  shares: {
+    activeCount: number;
+    maxCapacity: number;
+  };
+  callerRole: StaffRole;
+}
+
 

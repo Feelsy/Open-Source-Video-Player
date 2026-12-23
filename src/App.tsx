@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Columns2, Gauge, Globe, History, Layers, Settings } from 'lucide-react';
+import { BookOpen, Columns2, Gauge, Globe, History, Layers, Settings, ShieldCheck } from 'lucide-react';
 import {
   AppTab,
   InjectorConfig,
@@ -45,6 +45,10 @@ import { SettingsView } from './components/SettingsView';
 import { SiteRulesView } from './components/SiteRulesView';
 import { SetupGuideView } from './components/SetupGuideView';
 import { ActionableErrorBanner, TabErrorBoundary } from './components/StateViews';
+import { AccountCloudCard } from './components/AccountCloudCard';
+import { AdminPanelView } from './components/AdminPanelView';
+import { useVeloxAdminAuth } from './hooks/useVeloxAdminAuth';
+import { isStaffRole } from './utils/adminService';
 
 const DEFAULT_PRESETS: SpeedPreset[] = [
   { id: 'p-1', label: '1.0x', speed: 1 },
@@ -278,6 +282,25 @@ export default function App() {
   }, [themeId, eyeComfortDim]);
 
   const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
+  const {
+    authReady,
+    user: adminUser,
+    profile: adminProfile,
+    effectiveRole,
+    hasAdminAccess,
+    authError,
+    signingIn,
+    globalConfig,
+    setGlobalConfig,
+    signIn: handleVeloxSignIn,
+    signOut: handleVeloxSignOut,
+  } = useVeloxAdminAuth();
+
+  useEffect(() => {
+    if (authReady && activeTab === 'admin' && !hasAdminAccess) {
+      setActiveTab('studio');
+    }
+  }, [authReady, activeTab, hasAdminAccess]);
   const [autoNext, setAutoNext] = useState<boolean>(() => {
     try {
       const unified = localStorage.getItem('velox_auto_next');
@@ -501,6 +524,16 @@ export default function App() {
     setRules(DEFAULT_RULES);
   };
 
+  const handleMergeGlobalRulesToLocal = (incomingRules: SiteRule[]) => {
+    setRules((prev) => {
+      const byDomain = new Map(prev.map((r) => [r.domain.toLowerCase(), r]));
+      for (const item of incomingRules) {
+        byDomain.set(item.domain.toLowerCase(), item);
+      }
+      return Array.from(byDomain.values());
+    });
+  };
+
   const navItems: { id: AppTab; label: string; mobileLabel: string; icon: React.ReactNode }[] = [
     {
       id: 'studio',
@@ -508,15 +541,19 @@ export default function App() {
       mobileLabel: 'Speed',
       icon: <Gauge className="w-5 h-5" />,
     },
-    {
-      id: 'multisync',
-      label: 'Multi-Sync',
-      mobileLabel: 'Sync',
-      icon: <Columns2 className="w-5 h-5" />,
-    },
+    ...(globalConfig.multiSyncEnabled || hasAdminAccess
+      ? [
+          {
+            id: 'multisync' as AppTab,
+            label: 'Multi-Sync',
+            mobileLabel: 'Sync',
+            icon: <Columns2 className="w-5 h-5" />,
+          },
+        ]
+      : []),
     {
       id: 'history',
-      label: appHistory.length > 0 ? `Watch History (${appHistory.length})` : 'Watch History',
+      label: appHistory.length > 0 ? `History (${appHistory.length})` : 'Watch History',
       mobileLabel: 'History',
       icon: <History className="w-5 h-5" />,
     },
@@ -544,7 +581,24 @@ export default function App() {
       mobileLabel: 'Settings',
       icon: <Settings className="w-5 h-5" />,
     },
+    ...(hasAdminAccess
+      ? [
+          {
+            id: 'admin' as AppTab,
+            label: 'Admin',
+            mobileLabel: 'Admin',
+            icon: <ShieldCheck className="w-5 h-5" />,
+          },
+        ]
+      : []),
   ];
+
+  const mobileNavGridClass =
+    navItems.length >= 8
+      ? 'grid-cols-8'
+      : navItems.length === 7
+        ? 'grid-cols-7'
+        : 'grid-cols-6';
 
   return (
     <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
@@ -565,7 +619,7 @@ export default function App() {
             <span className="vx-glow-cyan">Velox</span>
           </a>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-5 lg:gap-6">
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-3.5 lg:gap-5">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -598,6 +652,16 @@ export default function App() {
       </header>
 
       <OfflineBanner />
+
+      {globalConfig.maintenanceMode && (
+        <div
+          role="status"
+          className="bg-[#1A1604] border-b border-[#FCEE0A]/45 px-4 py-2 text-center text-xs font-medium text-[#FCEE0A]"
+        >
+          {globalConfig.maintenanceMessage ||
+            'Scheduled maintenance is in progress. Playback controls remain available.'}
+        </div>
+      )}
 
       {/* Main Content Workspace */}
       <main
@@ -771,9 +835,45 @@ export default function App() {
               offlineTotalBytes={offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0)}
               onClearOfflineDownloads={() => void handleClearOfflineDownloads()}
               onNavigateTab={setActiveTab}
+              accountSlot={
+                <AccountCloudCard
+                  authReady={authReady}
+                  email={adminUser?.email ?? null}
+                  displayName={adminUser?.displayName ?? null}
+                  photoURL={adminUser?.photoURL ?? null}
+                  profile={adminProfile}
+                  effectiveRole={effectiveRole}
+                  hasAdminAccess={hasAdminAccess}
+                  signingIn={signingIn}
+                  authError={authError}
+                  onSignIn={() => void handleVeloxSignIn()}
+                  onSignOut={() => void handleVeloxSignOut()}
+                  onOpenAdmin={() => setActiveTab('admin')}
+                />
+              }
             />
           </TabErrorBoundary>
         )}
+
+        {activeTab === 'admin' &&
+          hasAdminAccess &&
+          adminUser &&
+          isStaffRole(effectiveRole) && (
+            <TabErrorBoundary
+              sectionName="Admin Access Panel"
+              resetKey={activeTab}
+              onGoHome={() => setActiveTab('studio')}
+            >
+              <AdminPanelView
+                actorUid={adminUser.uid}
+                actorEmail={(adminUser.email || '').toLowerCase()}
+                actorRole={effectiveRole}
+                globalConfig={globalConfig}
+                onGlobalConfigChange={setGlobalConfig}
+                onMergeGlobalRulesToLocal={handleMergeGlobalRulesToLocal}
+              />
+            </TabErrorBoundary>
+          )}
       </main>
 
       {/* Mobile Fixed Bottom Thumb Navigation Bar */}
@@ -781,7 +881,7 @@ export default function App() {
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#07080D]/95 backdrop-blur-md border-t border-[#00F0FF]/20 pb-safe"
       >
-        <div className="grid grid-cols-7 h-full max-w-lg mx-auto">
+        <div className={`grid ${mobileNavGridClass} h-full max-w-lg mx-auto`}>
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
