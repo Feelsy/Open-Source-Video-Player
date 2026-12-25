@@ -4,6 +4,7 @@ import {
   FileText,
   Flag,
   Globe,
+  Lock,
   RefreshCw,
   ShieldCheck,
   Users,
@@ -42,19 +43,36 @@ import {
   triggerAdminReprobe,
   updateUserRoleOrStatus,
 } from '../utils/adminService';
-import { formatFriendlyFirestoreError } from '../utils/firebaseClient';
+import {
+  formatFriendlyFirestoreError,
+  reauthenticateWithVeloxGoogle,
+} from '../utils/firebaseClient';
 import { ActionableErrorBanner } from './StateViews';
 import { AdminAuditSection } from './admin/AdminAuditSection';
 import { AdminFlagsSection } from './admin/AdminFlagsSection';
 import { AdminHealthSection } from './admin/AdminHealthSection';
+import { AdminReauthModal } from './admin/AdminReauthModal';
 import { AdminRulesExtensionsSection } from './admin/AdminRulesExtensionsSection';
 import { AdminUsersSection } from './admin/AdminUsersSection';
+
+const REAUTH_GRACE_MS = 5 * 60 * 1000;
+
+interface PendingSensitiveAction {
+  title: string;
+  description: string;
+  run: () => Promise<void>;
+}
 
 interface AdminPanelViewProps {
   actorUid: string;
   actorEmail: string;
   actorRole: StaffRole;
   globalConfig: GlobalFeatureConfig;
+  lastReauthAt: number | null;
+  idleSecondsLeft: number | null;
+  onReauthVerified: (ts: number) => void;
+  onStayActive: () => void;
+  onLockNow: () => void;
   onGlobalConfigChange: (next: GlobalFeatureConfig) => void;
   onMergeGlobalRulesToLocal: (rules: SiteRule[]) => void;
 }
@@ -76,6 +94,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   actorEmail,
   actorRole,
   globalConfig,
+  lastReauthAt,
+  idleSecondsLeft,
+  onReauthVerified,
+  onStayActive,
+  onLockNow,
   onGlobalConfigChange,
   onMergeGlobalRulesToLocal,
 }) => {
@@ -93,6 +116,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [cloudError, setCloudError] = useState('');
   const [healthError, setHealthError] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [pendingAction, setPendingAction] = useState<PendingSensitiveAction | null>(null);
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const [reauthError, setReauthError] = useState('');
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -100,6 +126,44 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       setToastMsg((curr) => (curr === msg ? '' : curr));
     }, 3200);
   }, []);
+
+  const isReauthFresh = useCallback(() => {
+    return typeof lastReauthAt === 'number' && Date.now() - lastReauthAt < REAUTH_GRACE_MS;
+  }, [lastReauthAt]);
+
+  const runSensitiveAction = useCallback(
+    async (title: string, description: string, run: () => Promise<void>) => {
+      if (isReauthFresh()) {
+        await run();
+        return;
+      }
+      setReauthError('');
+      setPendingAction({ title, description, run });
+    },
+    [isReauthFresh]
+  );
+
+  const handleConfirmReauth = async () => {
+    if (!pendingAction) return;
+    setReauthBusy(true);
+    setReauthError('');
+    try {
+      await reauthenticateWithVeloxGoogle();
+      onReauthVerified(Date.now());
+      const actionToRun = pendingAction.run;
+      setPendingAction(null);
+      await actionToRun();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
+        setReauthError(
+          formatFriendlyFirestoreError(err, 'Google re-verification failed. Try again.')
+        );
+      }
+    } finally {
+      setReauthBusy(false);
+    }
+  };
 
   const loadCloudData = useCallback(async () => {
     setLoadingCloud(true);
@@ -154,13 +218,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     role: AdminRole,
     status: UserAccountStatus
   ) => {
-    try {
-      await updateUserRoleOrStatus({ target, role, status, actorRole });
-      showToast(`Updated ${target.email} to ${ROLE_META[role].label} (${status}).`);
-      await loadCloudData();
-    } catch (err) {
-      setCloudError(formatFriendlyFirestoreError(err, 'Failed to update account.'));
-    }
+    const label =
+      status !== target.status
+        ? `${status === 'suspended' ? 'Suspend' : 'Reactivate'} ${target.email}`
+        : `Change ${target.email} role to ${ROLE_META[role].label}`;
+    await runSensitiveAction(
+      label,
+      'Account role and suspension changes immediately affect access permissions.',
+      async () => {
+        try {
+          await updateUserRoleOrStatus({ target, role, status, actorRole });
+          showToast(`Updated ${target.email} to ${ROLE_META[role].label} (${status}).`);
+          await loadCloudData();
+        } catch (err) {
+          setCloudError(formatFriendlyFirestoreError(err, 'Failed to update account.'));
+        }
+      }
+    );
   };
 
   const handleCreateInvite = async (
@@ -168,26 +242,59 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     role: 'admin' | 'moderator' | 'viewer',
     note: string
   ) => {
-    await createRoleInvite({ email, role, note, actorRole });
-    showToast(`Pre-authorized ${email} as ${ROLE_META[role].label}.`);
-    await loadCloudData();
+    await runSensitiveAction(
+      `Grant ${ROLE_META[role].label} invite to ${email}`,
+      'This email will automatically receive elevated permissions on first Google Sign-In.',
+      async () => {
+        try {
+          await createRoleInvite({ email, role, note, actorRole });
+          showToast(`Pre-authorized ${email} as ${ROLE_META[role].label}.`);
+          await loadCloudData();
+        } catch (err) {
+          setCloudError(formatFriendlyFirestoreError(err, 'Failed to create role invite.'));
+        }
+      }
+    );
   };
 
   const handleDeleteInvite = async (invite: RoleInviteRecord) => {
-    try {
-      await deleteRoleInvite(invite, actorRole);
-      showToast(`Revoked invite for ${invite.email}.`);
-      await loadCloudData();
-    } catch (err) {
-      setCloudError(formatFriendlyFirestoreError(err, 'Failed to revoke invite.'));
-    }
+    await runSensitiveAction(
+      `Revoke invite for ${invite.email}`,
+      'The pending pre-authorized role grant will be deleted.',
+      async () => {
+        try {
+          await deleteRoleInvite(invite, actorRole);
+          showToast(`Revoked invite for ${invite.email}.`);
+          await loadCloudData();
+        } catch (err) {
+          setCloudError(formatFriendlyFirestoreError(err, 'Failed to revoke invite.'));
+        }
+      }
+    );
   };
 
   const handleSaveConfig = async (next: GlobalFeatureConfig) => {
-    const saved = await saveGlobalConfig(next, globalConfig, actorRole);
-    onGlobalConfigChange(saved);
-    showToast('Global feature flags saved and synced.');
-    await loadCloudData();
+    const maintChanged = next.maintenanceMode !== globalConfig.maintenanceMode;
+    await runSensitiveAction(
+      maintChanged
+        ? next.maintenanceMode
+          ? 'Enable Maintenance Mode'
+          : 'Disable Maintenance Mode'
+        : 'Save Global Feature Flags',
+      maintChanged
+        ? 'Maintenance Mode displays a global notice banner to all Velox visitors.'
+        : 'Global feature flags and defaults apply across Velox sessions.',
+      async () => {
+        try {
+          const saved = await saveGlobalConfig(next, globalConfig, actorRole);
+          onGlobalConfigChange(saved);
+          showToast('Global feature flags saved and synced.');
+          await loadCloudData();
+        } catch (err) {
+          setCloudError(formatFriendlyFirestoreError(err, 'Failed to save global flags.'));
+        }
+      }
+    );
   };
 
   const handleSaveRule = async (
@@ -258,13 +365,19 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   };
 
   const handleDeleteAuditLog = async (logId: string) => {
-    try {
-      await deleteAuditLogEntry(logId);
-      setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
-      showToast('Deleted audit entry.');
-    } catch (err) {
-      setCloudError(formatFriendlyFirestoreError(err, 'Failed to delete audit entry.'));
-    }
+    await runSensitiveAction(
+      'Purge Audit Log Entry',
+      'Deleting an audit log record is permanent and cannot be undone.',
+      async () => {
+        try {
+          await deleteAuditLogEntry(logId);
+          setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
+          showToast('Deleted audit entry.');
+        } catch (err) {
+          setCloudError(formatFriendlyFirestoreError(err, 'Failed to delete audit entry.'));
+        }
+      }
+    );
   };
 
   const activeFlagCount = [
@@ -299,18 +412,47 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefreshAll}
-          disabled={loadingCloud || loadingHealth}
-          className="vx-btn-cyber vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${loadingCloud || loadingHealth ? 'animate-spin' : ''}`}
-          />
-          Refresh All
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            disabled={loadingCloud || loadingHealth}
+            className="vx-btn-cyber vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loadingCloud || loadingHealth ? 'animate-spin' : ''}`}
+            />
+            Refresh All
+          </button>
+          <button
+            type="button"
+            onClick={onLockNow}
+            className="vx-btn-dashed vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold uppercase whitespace-nowrap"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Lock Now
+          </button>
+        </div>
       </div>
+
+      {idleSecondsLeft !== null && idleSecondsLeft <= 60 && (
+        <div
+          role="status"
+          className="vx-stat-card vx-stat-yellow px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
+        >
+          <span className="text-[#FCEE0A] font-medium">
+            Inactivity protection: Admin Panel locks automatically in{' '}
+            <span className="font-mono-tabular font-bold">{idleSecondsLeft}s</span>.
+          </span>
+          <button
+            type="button"
+            onClick={onStayActive}
+            className="vx-btn-cyber vx-chamfer-sm min-h-[34px] px-3 text-xs font-bold uppercase whitespace-nowrap"
+          >
+            Stay Active
+          </button>
+        </div>
+      )}
 
       {toastMsg && (
         <div
@@ -440,6 +582,22 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           )}
         </div>
       </div>
+
+      <AdminReauthModal
+        open={pendingAction !== null}
+        actionTitle={pendingAction?.title || ''}
+        actionDescription={pendingAction?.description || ''}
+        userEmail={actorEmail}
+        busy={reauthBusy}
+        errorMsg={reauthError}
+        onConfirm={() => void handleConfirmReauth()}
+        onCancel={() => {
+          if (!reauthBusy) {
+            setPendingAction(null);
+            setReauthError('');
+          }
+        }}
+      />
     </div>
   );
 };

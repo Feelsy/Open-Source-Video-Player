@@ -76,17 +76,58 @@ service cloud.firestore {
     // --- Validation Blueprints (called on BOTH create & update) ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'lastSeenAt', 'updatedBy'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'inviteId', 'createdAt', 'lastSeenAt', 'updatedBy'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'inviteId', 'createdAt', 'lastSeenAt', 'updatedBy', 'avatarPresetId', 'accentColor', 'defaultSpeed'])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!('photoURL' in data) || isOptionalHttpsUrl(data.photoURL))
         && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 64 && data.inviteId.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('avatarPresetId' in data) || (data.avatarPresetId is string && data.avatarPresetId in ['none', 'cyan-orbit', 'violet-pulse', 'emerald-grid', 'amber-flare', 'rose-prism', 'slate-mono']))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 7 && (data.accentColor == '' || data.accentColor.matches('^#[0-9a-fA-F]{6}$'))))
+        && (!('defaultSpeed' in data) || (data.defaultSpeed is number && data.defaultSpeed >= 0.25 && data.defaultSpeed <= 20))
         && data.role in ['owner', 'admin', 'moderator', 'viewer', 'user']
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
         && data.lastSeenAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidSyncDoc(data, userId, docId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.kind is string && data.kind == docId
+        && data.version is int && data.version == 1
+        && data.updatedAt is timestamp
+        && (
+          (
+            docId == 'preferences'
+            && data.keys().hasAll(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'updatedAt'])
+            && data.settings is map && data.settings.size() <= 80
+            && data.themeId is string && data.themeId in ['cyber-dark', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night']
+            && data.eyeComfortDim is bool
+          )
+          || (
+            docId == 'presets'
+            && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.items is list && data.items.size() <= 24
+            && (data.items.size() == 0 || data.items[0] is map)
+          )
+          || (
+            docId == 'queue'
+            && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.items is list && data.items.size() <= 60
+            && (data.items.size() == 0 || data.items[0] is map)
+          )
+          || (
+            docId == 'history'
+            && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.items is list && data.items.size() <= 80
+            && (data.items.size() == 0 || data.items[0] is map)
+          )
+        );
     }
 
     function hasValidRoleInvite(inviteId, email, role) {
@@ -275,13 +316,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().lastSeenAt == request.time
         && (
-          // Action: Self profile refresh (cannot alter role or status)
+          // Action: Self profile & customization update (cannot alter role or status)
           (
             isSelf(userId)
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().updatedBy == existing().updatedBy
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastSeenAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'avatarPresetId', 'accentColor', 'defaultSpeed', 'lastSeenAt'])
           )
           // Action: Owner role/status management (cannot demote or suspend self)
           || (
@@ -303,6 +344,46 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && isOwner() && !isSelf(userId);
+
+      // --- Subcollection: /users/{userId}/sync/{docId} (Private per-user cloud sync) ---
+      match /sync/{docId} {
+        allow get: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['preferences', 'presets', 'queue', 'history']
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+
+        allow list: if false;
+
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['preferences', 'presets', 'queue', 'history']
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidSyncDoc(incoming(), userId, docId)
+          && incoming().updatedAt == request.time
+          && exists(userDocPath(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['preferences', 'presets', 'queue', 'history']
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidSyncDoc(incoming(), userId, docId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().kind == existing().kind
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'items', 'updatedAt'])
+          && exists(userDocPath(userId));
+
+        allow delete: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['preferences', 'presets', 'queue', 'history']
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+      }
     }
 
     // --- Collection: /roleInvites/{inviteId} ---

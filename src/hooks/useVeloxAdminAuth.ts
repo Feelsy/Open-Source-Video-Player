@@ -10,14 +10,20 @@ import {
 import {
   BOOTSTRAPPED_OWNER_EMAIL,
   firebaseAuth,
-  formatFriendlyFirestoreError,
+  formatFriendlyAuthError,
+  refreshVeloxAuthUser,
+  resendVeloxVerificationEmail,
+  sendVeloxPasswordReset,
+  signInWithVeloxEmail,
   signInWithVeloxGoogle,
   signOutVeloxAccount,
+  signUpWithVeloxEmail,
 } from './../utils/firebaseClient';
 
 export function useVeloxAdminAuth() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [, setAuthRevision] = useState(0);
   const [profile, setProfile] = useState<VeloxUserProfile | null>(null);
   const [authError, setAuthError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
@@ -48,7 +54,7 @@ export function useVeloxAdminAuth() {
       setAuthError('');
       return synced;
     } catch (err) {
-      setAuthError(formatFriendlyFirestoreError(err, 'Unable to sync account permissions.'));
+      setAuthError(formatFriendlyAuthError(err, 'Unable to sync account permissions.'));
       // Fallback bootstrapped owner recognition if profile write fails transiently
       if (
         active.emailVerified &&
@@ -100,10 +106,95 @@ export function useVeloxAdminAuth() {
       await refreshProfile(signedInUser);
       await refreshGlobalConfig();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
-        setAuthError(formatFriendlyFirestoreError(err, 'Google sign-in failed. Try again.'));
+      const msg = formatFriendlyAuthError(err, 'Google sign-in failed. Try again.');
+      if (msg) setAuthError(msg);
+    } finally {
+      setSigningIn(false);
+    }
+  }, [refreshProfile, refreshGlobalConfig]);
+
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      setSigningIn(true);
+      setAuthError('');
+      try {
+        const created = await signUpWithVeloxEmail(email, password, displayName);
+        setUser(created);
+        await refreshProfile(created);
+        return { ok: true as const, needsVerification: !created.emailVerified };
+      } catch (err) {
+        const msg = formatFriendlyAuthError(err, 'Unable to create account. Try again.');
+        setAuthError(msg);
+        return { ok: false as const, error: msg };
+      } finally {
+        setSigningIn(false);
       }
+    },
+    [refreshProfile]
+  );
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string) => {
+      setSigningIn(true);
+      setAuthError('');
+      try {
+        const signedInUser = await signInWithVeloxEmail(email, password);
+        setUser(signedInUser);
+        await refreshProfile(signedInUser);
+        await refreshGlobalConfig();
+        return { ok: true as const, needsVerification: !signedInUser.emailVerified };
+      } catch (err) {
+        const msg = formatFriendlyAuthError(err, 'Email sign-in failed. Try again.');
+        setAuthError(msg);
+        return { ok: false as const, error: msg };
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [refreshProfile, refreshGlobalConfig]
+  );
+
+  const resetPassword = useCallback(async (email: string) => {
+    setAuthError('');
+    try {
+      await sendVeloxPasswordReset(email);
+      return { ok: true as const };
+    } catch (err) {
+      const msg = formatFriendlyAuthError(err, 'Could not send password reset email.');
+      setAuthError(msg);
+      return { ok: false as const, error: msg };
+    }
+  }, []);
+
+  const resendVerification = useCallback(async () => {
+    setAuthError('');
+    try {
+      await resendVeloxVerificationEmail();
+      return { ok: true as const };
+    } catch (err) {
+      const msg = formatFriendlyAuthError(err, 'Could not resend verification email.');
+      setAuthError(msg);
+      return { ok: false as const, error: msg };
+    }
+  }, []);
+
+  const checkVerification = useCallback(async () => {
+    setSigningIn(true);
+    setAuthError('');
+    try {
+      const reloaded = await refreshVeloxAuthUser();
+      setUser(reloaded);
+      setAuthRevision((rev) => rev + 1);
+      if (reloaded) {
+        await refreshProfile(reloaded);
+        if (reloaded.emailVerified) {
+          await refreshGlobalConfig();
+        }
+      }
+      return Boolean(reloaded?.emailVerified);
+    } catch (err) {
+      setAuthError(formatFriendlyAuthError(err, 'Could not refresh verification status.'));
+      return false;
     } finally {
       setSigningIn(false);
     }
@@ -116,7 +207,7 @@ export function useVeloxAdminAuth() {
       setUser(null);
       setProfile(null);
     } catch (err) {
-      setAuthError(formatFriendlyFirestoreError(err, 'Unable to sign out right now.'));
+      setAuthError(formatFriendlyAuthError(err, 'Unable to sign out right now.'));
     }
   }, []);
 
@@ -134,9 +225,11 @@ export function useVeloxAdminAuth() {
     authReady,
     user,
     profile,
+    setProfile,
     effectiveRole,
     hasAdminAccess,
     authError,
+    setAuthError,
     signingIn,
     globalConfig,
     configLoaded,
@@ -144,6 +237,11 @@ export function useVeloxAdminAuth() {
     refreshGlobalConfig,
     refreshProfile,
     signIn,
+    signUpWithEmail,
+    signInWithEmail,
+    resetPassword,
+    resendVerification,
+    checkVerification,
     signOut,
   };
 }

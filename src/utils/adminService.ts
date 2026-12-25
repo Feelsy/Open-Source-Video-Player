@@ -38,6 +38,11 @@ import {
   isPermissionDeniedError,
   OperationType,
 } from './firebaseClient';
+import {
+  sanitizeAvatarPreset,
+  sanitizeDefaultSpeed,
+  sanitizeHexColor,
+} from './userCustomization';
 
 export const ROLE_RANK: Record<AdminRole, number> = {
   owner: 4,
@@ -299,28 +304,62 @@ export async function syncUserProfile(user: User): Promise<VeloxUserProfile> {
     const role = isBootstrappedOwner
       ? 'owner'
       : ((data.role as AdminRole) || 'user');
-    try {
-      await updateDoc(userRef, {
-        displayName,
-        photoURL,
-        lastSeenAt: serverTimestamp(),
-      });
-    } catch (error) {
-      // Non-fatal if profile refresh is rate-limited or read-only
-      if (!isPermissionDeniedError(error)) {
-        handleFirestoreError(error, OperationType.UPDATE, userPath);
+    const savedName = clampStr(data.displayName, 120);
+    const savedPhoto =
+      typeof data.photoURL === 'string' && (data.photoURL === '' || isValidHttpUrl(data.photoURL))
+        ? data.photoURL.slice(0, 600)
+        : '';
+    const effectiveName = savedName || displayName;
+    const effectivePhoto = savedPhoto || photoURL;
+    const avatarPresetId = sanitizeAvatarPreset(data.avatarPresetId);
+    const accentColor = sanitizeHexColor(data.accentColor);
+    const defaultSpeed = sanitizeDefaultSpeed(data.defaultSpeed);
+
+    if (user.emailVerified) {
+      try {
+        await updateDoc(userRef, {
+          displayName: effectiveName,
+          photoURL: effectivePhoto,
+          lastSeenAt: serverTimestamp(),
+        });
+      } catch (error) {
+        // Non-fatal if profile refresh is rate-limited or read-only
+        if (!isPermissionDeniedError(error)) {
+          handleFirestoreError(error, OperationType.UPDATE, userPath);
+        }
       }
     }
     return {
       uid: user.uid,
       email: typeof data.email === 'string' ? data.email : email,
-      displayName,
-      photoURL: photoURL || undefined,
+      displayName: effectiveName,
+      photoURL: effectivePhoto || undefined,
+      avatarPresetId,
+      accentColor,
+      defaultSpeed,
       role,
       status: (data.status as UserAccountStatus) || 'active',
       createdAt: toMillis(data.createdAt),
       lastSeenAt: Date.now(),
       updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : user.uid,
+    };
+  }
+
+  // Unverified email accounts stay local until the user clicks their verification link
+  if (!user.emailVerified) {
+    return {
+      uid: user.uid,
+      email,
+      displayName,
+      photoURL: photoURL || undefined,
+      avatarPresetId: 'none',
+      accentColor: '',
+      defaultSpeed: 1,
+      role: 'user',
+      status: 'active',
+      createdAt: Date.now(),
+      lastSeenAt: Date.now(),
+      updatedBy: user.uid,
     };
   }
 

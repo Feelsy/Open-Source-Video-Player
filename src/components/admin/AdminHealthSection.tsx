@@ -56,9 +56,9 @@ export const AdminHealthSection: React.FC<AdminHealthSectionProps> = ({
 
   if (loading && !health) {
     return (
-      <div className="space-y-4" aria-busy="true">
-        <div className="h-36 rounded-xl bg-[#151B2B]/60 animate-pulse" />
-        <div className="h-44 rounded-xl bg-[#151B2B]/60 animate-pulse" />
+      <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading server health">
+        <div className="vx-skeleton h-36 rounded-xl border border-[#22304A]/65" />
+        <div className="vx-skeleton h-44 rounded-xl border border-[#22304A]/65" />
       </div>
     );
   }

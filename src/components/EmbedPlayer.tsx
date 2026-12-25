@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { SponsorSegment, VideoQualityTier } from '../types';
+import { SponsorSegment, VideoQualityTier, YouTubeEmbedErrorInfo } from '../types';
 import {
   fromYouTubeQuality,
   toVimeoQuality,
@@ -25,6 +25,7 @@ interface EmbedPlayerProps {
   onBufferUpdate?: (ranges: Array<{ start: number; end: number }>) => void;
   onQualityInfo?: (activeLabel: string, availableLabels: string[]) => void;
   onError: (message: string) => void;
+  onEmbedError?: (info: YouTubeEmbedErrorInfo) => void;
   onEnded?: () => void;
   onBufferingChange?: (buffering: boolean) => void;
   isLive?: boolean;
@@ -71,7 +72,7 @@ declare global {
             onReady?: (e: { target: YTPlayerInstance }) => void;
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
             onPlaybackQualityChange?: (e: { data: string; target: YTPlayerInstance }) => void;
-            onError?: () => void;
+            onError?: (e: { data?: number; target: YTPlayerInstance }) => void;
           };
         }
       ) => YTPlayerInstance;
@@ -117,6 +118,7 @@ function loadYouTubeApi(): Promise<void> {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeoutId);
+        script.remove();
         ytApiPromise = null;
         reject(new Error('Failed to load YouTube Player API.'));
       };
@@ -140,6 +142,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   onBufferUpdate,
   onQualityInfo,
   onError,
+  onEmbedError,
   onEnded,
   onBufferingChange,
   isLive = false,
@@ -192,6 +195,14 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   isLiveRef.current = isLive;
   const onBufferingChangeRef = useRef(onBufferingChange);
   onBufferingChangeRef.current = onBufferingChange;
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  onTimeUpdateRef.current = onTimeUpdate;
+  const onPlayStateChangeRef = useRef(onPlayStateChange);
+  onPlayStateChangeRef.current = onPlayStateChange;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const onEmbedErrorRef = useRef(onEmbedError);
+  onEmbedErrorRef.current = onEmbedError;
   const lastReportedTimeRef = useRef<{ cur: number; dur: number }>({ cur: -1, dur: -1 });
 
   // Mount YouTube player
@@ -199,6 +210,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     if (kind !== 'youtube') return;
     let cancelled = false;
     let pollId = 0;
+    let lastYtState = -1;
 
     loadYouTubeApi()
       .then(() => {
@@ -264,7 +276,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
               } catch {
                 // Ignore
               }
-              onTimeUpdate(0, e.target.getDuration() || 0);
+              onTimeUpdateRef.current(0, e.target.getDuration() || 0);
             },
             onPlaybackQualityChange: (e) => {
               if (cancelled) return;
@@ -283,6 +295,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
               // YouTube state 3 = BUFFERING
               onBufferingChangeRef.current?.(e.data === 3);
               const playing = e.data === 1;
+              lastYtState = e.data;
               if (e.data === 0 && loopRangeRef.current?.enabled) {
                 try {
                   e.target.seekTo(loopRangeRef.current.start, true);
@@ -292,16 +305,50 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
                 }
                 return;
               }
-              onPlayStateChange(playing);
+              onPlayStateChangeRef.current(playing);
               if (e.data === 0) {
                 onEndedRef.current?.();
               }
             },
-            onError: () => {
+            onError: (e) => {
               onBufferingChangeRef.current?.(false);
-              onError(
-                'This YouTube video restricts embedded playback. Open it in Safari/Chrome and use the Velox Floating HUD from the Bridge tab.'
-              );
+              const code = typeof e?.data === 'number' ? e.data : 0;
+              let info: YouTubeEmbedErrorInfo;
+              if (code === 101 || code === 150 || code === 153) {
+                info = {
+                  code,
+                  reason: 'age-or-embed-restricted',
+                  message:
+                    'YouTube blocked embedded playback for this video (it may be age-restricted, owner-restricted from embedding, or blocked by your browser’s third-party cookie settings).',
+                };
+              } else if (code === 100) {
+                info = {
+                  code,
+                  reason: 'not-found',
+                  message: 'This YouTube video was removed or marked private.',
+                };
+              } else if (code === 2) {
+                info = {
+                  code,
+                  reason: 'invalid-id',
+                  message: 'Invalid YouTube video ID. Check the pasted link and try again.',
+                };
+              } else if (code === 5) {
+                info = {
+                  code,
+                  reason: 'html5-error',
+                  message: 'The embedded YouTube HTML5 player could not play this stream.',
+                };
+              } else {
+                info = {
+                  code,
+                  reason: 'unknown',
+                  message:
+                    'This YouTube video restricts embedded playback. Open it on YouTube directly or use the Velox Floating HUD from the Bridge tab.',
+                };
+              }
+              onEmbedErrorRef.current?.(info);
+              onErrorRef.current(info.message);
             },
           },
         });
@@ -324,7 +371,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
           if (Math.abs(cur - prev.cur) >= 0.08 || Math.abs(dur - prev.dur) >= 0.5) {
             prev.cur = cur;
             prev.dur = dur;
-            onTimeUpdate(cur, dur);
+            onTimeUpdateRef.current(cur, dur);
           }
           const loadedFraction =
             typeof player.getVideoLoadedFraction === 'function'
@@ -337,7 +384,26 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
             onBufferUpdateRef.current?.([]);
           }
 
-          const state = player.getPlayerState();
+          const state = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
+          if (state === 0 && lastYtState !== 0) {
+            lastYtState = 0;
+            onBufferingChangeRef.current?.(false);
+            if (loopRangeRef.current?.enabled) {
+              try {
+                player.seekTo(loopRangeRef.current.start, true);
+                player.playVideo();
+              } catch {
+                // Ignore
+              }
+              return;
+            }
+            onPlayStateChangeRef.current(false);
+            onEndedRef.current?.();
+            return;
+          }
+          if (state !== -1 && state !== 0) {
+            lastYtState = state;
+          }
           const loop = loopRangeRef.current;
           if (state === 1 && loop?.enabled && loop.end > loop.start) {
             if (cur >= loop.end || cur < loop.start - 0.6) {
@@ -420,7 +486,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
       })
       .catch(() => {
         if (!cancelled) {
-          onError('Could not initialize YouTube player.');
+          onErrorRef.current('Could not initialize YouTube player.');
         }
       });
 
@@ -597,10 +663,10 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
           }
         } else if (data.event === 'play') {
           vimeoTimeRef.current.playing = true;
-          onPlayStateChange(true);
+          onPlayStateChangeRef.current(true);
         } else if (data.event === 'pause') {
           vimeoTimeRef.current.playing = false;
-          onPlayStateChange(false);
+          onPlayStateChangeRef.current(false);
         } else if (data.event === 'finish') {
           if (loopRangeRef.current?.enabled) {
             const win = vimeoIframeRef.current?.contentWindow;
@@ -612,12 +678,12 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
             return;
           }
           vimeoTimeRef.current.playing = false;
-          onPlayStateChange(false);
+          onPlayStateChangeRef.current(false);
           onEndedRef.current?.();
         } else if (data.event === 'playProgress' && data.data) {
           vimeoTimeRef.current.currentTime = data.data.seconds || 0;
           vimeoTimeRef.current.duration = data.data.duration || 0;
-          onTimeUpdate(vimeoTimeRef.current.currentTime, vimeoTimeRef.current.duration);
+          onTimeUpdateRef.current(vimeoTimeRef.current.currentTime, vimeoTimeRef.current.duration);
           const loop = loopRangeRef.current;
           if (
             vimeoTimeRef.current.playing &&
@@ -712,13 +778,10 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     );
   }
 
-  const vimeoQualityParam =
-    quality !== 'auto' ? `&quality=${encodeURIComponent(toVimeoQuality(quality))}` : '';
-
   return (
     <iframe
       ref={vimeoIframeRef}
-      src={`https://player.vimeo.com/video/${encodeURIComponent(videoId)}?api=1&playsinline=1&title=0&byline=0&portrait=0&dnt=1${vimeoQualityParam}`}
+      src={`https://player.vimeo.com/video/${encodeURIComponent(videoId)}?api=1&playsinline=1&title=0&byline=0&portrait=0&dnt=1`}
       title="Vimeo video player"
       referrerPolicy={registerWatchHistory ? 'strict-origin-when-cross-origin' : 'no-referrer'}
       allow="autoplay; fullscreen; picture-in-picture; encrypted-media; web-share"

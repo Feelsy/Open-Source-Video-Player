@@ -597,8 +597,13 @@ async function pipeUpstreamMediaStream(
     reader.cancel().catch(() => {});
   };
 
-  req.on('close', cleanupAbort);
-  res.on('close', cleanupAbort);
+  const onResClose = () => {
+    if (!res.writableEnded) {
+      cleanupAbort();
+    }
+  };
+
+  res.once('close', onResClose);
 
   try {
     while (!aborted) {
@@ -624,19 +629,16 @@ async function pipeUpstreamMediaStream(
           const onDone = () => {
             res.off('drain', onDone);
             res.off('close', onDone);
-            req.off('close', onDone);
             resolve();
           };
           res.once('drain', onDone);
           res.once('close', onDone);
-          req.once('close', onDone);
         });
       }
     }
   } finally {
     if (chunkTimeout) clearTimeout(chunkTimeout);
-    req.off('close', cleanupAbort);
-    res.off('close', cleanupAbort);
+    res.off('close', onResClose);
     reader.releaseLock();
   }
 
@@ -969,41 +971,183 @@ function isAdStreamCandidate(rawUrl: string): boolean {
   }
 }
 
+type ExtractedServerMedia =
+  | { kind: 'youtube'; videoId: string; originalUrl: string; title: string }
+  | { kind: 'vimeo'; videoId: string; originalUrl: string; title: string }
+  | { kind: 'twitch'; channel: string; originalUrl: string; title: string }
+  | { kind: 'hls' | 'direct'; streamUrl: string; title: string };
+
+function classifyEmbedUrlServer(
+  rawUrl: string,
+  title: string
+): ExtractedServerMedia | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0];
+      if (id && /^[a-zA-Z0-9_-]{6,15}$/.test(id)) {
+        return { kind: 'youtube', videoId: id, originalUrl: `https://www.youtube.com/watch?v=${id}`, title };
+      }
+    }
+    if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      if (parsed.pathname === '/watch') {
+        const v = parsed.searchParams.get('v');
+        if (v && /^[a-zA-Z0-9_-]{6,15}$/.test(v)) {
+          return { kind: 'youtube', videoId: v, originalUrl: `https://www.youtube.com/watch?v=${v}`, title };
+        }
+      }
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length >= 2 && (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live')) {
+        if (/^[a-zA-Z0-9_-]{6,15}$/.test(parts[1])) {
+          return {
+            kind: 'youtube',
+            videoId: parts[1],
+            originalUrl: `https://www.youtube.com/watch?v=${parts[1]}`,
+            title,
+          };
+        }
+      }
+    }
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+      const m = parsed.pathname.match(/\/(?:video\/)?(\d{5,15})/);
+      if (m) {
+        return { kind: 'vimeo', videoId: m[1], originalUrl: `https://vimeo.com/${m[1]}`, title };
+      }
+    }
+    if (host === 'player.twitch.tv') {
+      const ch = parsed.searchParams.get('channel')?.toLowerCase();
+      if (ch && /^[a-z0-9_]{3,25}$/.test(ch)) {
+        return { kind: 'twitch', channel: ch, originalUrl: `https://www.twitch.tv/${ch}`, title };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function unwrapSearchRedirectServer(rawUrl: string, depth = 0): string {
+  if (depth > 3) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (
+      host === 'duckduckgo.com' ||
+      host === 'html.duckduckgo.com' ||
+      host === 'lite.duckduckgo.com' ||
+      host === 'duck.com'
+    ) {
+      let candidate =
+        parsed.searchParams.get('uddg') ||
+        parsed.searchParams.get('iai') ||
+        parsed.searchParams.get('u') ||
+        parsed.searchParams.get('v') ||
+        parsed.searchParams.get('url') ||
+        parsed.searchParams.get('target') ||
+        parsed.searchParams.get('r') ||
+        parsed.searchParams.get('ru') ||
+        '';
+      if (!candidate && parsed.hash && /^#https?:\/\//i.test(parsed.hash)) {
+        candidate = parsed.hash.slice(1);
+      }
+      if (candidate) {
+        for (let i = 0; i < 2; i += 1) {
+          if (!/%[0-9a-fA-F]{2}/.test(candidate)) break;
+          try {
+            const next = decodeURIComponent(candidate);
+            if (next === candidate) break;
+            candidate = next;
+          } catch {
+            break;
+          }
+        }
+        if (/^https?:\/\//i.test(candidate)) {
+          return unwrapSearchRedirectServer(candidate, depth + 1);
+        }
+      }
+    }
+  } catch {
+    // Keep original URL on parse failure
+  }
+  return rawUrl;
+}
+
 function extractMediaFromHtml(
   html: string,
   baseUrl: string
-): { streamUrl: string; kind: 'hls' | 'direct'; title: string } | null {
+): ExtractedServerMedia | null {
   const titleMatch = html.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
   const title = titleMatch ? decodeHtmlAttr(titleMatch[1]) : new URL(baseUrl).hostname;
 
-  const patterns: RegExp[] = [
+  const directStreamPatterns: RegExp[] = [
     /<meta[^>]+(?:property|name)=["'](?:og:video:secure_url|og:video:url|og:video|twitter:player:stream)["'][^>]+content=["']([^"']+)["']/gi,
     /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:video:secure_url|og:video:url|og:video|twitter:player:stream)["']/gi,
     /<(?:video|source)[^>]+src=["']([^"']+)["']/gi,
+    /"contentUrl"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/gi,
     /["'](https?:\/\/[^"'\s<>]+\.(?:m3u8|mp4|webm|mov|m4v)(?:\?[^"'\s<>]*)?)["']/gi,
   ];
 
-  for (const regex of patterns) {
+  let embedFallback: ExtractedServerMedia | null = null;
+
+  for (const regex of directStreamPatterns) {
     let match: RegExpExecArray | null;
     while ((match = regex.exec(html)) !== null) {
-      const candidate = resolveCandidateUrl(match[1], baseUrl);
+      const rawCandidate = match[1].replace(/\\\//g, '/');
+      const candidate = resolveCandidateUrl(rawCandidate, baseUrl);
       if (!candidate || isAdStreamCandidate(candidate)) continue;
+
+      const embedHit = classifyEmbedUrlServer(candidate, title);
+      if (embedHit) {
+        if (!embedFallback) embedFallback = embedHit;
+        continue;
+      }
+
       const lower = candidate.toLowerCase();
       if (lower.includes('.m3u8')) {
         return { streamUrl: candidate, kind: 'hls', title };
       }
       if (
-        lower.includes('.mp4') ||
-        lower.includes('.webm') ||
-        lower.includes('.mov') ||
-        lower.includes('.m4v') ||
-        lower.includes('.mp3') ||
-        lower.includes('.m4a') ||
-        !lower.endsWith('.html')
+        /\.(?:mp4|webm|mov|m4v|ogv|ogg|mp3|m4a|wav|aac)(?:\?|$)/i.test(lower)
       ) {
         return { streamUrl: candidate, kind: 'direct', title };
       }
     }
+  }
+
+  if (embedFallback) return embedFallback;
+
+  const embedPatterns: RegExp[] = [
+    /<meta[^>]+(?:property|name)=["']twitter:player["'][^>]+content=["']([^"']+)["']/gi,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']twitter:player["']/gi,
+    /<iframe[^>]+src=["']([^"']+)["']/gi,
+    /"embedUrl"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/gi,
+    /(https?:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com\/embed\/[a-zA-Z0-9_-]{6,15}|player\.vimeo\.com\/video\/\d{5,15}|player\.twitch\.tv\/\?[^"'\s<>]*channel=[a-zA-Z0-9_]{3,25}))/gi,
+  ];
+
+  for (const regex of embedPatterns) {
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(html)) !== null) {
+      const rawCandidate = match[1].replace(/\\\//g, '/');
+      const candidate = resolveCandidateUrl(rawCandidate, baseUrl);
+      if (!candidate) continue;
+      const embedHit = classifyEmbedUrlServer(candidate, title);
+      if (embedHit) return embedHit;
+    }
+  }
+
+  // Unwrap DuckDuckGo redirect links if the fetched page was a redirect interstitial
+  const ddgParamMatch = html.match(/(?:uddg|iai)=(https?%3A%2F%2F[^"'&\s<>]+)/i);
+  if (ddgParamMatch) {
+    const unwrapped = unwrapSearchRedirectServer(`https://duckduckgo.com/l/?uddg=${ddgParamMatch[1]}`);
+    const embedHit = classifyEmbedUrlServer(unwrapped, title);
+    if (embedHit) return embedHit;
   }
 
   return null;
@@ -1718,6 +1862,11 @@ async function startServer() {
     maxRequests: 30,
     keyPrefix: 'api-heavy',
   });
+  const apiStreamLimiter = createSlidingWindowLimiter({
+    windowMs: 60_000,
+    maxRequests: 240,
+    keyPrefix: 'api-stream',
+  });
 
   app.use('/api', apiGeneralLimiter);
 
@@ -1729,7 +1878,14 @@ async function startServer() {
     }
 
     try {
-      const { response, finalUrl } = await safePublicFetch(parsedBody.data.url, {
+      const targetUrl = unwrapSearchRedirectServer(parsedBody.data.url);
+      const directEmbed = classifyEmbedUrlServer(targetUrl, new URL(targetUrl).hostname);
+      if (directEmbed) {
+        res.json(directEmbed);
+        return;
+      }
+
+      const { response, finalUrl } = await safePublicFetch(targetUrl, {
         timeoutMs: 7000,
         maxRedirects: 3,
         headers: {
@@ -1772,12 +1928,16 @@ async function startServer() {
       if (!extracted) {
         res.status(422).json({
           error:
-            'No direct video stream was exposed on that webpage. Open it in your browser and tap the Velox Floating HUD bookmarklet.',
+            'No playable video stream or embed was found on that webpage. Open it in your browser and tap the Velox Floating HUD bookmarklet.',
         });
         return;
       }
 
-      await validatePublicHttpUrl(extracted.streamUrl);
+      if ('streamUrl' in extracted) {
+        await validatePublicHttpUrl(extracted.streamUrl);
+      } else {
+        await validatePublicHttpUrl(extracted.originalUrl);
+      }
       res.json(extracted);
     } catch (err) {
       const message =
@@ -2530,8 +2690,144 @@ async function startServer() {
     res.json({ shareCode: entry.code, bundle: entry.bundle, expiresAt: entry.expiresAt });
   });
 
-  // HEAD probe for same-origin Range-aware proxy stream
-  app.head('/api/proxy-stream', apiHeavyLimiter, async (req, res) => {
+  // Bounded LRU caches and transient retry helpers for Range-aware media proxying
+  interface CachedHeadMeta {
+    mimeType: string;
+    acceptRanges: string;
+    contentLength: string | null;
+    etag: string | null;
+    lastModified: string | null;
+    expiresAt: number;
+  }
+  interface CachedRangeChunk {
+    status: 200 | 206;
+    mimeType: string;
+    acceptRanges: string;
+    contentLength: string;
+    contentRange: string | null;
+    etag: string | null;
+    lastModified: string | null;
+    buffer: Buffer;
+    expiresAt: number;
+  }
+
+  const STREAM_HEAD_CACHE_MAX = 100;
+  const STREAM_HEAD_CACHE_TTL_MS = 60_000;
+  const STREAM_RANGE_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+  const STREAM_RANGE_CHUNK_MAX_BYTES = 2 * 1024 * 1024;
+  const STREAM_RANGE_CACHE_TTL_MS = 120_000;
+
+  const streamHeadCache = new Map<string, CachedHeadMeta>();
+  const streamRangeCache = new Map<string, CachedRangeChunk>();
+  let streamRangeCacheBytes = 0;
+
+  const getCachedHead = (key: string): CachedHeadMeta | null => {
+    const hit = streamHeadCache.get(key);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      streamHeadCache.delete(key);
+      return null;
+    }
+    streamHeadCache.delete(key);
+    streamHeadCache.set(key, hit);
+    return hit;
+  };
+
+  const setCachedHead = (key: string, meta: CachedHeadMeta): void => {
+    streamHeadCache.delete(key);
+    while (streamHeadCache.size >= STREAM_HEAD_CACHE_MAX) {
+      const oldest = streamHeadCache.keys().next().value;
+      if (oldest === undefined) break;
+      streamHeadCache.delete(oldest);
+    }
+    streamHeadCache.set(key, meta);
+  };
+
+  const getCachedRange = (key: string): CachedRangeChunk | null => {
+    const hit = streamRangeCache.get(key);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      streamRangeCacheBytes -= hit.buffer.byteLength;
+      streamRangeCache.delete(key);
+      return null;
+    }
+    streamRangeCache.delete(key);
+    streamRangeCache.set(key, hit);
+    return hit;
+  };
+
+  const setCachedRange = (key: string, entry: CachedRangeChunk): void => {
+    if (entry.buffer.byteLength <= 0 || entry.buffer.byteLength > STREAM_RANGE_CHUNK_MAX_BYTES) {
+      return;
+    }
+    const existing = streamRangeCache.get(key);
+    if (existing) {
+      streamRangeCacheBytes -= existing.buffer.byteLength;
+      streamRangeCache.delete(key);
+    }
+    while (
+      streamRangeCacheBytes + entry.buffer.byteLength > STREAM_RANGE_CACHE_MAX_BYTES &&
+      streamRangeCache.size > 0
+    ) {
+      const oldestKey = streamRangeCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestVal = streamRangeCache.get(oldestKey);
+      if (oldestVal) streamRangeCacheBytes -= oldestVal.buffer.byteLength;
+      streamRangeCache.delete(oldestKey);
+    }
+    if (streamRangeCacheBytes + entry.buffer.byteLength <= STREAM_RANGE_CACHE_MAX_BYTES) {
+      streamRangeCache.set(key, entry);
+      streamRangeCacheBytes += entry.buffer.byteLength;
+    }
+  };
+
+  const isTransientStatus = (status: number): boolean =>
+    status === 429 || status === 502 || status === 503 || status === 504;
+
+  const fetchStreamWithRetry = async (
+    targetUrl: string,
+    opts: { method?: 'GET' | 'HEAD'; timeoutMs: number; headers: Record<string, string> },
+    signal: AbortSignal
+  ): Promise<{ response: globalThis.Response; finalUrl: URL }> => {
+    const backoffs = [120, 320];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+      if (signal.aborted) {
+        throw new Error('Stream request cancelled.');
+      }
+      try {
+        const result = await safePublicFetch(targetUrl, {
+          method: opts.method,
+          timeoutMs: opts.timeoutMs,
+          maxRedirects: 3,
+          headers: opts.headers,
+        });
+        if (attempt < backoffs.length && isTransientStatus(result.response.status)) {
+          await result.response.body?.cancel().catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, backoffs[attempt]));
+          continue;
+        }
+        return result;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        const isPolicyError =
+          msg.includes('blocked') ||
+          msg.includes('invalid') ||
+          msg.includes('private') ||
+          msg.includes('redirect') ||
+          msg.includes('protocol');
+        if (isPolicyError || signal.aborted || attempt >= backoffs.length) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, backoffs[attempt]));
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Unable to reach media server.');
+  };
+
+  // HEAD probe for same-origin Range-aware proxy stream (with bounded LRU metadata cache)
+  app.head('/api/proxy-stream', apiStreamLimiter, async (req, res) => {
     const parsedQuery = ApiUrlPayloadSchema.safeParse({
       url: typeof req.query.url === 'string' ? req.query.url : '',
     });
@@ -2539,13 +2835,39 @@ async function startServer() {
       res.status(400).end();
       return;
     }
+
+    const cacheKey = parsedQuery.data.url;
+    const cached = getCachedHead(cacheKey);
+    if (cached) {
+      res.setHeader('Content-Type', cached.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', cached.acceptRanges);
+      if (cached.contentLength) res.setHeader('Content-Length', cached.contentLength);
+      if (cached.etag) res.setHeader('ETag', cached.etag);
+      if (cached.lastModified) res.setHeader('Last-Modified', cached.lastModified);
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.setHeader('X-Velox-Cache', 'HIT');
+      res.status(200).end();
+      return;
+    }
+
+    const ac = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        ac.abort();
+      }
+    };
+    res.once('close', onClose);
     try {
-      const { response: upstream } = await safePublicFetch(parsedQuery.data.url, {
-        method: 'HEAD',
-        timeoutMs: 12_000,
-        maxRedirects: 3,
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaStreamer/1.0)' },
-      });
+      const { response: upstream } = await fetchStreamWithRetry(
+        parsedQuery.data.url,
+        {
+          method: 'HEAD',
+          timeoutMs: 12_000,
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaStreamer/1.0)' },
+        },
+        ac.signal
+      );
       await upstream.body?.cancel().catch(() => {});
       if (!upstream.ok) {
         res.status(upstream.status || 502).end();
@@ -2559,26 +2881,44 @@ async function startServer() {
         res.status(415).end();
         return;
       }
+      const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+      const contentLen = upstream.headers.get('content-length');
+      const safeContentLen = contentLen && /^\d+$/.test(contentLen) ? contentLen : null;
+      const etag = upstream.headers.get('etag');
+      const safeEtag = etag && etag.length < 160 && !hasControlChars(etag) ? etag : null;
+      const lastModified = upstream.headers.get('last-modified');
+      const safeLastMod =
+        lastModified && lastModified.length < 80 && !hasControlChars(lastModified)
+          ? lastModified
+          : null;
+
+      setCachedHead(cacheKey, {
+        mimeType: rawMime,
+        acceptRanges,
+        contentLength: safeContentLen,
+        etag: safeEtag,
+        lastModified: safeLastMod,
+        expiresAt: Date.now() + STREAM_HEAD_CACHE_TTL_MS,
+      });
+
       res.setHeader('Content-Type', rawMime);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
-      const contentLen = upstream.headers.get('content-length');
-      if (contentLen && /^\d+$/.test(contentLen)) res.setHeader('Content-Length', contentLen);
-      const etag = upstream.headers.get('etag');
-      if (etag && etag.length < 160 && !hasControlChars(etag)) res.setHeader('ETag', etag);
-      const lastModified = upstream.headers.get('last-modified');
-      if (lastModified && lastModified.length < 80 && !hasControlChars(lastModified)) {
-        res.setHeader('Last-Modified', lastModified);
-      }
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Accept-Ranges', acceptRanges);
+      if (safeContentLen) res.setHeader('Content-Length', safeContentLen);
+      if (safeEtag) res.setHeader('ETag', safeEtag);
+      if (safeLastMod) res.setHeader('Last-Modified', safeLastMod);
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.setHeader('X-Velox-Cache', 'MISS');
       res.status(200).end();
     } catch {
-      res.status(400).end();
+      if (!res.headersSent) res.status(400).end();
+    } finally {
+      res.off('close', onClose);
     }
   });
 
-  // Same-origin Range-aware proxy stream so external direct videos support Web Audio Mono, Loudness Normalization & 400% Volume Boost
-  app.get('/api/proxy-stream', apiHeavyLimiter, async (req, res) => {
+  // Same-origin Range-aware proxy stream with dedicated limiter, bounded LRU seek cache, and transient retries
+  app.get('/api/proxy-stream', apiStreamLimiter, async (req, res) => {
     const parsedQuery = ApiUrlPayloadSchema.safeParse({
       url: typeof req.query.url === 'string' ? req.query.url : '',
     });
@@ -2587,20 +2927,77 @@ async function startServer() {
       return;
     }
 
+    const normalizedRange = normalizeSingleByteRange(req.headers.range);
+    const cacheKey = normalizedRange
+      ? `${parsedQuery.data.url}::${normalizedRange}`
+      : `${parsedQuery.data.url}::full`;
+
+    // Serve small cached byte-range seek chunks immediately
+    const cachedChunk = normalizedRange ? getCachedRange(cacheKey) : null;
+    if (cachedChunk) {
+      const clientIfNoneMatch =
+        typeof req.headers['if-none-match'] === 'string' ? req.headers['if-none-match'] : '';
+      if (cachedChunk.etag && clientIfNoneMatch === cachedChunk.etag) {
+        res.status(304).end();
+        return;
+      }
+      res.status(cachedChunk.status);
+      res.setHeader('Content-Type', cachedChunk.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', cachedChunk.acceptRanges);
+      res.setHeader('Content-Length', cachedChunk.contentLength);
+      if (cachedChunk.contentRange) res.setHeader('Content-Range', cachedChunk.contentRange);
+      if (cachedChunk.etag) res.setHeader('ETag', cachedChunk.etag);
+      if (cachedChunk.lastModified) res.setHeader('Last-Modified', cachedChunk.lastModified);
+      res.setHeader('Cache-Control', 'private, max-age=120');
+      res.setHeader('X-Velox-Cache', 'HIT');
+      res.end(cachedChunk.buffer);
+      return;
+    }
+
+    const ac = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        ac.abort();
+      }
+    };
+    res.once('close', onClose);
+
     try {
       const safeHeaders: Record<string, string> = {
         'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaStreamer/1.0)',
       };
-      const normalizedRange = normalizeSingleByteRange(req.headers.range);
       if (normalizedRange) {
         safeHeaders.Range = normalizedRange;
       }
+      const rawIfRange = req.headers['if-range'];
+      if (typeof rawIfRange === 'string' && rawIfRange.length > 0 && rawIfRange.length < 160 && !hasControlChars(rawIfRange)) {
+        safeHeaders['If-Range'] = rawIfRange;
+      }
+      const rawIfNoneMatch = req.headers['if-none-match'];
+      if (
+        typeof rawIfNoneMatch === 'string' &&
+        rawIfNoneMatch.length > 0 &&
+        rawIfNoneMatch.length < 160 &&
+        !hasControlChars(rawIfNoneMatch)
+      ) {
+        safeHeaders['If-None-Match'] = rawIfNoneMatch;
+      }
 
-      const { response: upstream } = await safePublicFetch(parsedQuery.data.url, {
-        timeoutMs: 30_000,
-        maxRedirects: 3,
-        headers: safeHeaders,
-      });
+      const { response: upstream } = await fetchStreamWithRetry(
+        parsedQuery.data.url,
+        {
+          timeoutMs: 30_000,
+          headers: safeHeaders,
+        },
+        ac.signal
+      );
+
+      if (upstream.status === 304) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(304).end();
+        return;
+      }
 
       if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
         await upstream.body?.cancel().catch(() => {});
@@ -2618,13 +3015,95 @@ async function startServer() {
         return;
       }
 
+      const upstreamCc = (upstream.headers.get('cache-control') || '').toLowerCase();
+      const upstreamLen = Number(upstream.headers.get('content-length') || '0');
+      const canBufferForCache =
+        Boolean(normalizedRange) &&
+        (upstream.status === 200 || upstream.status === 206) &&
+        !upstreamCc.includes('no-store') &&
+        !upstreamCc.includes('private') &&
+        upstreamLen > 0 &&
+        upstreamLen <= STREAM_RANGE_CHUNK_MAX_BYTES;
+
+      if (canBufferForCache) {
+        const reader = upstream.body.getReader();
+        const parts: Buffer[] = [];
+        let total = 0;
+        let overflowed = false;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > STREAM_RANGE_CHUNK_MAX_BYTES) {
+            overflowed = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          parts.push(Buffer.from(value));
+        }
+        reader.releaseLock();
+
+        if (!overflowed && total > 0 && !ac.signal.aborted) {
+          const buffer = Buffer.concat(parts, total);
+          const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+          const contentRangeRaw = upstream.headers.get('content-range');
+          const safeContentRange =
+            contentRangeRaw && /^bytes\s+\d+-\d+\/(\d+|\*)$/i.test(contentRangeRaw)
+              ? contentRangeRaw
+              : null;
+          const etagRaw = upstream.headers.get('etag');
+          const safeEtag = etagRaw && etagRaw.length < 160 && !hasControlChars(etagRaw) ? etagRaw : null;
+          const lastModRaw = upstream.headers.get('last-modified');
+          const safeLastMod =
+            lastModRaw && lastModRaw.length < 80 && !hasControlChars(lastModRaw) ? lastModRaw : null;
+
+          const status: 200 | 206 = upstream.status === 206 ? 206 : 200;
+          setCachedRange(cacheKey, {
+            status,
+            mimeType: rawMime,
+            acceptRanges,
+            contentLength: String(buffer.byteLength),
+            contentRange: safeContentRange,
+            etag: safeEtag,
+            lastModified: safeLastMod,
+            buffer,
+            expiresAt: Date.now() + STREAM_RANGE_CACHE_TTL_MS,
+          });
+
+          res.status(status);
+          res.setHeader('Content-Type', rawMime);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Accept-Ranges', acceptRanges);
+          res.setHeader('Content-Length', String(buffer.byteLength));
+          if (safeContentRange) res.setHeader('Content-Range', safeContentRange);
+          if (safeEtag) res.setHeader('ETag', safeEtag);
+          if (safeLastMod) res.setHeader('Last-Modified', safeLastMod);
+          res.setHeader('Cache-Control', 'private, max-age=120');
+          res.setHeader('X-Velox-Cache', 'MISS');
+          res.end(buffer);
+          return;
+        }
+
+        if (!overflowed && total === 0) {
+          res.status(upstream.status === 206 ? 206 : 200).end();
+          return;
+        }
+        // Fallback: if upstream lied about content-length, just re-end safely if cancelled
+        if (!res.headersSent) {
+          res.status(502).json({ error: 'Upstream stream exceeded safe chunk limit.' });
+        }
+        return;
+      }
+
+      res.setHeader('X-Velox-Cache', 'BYPASS');
       await pipeUpstreamMediaStream(upstream, req, res, {
         rawMime,
         maxBytes: MAX_PROXY_DOWNLOAD_BYTES,
         allowPartial: true,
       });
     } catch (err) {
-      if (!res.headersSent) {
+      if (!res.headersSent && !ac.signal.aborted) {
         res.status(400).json({
           error:
             err instanceof Error && err.message.length < 180
@@ -2634,6 +3113,8 @@ async function startServer() {
       } else if (!res.writableEnded) {
         res.end();
       }
+    } finally {
+      res.off('close', onClose);
     }
   });
 

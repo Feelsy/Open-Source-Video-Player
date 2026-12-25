@@ -138,9 +138,9 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
       </div>
 
       {loading ? (
-        <div className="mt-4 space-y-2" aria-busy="true">
+        <div className="mt-4 space-y-2" role="status" aria-busy="true" aria-label="Loading audit log">
           {[1, 2, 3, 4].map((k) => (
-            <div key={k} className="h-11 rounded-md bg-[#151B2B]/60 animate-pulse" />
+            <div key={k} className="vx-skeleton h-11 rounded-md border border-[#22304A]/60" />
           ))}
         </div>
       ) : filteredLogs.length === 0 ? (

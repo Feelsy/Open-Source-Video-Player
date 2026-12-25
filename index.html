@@ -37,9 +37,303 @@
       href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      .vx-boot {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background: #07080d;
+        color: #e6f1ff;
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      }
+      .vx-boot-shimmer {
+        position: relative;
+        overflow: hidden;
+        background: #121826;
+        border: 1px solid rgba(35, 48, 76, 0.72);
+      }
+      .vx-boot-shimmer::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        transform: translate3d(-100%, 0, 0);
+        background: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0) 0%,
+          rgba(0, 240, 255, 0.08) 45%,
+          rgba(230, 241, 255, 0.14) 52%,
+          rgba(0, 240, 255, 0.06) 60%,
+          rgba(255, 255, 255, 0) 100%
+        );
+        animation: vx-boot-sweep 1.55s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+        will-change: transform;
+      }
+      .vx-boot-shimmer-accent {
+        border-color: rgba(0, 240, 255, 0.28);
+        background: linear-gradient(135deg, rgba(0, 240, 255, 0.12), rgba(18, 24, 38, 0.92));
+      }
+      .vx-boot-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        height: 60px;
+        border-bottom: 1px solid rgba(32, 44, 69, 0.85);
+        background: rgba(7, 8, 13, 0.92);
+        display: flex;
+        align-items: center;
+      }
+      .vx-boot-header-inner,
+      .vx-boot-main {
+        width: 100%;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding-left: 16px;
+        padding-right: 16px;
+        box-sizing: border-box;
+      }
+      .vx-boot-header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .vx-boot-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .vx-boot-main {
+        flex: 1;
+        padding-top: 20px;
+        padding-bottom: 92px;
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 20px;
+      }
+      .vx-boot-card {
+        border-radius: 12px;
+        background: #0c0f18;
+        border: 1px solid #202c45;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .vx-boot-player {
+        aspect-ratio: 16 / 9;
+        width: 100%;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+      }
+      .vx-boot-play-dot {
+        width: 54px;
+        height: 54px;
+        border-radius: 9999px;
+        border: 1px solid rgba(0, 240, 255, 0.35);
+        background: rgba(7, 8, 13, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .vx-boot-spinner {
+        width: 22px;
+        height: 22px;
+        border-radius: 9999px;
+        border: 2px solid rgba(0, 240, 255, 0.22);
+        border-top-color: #00f0ff;
+        animation: vx-boot-spin 0.85s linear infinite;
+      }
+      .vx-boot-bar-bottom {
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        bottom: 14px;
+        height: 6px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .vx-boot-bar-progress {
+        height: 100%;
+        width: 34%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, rgba(0, 240, 255, 0.25), rgba(0, 240, 255, 0.75));
+        animation: vx-boot-track 1.8s ease-in-out infinite;
+      }
+      .vx-boot-preset-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .vx-boot-nav-desktop {
+        display: none;
+      }
+      .vx-boot-mobile-nav {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 64px;
+        background: rgba(12, 15, 24, 0.96);
+        border-top: 1px solid #202c45;
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 8px;
+        padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+        box-sizing: border-box;
+      }
+      .vx-boot-b {
+        border-radius: 8px;
+      }
+      .vx-boot-pill {
+        border-radius: 9999px;
+      }
+      .vx-boot-w-sm { width: 64px; }
+      .vx-boot-w-md { width: 96px; }
+      .vx-boot-w-lg { width: 160px; }
+      .vx-boot-full { width: 100%; }
+      .vx-boot-h-3 { height: 12px; }
+      .vx-boot-h-4 { height: 16px; }
+      .vx-boot-h-8 { height: 32px; }
+      .vx-boot-h-10 { height: 40px; }
+      .vx-boot-h-11 { height: 44px; }
+      .vx-boot-h-14 { height: 56px; }
+      .vx-boot-sq-9 { width: 36px; height: 36px; border-radius: 8px; }
+      .vx-boot-input-row {
+        display: flex;
+        gap: 8px;
+      }
+      .vx-boot-flex-1 { flex: 1; }
+      .vx-boot-col {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .vx-boot-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      @media (min-width: 768px) {
+        .vx-boot-nav-desktop {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .vx-boot-mobile-nav {
+          display: none;
+        }
+        .vx-boot-main {
+          padding-bottom: 32px;
+        }
+      }
+      @media (min-width: 1024px) {
+        .vx-boot-main {
+          grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.95fr);
+          align-items: start;
+        }
+      }
+      @keyframes vx-boot-sweep {
+        0% { transform: translate3d(-100%, 0, 0); }
+        100% { transform: translate3d(100%, 0, 0); }
+      }
+      @keyframes vx-boot-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes vx-boot-track {
+        0% { transform: translate3d(-20%, 0, 0); opacity: 0.45; }
+        50% { transform: translate3d(125%, 0, 0); opacity: 0.95; }
+        100% { transform: translate3d(250%, 0, 0); opacity: 0.45; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .vx-boot-shimmer::after,
+        .vx-boot-spinner,
+        .vx-boot-bar-progress {
+          animation: none !important;
+        }
+      }
+    </style>
   </head>
   <body class="bg-[#07080D] text-[#E6F1FF] antialiased selection:bg-[#00F0FF]/25 selection:text-white">
-    <div id="root"></div>
+    <div id="root">
+      <div class="vx-boot" role="status" aria-busy="true" aria-label="Loading Velox">
+        <span class="vx-boot-sr">Loading Velox interface...</span>
+        <header class="vx-boot-header" aria-hidden="true">
+          <div class="vx-boot-header-inner">
+            <div class="vx-boot-row">
+              <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-sq-9"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-md vx-boot-h-4"></div>
+            </div>
+            <div class="vx-boot-nav-desktop">
+              <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-b vx-boot-w-sm vx-boot-h-8"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-sm vx-boot-h-8"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-sm vx-boot-h-8"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-sm vx-boot-h-8"></div>
+            </div>
+            <div class="vx-boot-row">
+              <div class="vx-boot-shimmer vx-boot-sq-9"></div>
+              <div class="vx-boot-shimmer vx-boot-sq-9"></div>
+            </div>
+          </div>
+        </header>
+        <main class="vx-boot-main" aria-hidden="true">
+          <div class="vx-boot-col">
+            <div class="vx-boot-card">
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-lg vx-boot-h-3"></div>
+              <div class="vx-boot-input-row">
+                <div class="vx-boot-shimmer vx-boot-b vx-boot-h-11 vx-boot-flex-1"></div>
+                <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-b vx-boot-w-md vx-boot-h-11"></div>
+              </div>
+            </div>
+            <div class="vx-boot-shimmer vx-boot-player">
+              <div class="vx-boot-play-dot">
+                <div class="vx-boot-spinner"></div>
+              </div>
+              <div class="vx-boot-bar-bottom">
+                <div class="vx-boot-bar-progress"></div>
+              </div>
+            </div>
+            <div class="vx-boot-card">
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-4 vx-boot-w-lg"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-3 vx-boot-full"></div>
+            </div>
+          </div>
+          <div class="vx-boot-col">
+            <div class="vx-boot-card">
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-3 vx-boot-w-md"></div>
+              <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-b vx-boot-h-14 vx-boot-full"></div>
+              <div class="vx-boot-preset-grid">
+                <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10"></div>
+                <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10"></div>
+                <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10"></div>
+                <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10"></div>
+              </div>
+            </div>
+            <div class="vx-boot-card">
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-3 vx-boot-w-md"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10 vx-boot-full"></div>
+              <div class="vx-boot-shimmer vx-boot-b vx-boot-h-10 vx-boot-full"></div>
+            </div>
+          </div>
+        </main>
+        <nav class="vx-boot-mobile-nav" aria-hidden="true">
+          <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-pill"></div>
+          <div class="vx-boot-shimmer vx-boot-pill"></div>
+          <div class="vx-boot-shimmer vx-boot-pill"></div>
+          <div class="vx-boot-shimmer vx-boot-pill"></div>
+          <div class="vx-boot-shimmer vx-boot-pill"></div>
+        </nav>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

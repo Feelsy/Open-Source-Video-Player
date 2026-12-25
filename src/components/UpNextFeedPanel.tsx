@@ -154,9 +154,9 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
       </div>
 
       {isCheckingAuth ? (
-        <div className="space-y-2.5 py-2">
-          <div className="h-24 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
-          <div className="h-14 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
+        <div className="space-y-2.5 py-2" role="status" aria-busy="true" aria-label="Checking YouTube session">
+          <div className="vx-skeleton h-24 rounded-lg border border-[#23304C]" />
+          <div className="vx-skeleton h-14 rounded-lg border border-[#23304C]" />
         </div>
       ) : needsAuth ? (
         <div className="space-y-3 rounded-lg bg-[#070910] border border-[#23304C] p-3.5">
@@ -238,10 +238,10 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
           )}
 
           {isLoading ? (
-            <div className="space-y-2.5">
-              <div className="h-28 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
-              <div className="h-16 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
-              <div className="h-16 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
+            <div className="space-y-2.5" role="status" aria-busy="true" aria-label="Loading Up Next feed">
+              <div className="vx-skeleton h-28 rounded-lg border border-[#23304C]" />
+              <div className="vx-skeleton h-16 rounded-lg border border-[#23304C]" />
+              <div className="vx-skeleton h-16 rounded-lg border border-[#23304C]" />
             </div>
           ) : !nextUpEntry ? (
             <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 text-center space-y-2">

@@ -106,12 +106,27 @@ export function extractTwitchChannel(url: URL): string | null {
   return /^[a-z0-9_]{3,25}$/.test(candidate) ? candidate : null;
 }
 
+function safeDecodeRedirectCandidate(raw: string): string {
+  let decoded = raw.trim();
+  for (let i = 0; i < 2; i += 1) {
+    if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
+  }
+  return decoded;
+}
+
 /**
- * Unwraps DuckDuckGo redirect/video-search links (uddg, iai, u) and
- * Brave Search redirect links so pasted search result URLs resolve cleanly.
+ * Unwraps DuckDuckGo redirect/video-search links (uddg, iai, u, v, url, target, r)
+ * and other search redirect wrappers so pasted result URLs resolve directly to the video.
  */
 function unwrapSearchEngineUrl(url: URL, enforceHttps = false, depth = 0): URL {
-  if (depth > 2) return url;
+  if (depth > 3) return url;
   const host = url.hostname.replace(/^www\./, '').toLowerCase();
 
   if (
@@ -124,15 +139,16 @@ function unwrapSearchEngineUrl(url: URL, enforceHttps = false, depth = 0): URL {
       url.searchParams.get('uddg') ||
       url.searchParams.get('iai') ||
       url.searchParams.get('u') ||
-      url.searchParams.get('v');
+      url.searchParams.get('v') ||
+      url.searchParams.get('url') ||
+      url.searchParams.get('target') ||
+      url.searchParams.get('r') ||
+      url.searchParams.get('ru') ||
+      (url.hash && /^#https?:\/\//i.test(url.hash) ? url.hash.slice(1) : '');
     if (candidate) {
-      try {
-        const inner = parseSafeHttpUrl(decodeURIComponent(candidate), { enforceHttps });
-        if (inner) {
-          return unwrapSearchEngineUrl(inner, enforceHttps, depth + 1);
-        }
-      } catch {
-        // Ignore invalid inner parameter
+      const inner = parseSafeHttpUrl(safeDecodeRedirectCandidate(candidate), { enforceHttps });
+      if (inner) {
+        return unwrapSearchEngineUrl(inner, enforceHttps, depth + 1);
       }
     }
   }
@@ -140,13 +156,9 @@ function unwrapSearchEngineUrl(url: URL, enforceHttps = false, depth = 0): URL {
   if (host === 'search.brave.com') {
     const candidate = url.searchParams.get('url') || url.searchParams.get('u');
     if (candidate) {
-      try {
-        const inner = parseSafeHttpUrl(decodeURIComponent(candidate), { enforceHttps });
-        if (inner) {
-          return unwrapSearchEngineUrl(inner, enforceHttps, depth + 1);
-        }
-      } catch {
-        // Ignore invalid inner parameter
+      const inner = parseSafeHttpUrl(safeDecodeRedirectCandidate(candidate), { enforceHttps });
+      if (inner) {
+        return unwrapSearchEngineUrl(inner, enforceHttps, depth + 1);
       }
     }
   }
@@ -171,10 +183,46 @@ function normalizeCloudLinks(url: URL): string {
   return url.toString();
 }
 
+/**
+ * Extracts the first HTTP/HTTPS URL or recognizable bare domain link from pasted text
+ * (e.g. mobile share text containing a title + URL, markdown links, or whitespace).
+ */
+export function extractFirstUrlFromText(rawInput: string): string | null {
+  if (typeof rawInput !== 'string') return null;
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  const stripTrailingPunct = (value: string) =>
+    value.replace(/[),.;\]}>'"]+$/g, '').replace(/^[<(\["']+/g, '');
+
+  // Explicit http(s) URL anywhere in text
+  const explicitMatch = trimmed.match(/https?:\/\/[^\s<>"'`]+/i);
+  if (explicitMatch) {
+    const cleaned = stripTrailingPunct(explicitMatch[0]);
+    if (cleaned) return cleaned;
+  }
+
+  // Known bare domain link without scheme (possibly with surrounding share text)
+  const bareMatch = trimmed.match(
+    /\b(?:(?:www|m|music|player)\.)?(?:youtu\.be|youtube\.com|youtube-nocookie\.com|vimeo\.com|twitch\.tv|dropbox\.com|github\.com|raw\.githubusercontent\.com|dailymotion\.com|streamable\.com|archive\.org)\/[^\s<>"'`]+/i
+  );
+  if (bareMatch) {
+    const cleaned = stripTrailingPunct(bareMatch[0]);
+    if (cleaned) return cleaned;
+  }
+
+  // Single token that looks like a domain/path URL (e.g. example.com/video.mp4)
+  if (!/\s/.test(trimmed) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/i.test(trimmed)) {
+    return stripTrailingPunct(trimmed);
+  }
+
+  return null;
+}
+
 export function isLikelySearchQuery(input: string): boolean {
   const trimmed = input.trim();
   if (!trimmed) return false;
-  if (/^https?:\/\//i.test(trimmed)) return false;
+  if (extractFirstUrlFromText(trimmed)) return false;
   if (/\s/.test(trimmed)) return true;
   return !trimmed.includes('.');
 }
@@ -193,11 +241,11 @@ export function parseVideoLink(
   options?: { stripTrackers?: boolean; strictHttpsOnly?: boolean }
 ): ResolvedVideoSource | { error: string } {
   if (typeof rawInput !== 'string') {
-    return { error: 'Paste a video URL or type keywords to search on DuckDuckGo.' };
+    return { error: 'Paste a valid video URL to play.' };
   }
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { error: 'Paste a video URL or type keywords to search on DuckDuckGo.' };
+    return { error: 'Paste a valid video URL to play.' };
   }
 
   if (trimmed.length > 2048 || hasControlChars(trimmed)) {
@@ -208,19 +256,22 @@ export function parseVideoLink(
     return { error: 'Only HTTP and HTTPS video links are supported.' };
   }
 
-  if (isLikelySearchQuery(trimmed)) {
+  const extractedCandidate = extractFirstUrlFromText(trimmed);
+  if (!extractedCandidate) {
     return {
       error:
-        'That looks like search keywords. Use "Search on DuckDuckGo" below, or paste a full video link.',
+        'No playable video link found in that text. Paste a full URL (YouTube, Vimeo, Twitch, .mp4, .m3u8, or video webpage).',
     };
   }
 
-  const hasExplicitHttp = /^http:\/\//i.test(trimmed);
+  const hasExplicitHttp = /^http:\/\//i.test(extractedCandidate);
   if (options?.strictHttpsOnly && hasExplicitHttp) {
     return { error: 'Strict HTTPS mode is enabled. Use an https:// link or turn off HTTPS-only in Settings.' };
   }
 
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const withScheme = /^https?:\/\//i.test(extractedCandidate)
+    ? extractedCandidate
+    : `https://${extractedCandidate}`;
   const parsedInitial = parseSafeHttpUrl(withScheme, {
     enforceHttps: Boolean(options?.strictHttpsOnly),
   });

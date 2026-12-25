@@ -273,9 +273,9 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
           )}
 
           {loading ? (
-            <div className="mt-4 space-y-2">
+            <div className="mt-4 space-y-2" role="status" aria-busy="true" aria-label="Loading rules">
               {[1, 2, 3].map((k) => (
-                <div key={k} className="h-11 rounded-md bg-[#151B2B]/60 animate-pulse" />
+                <div key={k} className="vx-skeleton h-11 rounded-md border border-[#22304A]/60" />
               ))}
             </div>
           ) : filteredRules.length === 0 ? (
@@ -441,9 +441,9 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
           )}
 
           {loading ? (
-            <div className="mt-4 space-y-2">
+            <div className="mt-4 space-y-2" role="status" aria-busy="true" aria-label="Loading extensions">
               {[1, 2, 3].map((k) => (
-                <div key={k} className="h-11 rounded-md bg-[#151B2B]/60 animate-pulse" />
+                <div key={k} className="vx-skeleton h-11 rounded-md border border-[#22304A]/60" />
               ))}
             </div>
           ) : filteredExtensions.length === 0 ? (

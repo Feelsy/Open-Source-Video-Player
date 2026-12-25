@@ -20,6 +20,7 @@ import { VideoChapter, VideoDetailsMetadata, YouTubeVideoEngagement } from '../t
 import { computeLikeDislikeRatio } from '../utils/youtubeAuth';
 import { isSafeHttpUrl, sanitizeSafeMediaSrc } from '../utils/runtimeValidation';
 import { formatClockSec } from '../utils/appWatchHistory';
+import { ReactiveVideoTitle } from './player/ReactiveVideoTitle';
 
 interface VideoDetailsPanelProps {
   details: VideoDetailsMetadata | null;
@@ -27,6 +28,7 @@ interface VideoDetailsPanelProps {
   error: string;
   engagement: YouTubeVideoEngagement | null;
   fallbackTitle: string;
+  originalUrl?: string | null;
   duration: number;
   chapters?: VideoChapter[];
   onSeek: (sec: number) => void;
@@ -73,6 +75,7 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
   error,
   engagement,
   fallbackTitle,
+  originalUrl,
   duration,
   chapters = [],
   onSeek,
@@ -94,6 +97,12 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
   const avatarSrc = sanitizeSafeMediaSrc(details?.channelAvatarUrl);
   const safeChannelUrl =
     details?.channelUrl && isSafeHttpUrl(details.channelUrl) ? details.channelUrl : undefined;
+  const safeOriginalUrl = (() => {
+    const candidate = originalUrl?.trim() || details?.url?.trim() || '';
+    return candidate && !candidate.startsWith('blob:') && isSafeHttpUrl(candidate)
+      ? candidate
+      : null;
+  })();
 
   const descriptionLines = useMemo(() => {
     const raw = details?.description?.trim() || '';
@@ -207,9 +216,11 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h3 className="font-display text-sm sm:text-base font-bold text-[#E6F1FF] leading-snug truncate">
-              {details?.title || fallbackTitle}
-            </h3>
+            <ReactiveVideoTitle
+              title={details?.title || fallbackTitle}
+              href={safeOriginalUrl}
+              variant="header"
+            />
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
               {safeChannelUrl ? (
                 <a

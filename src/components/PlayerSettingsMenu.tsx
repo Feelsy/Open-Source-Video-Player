@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -91,6 +92,7 @@ interface PlayerSettingsMenuProps {
   onChangeCustomShader: (src: string, enable?: boolean) => void;
   onToggleCustomShader: (enabled: boolean) => void;
   isEmbedSource: boolean;
+  isFullscreen?: boolean;
 }
 
 const AUTO_HIDE_OPTIONS: Array<{ value: 0 | 2 | 3 | 5; label: string; desc: string }> = [
@@ -158,12 +160,23 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   onChangeCustomShader,
   onToggleCustomShader,
   isEmbedSource,
+  isFullscreen = false,
 }) => {
   const [page, setPage] = useState<MenuPage>('root');
   const [shaderDraft, setShaderDraft] = useState<string>(customShaderSource);
   const [shaderLocalErr, setShaderLocalErr] = useState<string>('');
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
   const shaderFileRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const updateViewport = () => setIsCompactViewport(window.innerWidth < 640);
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
 
   useEffect(() => {
     setShaderDraft(customShaderSource);
@@ -175,9 +188,11 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
       return;
     }
     const handleOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        onOpenChange(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
       }
+      onOpenChange(false);
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -319,14 +334,21 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
         <span className="hidden sm:inline text-[11px] font-semibold">Settings</span>
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Player settings menu"
-          onClick={(e) => e.stopPropagation()}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="absolute right-0 bottom-[calc(100%+10px)] w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] rounded-xl bg-[#0D111C]/98 backdrop-blur-md border border-[#293858] shadow-[0_14px_40px_rgba(0,0,0,0.68)] text-[#E6F1FF] z-[70] overflow-hidden"
-        >
+      {open && (() => {
+        const useMobilePortal = isCompactViewport && !isFullscreen && typeof document !== 'undefined';
+        const menuNode = (
+          <div
+            ref={menuRef}
+            role="dialog"
+            aria-label="Player settings menu"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className={
+              useMobilePortal
+                ? 'fixed left-3 right-3 bottom-16 max-h-[calc(100dvh-6rem)] flex flex-col rounded-xl bg-[#0D111C]/98 backdrop-blur-md border border-[#293858] shadow-[0_14px_40px_rgba(0,0,0,0.78)] text-[#E6F1FF] z-[75] overflow-hidden'
+                : 'absolute right-0 bottom-[calc(100%+10px)] w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] max-h-[min(390px,calc(100dvh-7.5rem))] flex flex-col rounded-xl bg-[#0D111C]/98 backdrop-blur-md border border-[#293858] shadow-[0_14px_40px_rgba(0,0,0,0.68)] text-[#E6F1FF] z-[70] overflow-hidden'
+            }
+          >
           {/* Header */}
           {page === 'root' ? (
             <div className="px-3.5 py-2.5 border-b border-[#23304C] flex items-center justify-between gap-2">
@@ -351,7 +373,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
           )}
 
           {/* Body */}
-          <div className="max-h-[330px] overflow-y-auto p-1.5 space-y-0.5">
+          <div className="flex-1 min-h-0 max-h-[330px] overflow-y-auto p-1.5 space-y-0.5">
             {page === 'root' && (
               <>
                 {/* Inline Quick Skip Step */}
@@ -1336,8 +1358,10 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
               </div>
             )}
           </div>
-        </div>
-      )}
+          </div>
+        );
+        return useMobilePortal ? createPortal(menuNode, document.body) : menuNode;
+      })()}
     </div>
   );
 };

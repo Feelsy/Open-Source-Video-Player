@@ -62,9 +62,25 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
       className="mt-2.5 rounded-lg bg-[#070910] border border-[#00F0FF]/40 p-3 space-y-2.5"
     >
       {isLoading && !preview ? (
-        <div className="flex items-center gap-2.5 text-xs text-[#8A9BB8] py-1">
-          <Loader2 className="w-4 h-4 animate-spin text-[#00F0FF]" />
-          <span>Fetching link preview (thumbnail, channel, length)...</span>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Fetching link preview"
+          className="flex flex-col sm:flex-row sm:items-center gap-3 py-0.5"
+        >
+          <span className="sr-only">Fetching link preview (thumbnail, channel, length)...</span>
+          <div className="vx-skeleton w-full sm:w-36 aspect-video rounded-md border border-[#22304A]/70 shrink-0" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="vx-skeleton h-4 w-4/5 rounded border border-[#22304A]/60" />
+            <div className="flex items-center gap-2">
+              <div className="vx-skeleton h-3 w-28 rounded border border-[#22304A]/50" />
+              <div className="vx-skeleton h-3 w-14 rounded border border-[#22304A]/50" />
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <div className="vx-skeleton-accent h-7 w-24 rounded-md border border-[#00F0FF]/25" />
+              <div className="vx-skeleton h-7 w-24 rounded-md border border-[#22304A]/60" />
+            </div>
+          </div>
         </div>
       ) : (
         preview && (

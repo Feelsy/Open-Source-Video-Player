@@ -32,6 +32,35 @@
     --vx-slider-track: #182034;
     --vx-buffer-fill: rgba(138, 155, 184, 0.36);
     --vx-glow-on: 1;
+
+    /* Expanded Elevation, Glass, Motion & Surface Scale */
+    --vx-surface-hover: #182034;
+    --vx-surface-active: #1D2840;
+    --vx-divider: rgba(39, 55, 86, 0.58);
+    --vx-hairline: rgba(232, 243, 255, 0.06);
+    --vx-glass-bg: rgba(7, 8, 13, 0.84);
+    --vx-glass-strong: rgba(10, 14, 23, 0.94);
+    --vx-glass-border: rgba(42, 58, 92, 0.78);
+    --vx-scrim: rgba(3, 5, 10, 0.74);
+    --vx-focus-ring: rgba(0, 240, 255, 0.58);
+    --vx-scrollbar-thumb: rgba(138, 155, 184, 0.28);
+    --vx-scrollbar-thumb-hover: rgba(0, 240, 255, 0.52);
+
+    --vx-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    --vx-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+    --vx-shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    --vx-shadow-glow: 0 0 22px -4px rgba(0, 240, 255, 0.28);
+
+    --vx-radius-xs: 4px;
+    --vx-radius-sm: 8px;
+    --vx-radius-md: 12px;
+    --vx-radius-lg: 16px;
+
+    --vx-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --vx-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --vx-dur-fast: 130ms;
+    --vx-dur-base: 190ms;
+    --vx-dur-slow: 280ms;
   }
 
   html[data-theme="eye-care-dark"] {
@@ -139,6 +168,13 @@
     background-color: var(--vx-bg);
     color: var(--vx-text);
     color-scheme: dark;
+    scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+    scrollbar-width: thin;
+    scrollbar-color: var(--vx-scrollbar-thumb) transparent;
     transition: background-color 180ms ease, color 180ms ease;
   }
 
@@ -150,6 +186,8 @@
     margin: 0;
     min-height: 100dvh;
     overflow-x: hidden;
+    color: var(--vx-text);
+    line-height: 1.5;
     background-color: var(--vx-bg);
     background-image:
       radial-gradient(ellipse 56% 42% at 14% 20%, var(--vx-wash-left), transparent 72%),
@@ -159,29 +197,251 @@
     background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
     background-attachment: fixed, fixed, scroll, scroll;
   }
+
+  *, *::before, *::after {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Optical typography polish */
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  hr {
+    border: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--vx-border-soft), transparent);
+  }
+
+  ::selection {
+    background-color: var(--vx-accent-soft);
+    color: #ffffff;
+  }
+
+  /* Tactile keyboard shortcut keycaps */
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5em;
+    padding: 0.14em 0.45em;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 0.78em;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    color: var(--vx-text-soft);
+    background: linear-gradient(180deg, var(--vx-surface-raised), var(--vx-surface-deep));
+    border: 1px solid var(--vx-border-soft);
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  pre {
+    font-family: var(--font-mono);
+    background-color: var(--vx-surface-deep);
+    border: 1px solid var(--vx-border);
+    border-radius: var(--vx-radius-sm);
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.35);
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  /* Cohesive accessible focus ring across all interactive elements */
+  :is(button, a, input, select, textarea, summary, [role="button"], [role="switch"], [role="tab"]):focus-visible {
+    outline: 2px solid var(--vx-accent);
+    outline-offset: 2px;
+  }
+
+  input[type="range"]:focus-visible {
+    outline-offset: 0;
+  }
+
+  button:not(:disabled),
+  summary,
+  [role="button"]:not([aria-disabled="true"]),
+  [role="switch"]:not(:disabled),
+  [role="tab"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Refined dark inputs, textareas, selects, checkboxes, and color pickers */
+  input:is([type="text"], [type="url"], [type="email"], [type="password"], [type="search"], [type="number"]),
+  textarea,
+  select {
+    transition:
+      border-color var(--vx-dur-fast) ease,
+      box-shadow var(--vx-dur-fast) ease,
+      background-color var(--vx-dur-fast) ease;
+  }
+
+  input:is([type="text"], [type="url"], [type="email"], [type="password"], [type="search"], [type="number"]):hover:not(:disabled):not(:focus),
+  textarea:hover:not(:disabled):not(:focus),
+  select:hover:not(:disabled):not(:focus) {
+    border-color: var(--vx-border-soft);
+  }
+
+  input:is([type="text"], [type="url"], [type="email"], [type="password"], [type="search"], [type="number"]):focus,
+  textarea:focus,
+  select:focus {
+    box-shadow: 0 0 0 3px var(--vx-accent-soft), inset 0 1px 3px rgba(0, 0, 0, 0.32);
+  }
+
+  input[type="number"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--vx-accent);
+    cursor: pointer;
+  }
+
+  input[type="color"] {
+    cursor: pointer;
+    border-radius: 6px;
+    border: 1px solid var(--vx-border-soft);
+    background-color: var(--vx-surface-deep);
+    padding: 2px;
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--vx-surface-raised);
+    color: var(--vx-text);
+  }
+
+  /* Styled thin scrollbars for all nested containers */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--vx-scrollbar-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--vx-scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    transition: background-color 150ms ease;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--vx-scrollbar-thumb-hover);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* Subtle table ergonomics for Admin & data views */
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  table thead th {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.03em;
+    border-bottom: 1px solid var(--vx-border-soft);
+    background-color: rgba(255, 255, 255, 0.02);
+  }
+
+  table tbody tr {
+    transition: background-color var(--vx-dur-fast) ease;
+  }
+
+  table tbody tr:hover {
+    background-color: var(--vx-accent-soft);
+  }
+
+  table tbody td {
+    font-variant-numeric: tabular-nums;
+    border-bottom: 1px solid var(--vx-divider);
+  }
+
+  table tbody tr:last-child td {
+    border-bottom-color: transparent;
+  }
+
+  /* Crisp disclosure summary interaction */
+  details > summary {
+    list-style: none;
+    transition: color var(--vx-dur-fast) ease, background-color var(--vx-dur-fast) ease;
+  }
+
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details[open] > *:not(summary) {
+    animation: vx-fade-in 180ms var(--vx-ease-out);
+  }
+
+  /* Dialog surface polish */
+  [role="dialog"] {
+    box-shadow: var(--vx-shadow-lg);
+    animation: vx-dialog-in 210ms var(--vx-ease-spring);
+  }
 }
 
 /* Global theme token mapping across Velox dark palettes */
 html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\]\/88,
 html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\]\/90,
 html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080D\]\/95 {
   background-color: var(--vx-bg) !important;
 }
 
-html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#0D111C\] {
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#0D111C\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#0C0F18\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#0A0E17\] {
   background-color: var(--vx-surface) !important;
 }
 
-html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#070910\] {
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#070910\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#07080E\] {
   background-color: var(--vx-surface-deep) !important;
 }
 
 html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#151B2B\],
-html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#101626\] {
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#101626\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#111624\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#121826\],
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#141B2B\] {
   background-color: var(--vx-surface-raised) !important;
 }
 
-html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#23304C\] {
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#23304C\],
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#22304C\],
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#22304A\],
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#202C45\] {
   border-color: var(--vx-border) !important;
 }
 
@@ -210,16 +470,127 @@ html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\] {
   color: var(--vx-accent-contrast) !important;
 }
 
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/5,
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/8,
 html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/10,
-html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/15 {
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/12,
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/15,
+html[data-theme]:not([data-theme="cyber-dark"]) .bg-\[\#00F0FF\]\/18 {
   background-color: var(--vx-accent-soft) !important;
 }
 
 html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\],
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/20,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/25,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/30,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/35,
 html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/40,
 html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/45,
-html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/50 {
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/50,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/55,
+html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/60 {
   border-color: var(--vx-accent-border) !important;
+}
+
+html[data-theme="eye-care-dark"] {
+  --vx-surface-hover: #283044;
+  --vx-surface-active: #303A52;
+  --vx-focus-ring: rgba(96, 165, 250, 0.55);
+  --vx-scrollbar-thumb-hover: rgba(96, 165, 250, 0.5);
+  --vx-shadow-glow: 0 0 0 transparent;
+}
+
+html[data-theme="amoled-oled"] {
+  --vx-surface-hover: #181E2E;
+  --vx-surface-active: #20283D;
+  --vx-focus-ring: rgba(56, 189, 248, 0.55);
+  --vx-scrollbar-thumb-hover: rgba(56, 189, 248, 0.5);
+  --vx-shadow-glow: 0 0 0 transparent;
+}
+
+html[data-theme="warm-amber"] {
+  --vx-surface-hover: #302B24;
+  --vx-surface-active: #3B342C;
+  --vx-focus-ring: rgba(245, 158, 11, 0.55);
+  --vx-scrollbar-thumb-hover: rgba(245, 158, 11, 0.5);
+  --vx-shadow-glow: 0 0 0 transparent;
+}
+
+html[data-theme="forest-night"] {
+  --vx-surface-hover: #1D352B;
+  --vx-surface-active: #244337;
+  --vx-focus-ring: rgba(52, 211, 153, 0.55);
+  --vx-scrollbar-thumb-hover: rgba(52, 211, 153, 0.5);
+  --vx-shadow-glow: 0 0 0 transparent;
+}
+
+/* Optional per-user custom accent color override (works cleanly on all 5 themes) */
+html[data-custom-accent="true"] {
+  --vx-accent: var(--vx-user-accent) !important;
+  --vx-accent-contrast: var(--vx-user-accent-ink) !important;
+  --vx-accent-soft: rgba(var(--vx-user-accent-rgb), 0.14) !important;
+  --vx-accent-border: rgba(var(--vx-user-accent-rgb), 0.5) !important;
+  --vx-focus-ring: rgba(var(--vx-user-accent-rgb), 0.58) !important;
+  --vx-scrollbar-thumb-hover: rgba(var(--vx-user-accent-rgb), 0.55) !important;
+}
+
+html[data-custom-accent="true"] .text-\[\#00F0FF\],
+html[data-custom-accent="true"] .text-\[\#00F0FF\]\/70,
+html[data-custom-accent="true"] .text-\[\#00F0FF\]\/80,
+html[data-custom-accent="true"] .text-\[\#00F0FF\]\/85 {
+  color: var(--vx-user-accent) !important;
+}
+
+html[data-custom-accent="true"] .bg-\[\#00F0FF\] {
+  background-color: var(--vx-user-accent) !important;
+  color: var(--vx-user-accent-ink) !important;
+}
+
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/5,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/8,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/10,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/12,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/15,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/18,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/20,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/25,
+html[data-custom-accent="true"] .bg-\[\#00F0FF\]\/30 {
+  background-color: rgba(var(--vx-user-accent-rgb), 0.16) !important;
+}
+
+html[data-custom-accent="true"] .border-\[\#00F0FF\],
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/20,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/25,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/30,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/35,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/40,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/45,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/50,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/55,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/60,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/65,
+html[data-custom-accent="true"] .border-\[\#00F0FF\]\/70,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]:hover,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]\/50:hover,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]\/55:hover,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]\/60:hover,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]\/65:hover,
+html[data-custom-accent="true"] .hover\:border-\[\#00F0FF\]\/70:hover,
+html[data-custom-accent="true"] .focus\:border-\[\#00F0FF\]:focus,
+html[data-custom-accent="true"] .focus\:border-\[\#00F0FF\]\/60:focus {
+  border-color: rgba(var(--vx-user-accent-rgb), 0.58) !important;
+}
+
+html[data-custom-accent="true"] .accent-\[\#00F0FF\] {
+  accent-color: var(--vx-user-accent) !important;
+}
+
+html[data-custom-accent="true"] .hover\:text-\[\#00F0FF\]:hover {
+  color: var(--vx-user-accent) !important;
+}
+
+html[data-custom-accent="true"] .focus-visible\:ring-\[\#00F0FF\]:focus-visible {
+  --tw-ring-color: rgba(var(--vx-user-accent-rgb), 0.7) !important;
 }
 
 .font-display {
@@ -263,10 +634,15 @@ html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,2
   position: relative;
   border-radius: 4px 12px 4px 12px;
   background-color: var(--vx-surface);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.022) 0%, transparent 110px);
   border-color: rgba(42, 58, 92, 0.85);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 8px 28px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--vx-shadow-md);
+  transition: border-color var(--vx-dur-base) ease, box-shadow var(--vx-dur-base) ease;
+}
+
+.vx-panel:hover,
+.vx-panel:focus-within {
+  border-color: var(--vx-border-soft);
 }
 
 .vx-panel::before,
@@ -281,6 +657,15 @@ html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,2
   height: 14px;
   pointer-events: none;
   z-index: 2;
+  transition: opacity var(--vx-dur-base) ease, transform var(--vx-dur-base) var(--vx-ease-out);
+  opacity: 0.82;
+}
+
+.vx-panel:hover::before,
+.vx-panel:hover::after,
+.vx-panel:focus-within::before,
+.vx-panel:focus-within::after {
+  opacity: 1;
 }
 
 .vx-panel::before,
@@ -308,9 +693,18 @@ html[data-theme="cyber-dark"] .bg-\[\#0D111C\].shadow-\[0_0_24px_rgba\(0\,240\,2
   position: relative;
   border-radius: 4px 10px 4px 10px;
   background-color: var(--vx-surface);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, transparent 72%);
   border: 1px solid rgba(42, 58, 92, 0.72);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease;
+  box-shadow: var(--vx-shadow-sm);
+  transition:
+    transform var(--vx-dur-fast) var(--vx-ease-out),
+    border-color var(--vx-dur-base) ease,
+    box-shadow var(--vx-dur-base) ease;
+}
+
+.vx-stat-card:hover {
+  border-color: var(--vx-border-soft);
+  box-shadow: var(--vx-shadow-md);
 }
 
 .vx-stat-card::before,
@@ -384,22 +778,72 @@ html[data-theme]:not([data-theme="cyber-dark"]) .vx-glow-green {
   text-shadow: none;
 }
 
+/* Reactive linked video title hover glow */
+.vx-title-link {
+  transition: color 150ms ease, text-shadow 150ms ease;
+}
+
+html:not([data-theme]) .vx-title-link:hover,
+html:not([data-theme]) .vx-title-link:focus-visible,
+html[data-theme="cyber-dark"] .vx-title-link:hover,
+html[data-theme="cyber-dark"] .vx-title-link:focus-visible {
+  color: var(--vx-accent);
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.52), 0 0 2px rgba(0, 240, 255, 0.35);
+}
+
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-title-link:hover,
+html[data-theme]:not([data-theme="cyber-dark"]) .vx-title-link:focus-visible {
+  color: var(--vx-accent);
+  text-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-title-link {
+    transition: none;
+  }
+}
+
 /* CyberCore Action Buttons */
 .vx-btn-cyber {
+  position: relative;
+  overflow: hidden;
   border-radius: 3px 8px 3px 8px;
   background-color: var(--vx-accent-soft);
   border: 1.5px solid var(--vx-accent);
   color: var(--vx-accent);
   font-family: var(--font-display);
   letter-spacing: 0.04em;
-  box-shadow: 0 0 12px rgba(0, 240, 255, 0.16);
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition:
+    background-color var(--vx-dur-fast) ease,
+    color var(--vx-dur-fast) ease,
+    box-shadow var(--vx-dur-fast) ease,
+    transform var(--vx-dur-fast) var(--vx-ease-out);
+}
+
+.vx-btn-cyber::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 28%, rgba(255, 255, 255, 0.22) 50%, transparent 72%);
+  transform: translate3d(-120%, 0, 0);
+  transition: transform 420ms var(--vx-ease-out);
 }
 
 .vx-btn-cyber:hover:not(:disabled) {
   background-color: var(--vx-accent);
   color: var(--vx-accent-contrast);
-  box-shadow: 0 0 16px rgba(0, 240, 255, 0.32);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.34);
+  transform: translateY(-1px);
+}
+
+.vx-btn-cyber:hover:not(:disabled)::before {
+  transform: translate3d(120%, 0, 0);
+}
+
+.vx-btn-cyber:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .vx-btn-dashed {
@@ -740,3 +1184,376 @@ input[type="range"].studio-progress-slider::-moz-range-thumb {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
+
+/* Theme-aware GPU-accelerated skeleton shimmer loading primitives */
+@keyframes vx-skeleton-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes vx-skeleton-track-slide {
+  0% {
+    transform: translate3d(-35%, 0, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(115%, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(265%, 0, 0);
+    opacity: 0.55;
+  }
+}
+
+.vx-skeleton,
+.vx-skeleton-accent {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--vx-surface-raised, #141b2b);
+  border-color: var(--vx-border, #22304a);
+}
+
+.vx-skeleton::after,
+.vx-skeleton-accent::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--vx-accent-soft, rgba(0, 240, 255, 0.08)) 42%,
+    rgba(255, 255, 255, 0.14) 52%,
+    var(--vx-accent-soft, rgba(0, 240, 255, 0.06)) 62%,
+    transparent 100%
+  );
+  animation: vx-skeleton-shimmer 1.55s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.vx-skeleton-accent {
+  background-image: linear-gradient(
+    135deg,
+    var(--vx-accent-soft, rgba(0, 240, 255, 0.12)),
+    transparent 70%
+  );
+}
+
+.vx-buffer-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.vx-buffer-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(0, 240, 255, 0.06) 46%,
+    rgba(255, 255, 255, 0.11) 50%,
+    rgba(0, 240, 255, 0.05) 54%,
+    transparent 80%
+  );
+  animation: vx-skeleton-shimmer 1.65s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.vx-skeleton-track {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.vx-skeleton-track::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--vx-accent, #00f0ff),
+    transparent
+  );
+  animation: vx-skeleton-track-slide 1.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-skeleton::after,
+  .vx-skeleton-accent::after,
+  .vx-buffer-sheen::after,
+  .vx-skeleton-track::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* ============================================================
+   Full-App Polish: Header, Navigation, Switches, Motion & Print
+   ============================================================ */
+
+/* Crisp frosted header with subtle bottom accent hairline */
+.vx-header-glass {
+  background-color: var(--vx-glass-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+
+.vx-header-glass::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--vx-accent-soft) 22%,
+    var(--vx-accent-border) 50%,
+    var(--vx-accent-soft) 78%,
+    transparent 100%
+  );
+  opacity: 0.72;
+}
+
+/* Subtle header nav hover underline */
+header nav button:not(.vx-nav-active) {
+  position: relative;
+  transition: color var(--vx-dur-fast) ease;
+}
+
+/* Mobile bottom navigation active top indicator */
+.vx-mobile-nav-active {
+  position: relative;
+}
+
+.vx-mobile-nav-active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 24%;
+  right: 24%;
+  height: 2px;
+  border-radius: 0 0 9999px 9999px;
+  background: var(--vx-accent);
+  box-shadow: 0 0 10px var(--vx-accent-border);
+}
+
+/* Video player stage framing & ambient elevation (disabled in fullscreen) */
+.vx-player-frame {
+  box-shadow: var(--vx-shadow-lg), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  transition: border-color var(--vx-dur-base) ease, box-shadow var(--vx-dur-base) ease;
+}
+
+html:not([data-theme]) .vx-player-frame:hover,
+html[data-theme="cyber-dark"] .vx-player-frame:hover {
+  box-shadow: var(--vx-shadow-lg), 0 0 32px -12px rgba(0, 240, 255, 0.26);
+}
+
+.vx-player-frame:fullscreen,
+.vx-player-frame:-webkit-full-screen {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Smooth secondary surface hover polish across action buttons */
+button.bg-\[\#151B2B\]:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition:
+    background-color var(--vx-dur-fast) ease,
+    border-color var(--vx-dur-fast) ease,
+    color var(--vx-dur-fast) ease,
+    transform var(--vx-dur-fast) var(--vx-ease-out),
+    box-shadow var(--vx-dur-fast) ease;
+}
+
+button.bg-\[\#151B2B\]:hover:not(:disabled) {
+  background-color: var(--vx-surface-hover);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+button.bg-\[\#151B2B\]:active:not(:disabled) {
+  background-color: var(--vx-surface-active);
+}
+
+/* Switch toggle tactile polish */
+[role="switch"] {
+  transition:
+    background-color var(--vx-dur-fast) ease,
+    border-color var(--vx-dur-fast) ease,
+    box-shadow var(--vx-dur-fast) ease;
+}
+
+[role="switch"][aria-checked="true"] {
+  box-shadow: 0 0 12px -2px var(--vx-accent-soft);
+}
+
+/* Alert & notification polish */
+[role="alert"] {
+  animation: vx-fade-in 190ms var(--vx-ease-out);
+}
+
+/* View, drawer, backdrop & dialog entrance keyframes (compositor-only) */
+@keyframes vx-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vx-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vx-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes vx-sheet-up {
+  from {
+    opacity: 0.7;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.vx-view-enter {
+  animation: vx-view-enter 220ms var(--vx-ease-out);
+}
+
+.vx-backdrop-enter {
+  animation: vx-fade-in 170ms var(--vx-ease-out);
+}
+
+.vx-sheet-enter {
+  animation: vx-sheet-up 240ms var(--vx-ease-spring);
+}
+
+/* Subtle interactive elevation utility */
+.vx-lift {
+  transition: transform var(--vx-dur-fast) var(--vx-ease-out), box-shadow var(--vx-dur-base) ease;
+}
+
+.vx-lift:hover {
+  transform: translate3d(0, -1px, 0);
+  box-shadow: var(--vx-shadow-md);
+}
+
+/* Slider hover affordance polish */
+input[type="range"].studio-slider:hover::-webkit-slider-thumb,
+input[type="range"].studio-progress-slider:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--vx-accent-soft), 0 0 12px var(--vx-accent-border);
+}
+
+input[type="range"].studio-slider:hover::-moz-range-thumb,
+input[type="range"].studio-progress-slider:hover::-moz-range-thumb {
+  box-shadow: 0 0 0 4px var(--vx-accent-soft), 0 0 12px var(--vx-accent-border);
+}
+
+/* Additional safe-area helpers for notched phones & tablets */
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.px-safe {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Momentum touch scroll utility */
+.vx-scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Windows High Contrast / forced-colors accessibility safety */
+@media (forced-colors: active) {
+  .vx-panel::before,
+  .vx-panel::after,
+  .vx-stat-card::before,
+  .vx-stat-card::after,
+  .vx-header-glass::after,
+  .vx-mobile-nav-active::before {
+    display: none;
+  }
+
+  .vx-panel,
+  .vx-stat-card,
+  .vx-btn-cyber,
+  .vx-btn-dashed,
+  .vx-btn-green {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Clean print stylesheet for Setup Guide, History, and Admin tables */
+@media print {
+  header,
+  nav,
+  .vx-boot-mobile-nav,
+  button,
+  [role="dialog"] {
+    display: none !important;
+  }
+
+  html,
+  body,
+  .vx-app-shell {
+    background: #ffffff !important;
+    color: #111827 !important;
+    background-image: none !important;
+  }
+
+  .vx-panel,
+  .vx-stat-card {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 1px solid #d1d5db !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .vx-panel::before,
+  .vx-panel::after,
+  .vx-stat-card::before,
+  .vx-stat-card::after {
+    display: none !important;
+  }
+}
+
+

@@ -66,7 +66,7 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
         <div
           role="dialog"
           aria-label="Dark themes and eye comfort settings"
-          className="vx-panel absolute right-0 mt-2 w-72 sm:w-80 bg-[#0C0F18] border border-[#2A3A5C] p-3 shadow-2xl z-50"
+          className="vx-chamfer-md fixed right-3 top-14 sm:absolute sm:right-0 sm:top-full sm:mt-2 w-[min(20rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-[#0C0F18] border border-[#2A3A5C] p-3 shadow-2xl z-50"
         >
           <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#23304C]">
             <div>

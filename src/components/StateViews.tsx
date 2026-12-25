@@ -474,8 +474,20 @@ interface TabErrorBoundaryProps {
 interface TabErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
+  clearingCache: boolean;
   showTechnical: boolean;
   copied: boolean;
+}
+
+function isDynamicChunkError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('loading chunk') ||
+    lower.includes('chunkloaderror') ||
+    lower.includes('importing a module script failed')
+  );
 }
 
 export class TabErrorBoundary extends React.Component<
@@ -487,6 +499,8 @@ export class TabErrorBoundary extends React.Component<
     this.state = {
       hasError: false,
       errorMessage: '',
+      isChunkError: false,
+      clearingCache: false,
       showTechnical: false,
       copied: false,
     };
@@ -500,12 +514,20 @@ export class TabErrorBoundary extends React.Component<
     return {
       hasError: true,
       errorMessage: raw.slice(0, 240),
+      isChunkError: isDynamicChunkError(raw),
     };
   }
 
   componentDidUpdate(prevProps: TabErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, errorMessage: '', showTechnical: false, copied: false });
+      this.setState({
+        hasError: false,
+        errorMessage: '',
+        isChunkError: false,
+        clearingCache: false,
+        showTechnical: false,
+        copied: false,
+      });
     }
   }
 
@@ -525,6 +547,23 @@ export class TabErrorBoundary extends React.Component<
     } catch {
       // Ignore clipboard failures
     }
+  };
+
+  private handleRefreshCache = async (): Promise<void> => {
+    this.setState({ clearingCache: true });
+    try {
+      if ('caches' in window) {
+        const names = await window.caches.keys();
+        await Promise.all(names.map((name) => window.caches.delete(name)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch {
+      // Proceed to reload even if cache cleanup fails
+    }
+    window.location.reload();
   };
 
   render(): React.ReactNode {
@@ -550,31 +589,54 @@ export class TabErrorBoundary extends React.Component<
 
         <div className="space-y-1.5 max-w-md">
           <h2 className="font-display text-lg font-bold text-[#E6F1FF]">
-            {this.props.sectionName} paused safely
+            {this.state.isChunkError
+              ? `${this.props.sectionName} needs a quick refresh`
+              : `${this.props.sectionName} paused safely`}
           </h2>
           <p className="text-xs text-[#8A9BB8] leading-relaxed">
-            {info.summary} The rest of Velox is still working and your saved library, rules, and
-            presets were not affected.
+            {this.state.isChunkError
+              ? 'A newer version of Velox was loaded in the background or your connection dropped briefly while fetching this view.'
+              : `${info.summary} The rest of Velox is still working and your saved library, rules, and presets were not affected.`}
           </p>
-          <p className="text-[11px] text-[#6D80A1] leading-relaxed">{info.hint}</p>
+          <p className="text-[11px] text-[#6D80A1] leading-relaxed">
+            {this.state.isChunkError
+              ? 'Refresh App Cache clears stale temporary files without removing your saved videos or settings.'
+              : info.hint}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={() =>
-              this.setState({ hasError: false, errorMessage: '', showTechnical: false })
+              this.setState({
+                hasError: false,
+                errorMessage: '',
+                isChunkError: false,
+                showTechnical: false,
+              })
             }
-            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:opacity-90 transition"
+            className="vx-btn-cyber vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Retry Section
           </button>
+          {this.state.isChunkError && (
+            <button
+              type="button"
+              disabled={this.state.clearingCache}
+              onClick={() => void this.handleRefreshCache()}
+              className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#121726] border border-[#FF2A6D]/55 px-4 text-xs font-semibold text-[#FF6B9A] hover:text-white transition whitespace-nowrap disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {this.state.clearingCache ? 'Refreshing...' : 'Refresh App Cache'}
+            </button>
+          )}
           {this.props.onGoHome && (
             <button
               type="button"
               onClick={this.props.onGoHome}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
             >
               Return to Speed Lab
             </button>
@@ -582,7 +644,7 @@ export class TabErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition"
+            className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reload App

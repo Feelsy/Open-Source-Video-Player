@@ -454,9 +454,9 @@ export const YouTubeSyncPanel: React.FC<YouTubeSyncPanelProps> = ({
             </div>
 
             {isLoadingAccount ? (
-              <div className="space-y-2">
-                <div className="h-12 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
-                <div className="h-12 rounded-lg bg-[#070910] border border-[#23304C] animate-pulse" />
+              <div className="space-y-2" role="status" aria-busy="true" aria-label="Loading YouTube playlists">
+                <div className="vx-skeleton h-12 rounded-lg border border-[#23304C]" />
+                <div className="vx-skeleton h-12 rounded-lg border border-[#23304C]" />
               </div>
             ) : playlists.length === 0 ? (
               <EmptyStateCard

@@ -302,7 +302,7 @@ export const AutoplayCountdownOverlay: React.FC<AutoplayCountdownOverlayProps> =
     <div
       role="dialog"
       aria-label="Autoplay preview countdown"
-      className="absolute inset-0 z-[25] bg-black/85 flex items-center justify-center p-4 sm:p-6 overflow-hidden"
+      className="absolute inset-0 z-[25] bg-black/85 flex items-center justify-center pt-14 sm:pt-16 pb-[96px] sm:pb-[104px] px-4 sm:px-6 overflow-y-auto"
     >
       {safePoster && (
         <img
@@ -406,7 +406,9 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
       role="region"
       aria-label="Finished video end screen"
       className={`absolute inset-0 z-[25] bg-black/82 flex flex-col justify-between overflow-y-auto ${
-        isFullscreen ? 'pt-16 pb-4 px-4 sm:px-6' : 'p-3 sm:p-5'
+        isFullscreen
+          ? 'pt-16 sm:pt-20 pb-[100px] sm:pb-[108px] px-4 sm:px-6'
+          : 'pt-12 sm:pt-14 pb-[96px] sm:pb-[104px] px-3 sm:px-5'
       }`}
     >
       {safePoster && (
@@ -424,7 +426,6 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
           <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#00F0FF]">
             Finished
           </p>
-          <p className="text-xs sm:text-sm font-bold text-[#E6F1FF] truncate">{title}</p>
         </div>
         {hasActiveClip && clipRange && onReplayClip && (
           <button
@@ -440,7 +441,7 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
       </div>
 
       {capped.length > 0 ? (
-        <div className="relative z-10 flex flex-col gap-3 my-auto pt-3">
+        <div className="relative z-10 flex flex-col gap-3 my-auto pt-2">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
             {capped.map((rec) => {
               const thumb = sanitizeSafeMediaSrc(rec.thumbnailUrl);
@@ -479,27 +480,15 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
               );
             })}
           </div>
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={onReplay}
-              className="min-h-[40px] inline-flex items-center gap-2 rounded-lg bg-[#151B2B]/90 border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/65 hover:text-[#00F0FF] transition"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Watch Again from Start
-            </button>
-          </div>
         </div>
       ) : (
-        <div className="relative z-10 my-auto text-center">
-          <button
-            type="button"
-            onClick={onReplay}
-            className="min-h-[48px] inline-flex items-center gap-2 rounded-xl bg-[#00F0FF] px-6 text-sm font-bold text-[#07080D] hover:bg-[#4DF5FF] transition shadow-lg"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Watch Again from Start
-          </button>
+        <div className="relative z-10 my-auto text-center space-y-1 px-4">
+          <p className="text-sm sm:text-base font-semibold text-[#E6F1FF]">
+            Video finished
+          </p>
+          <p className="text-xs text-[#A8B8D4]">
+            Use Replay below to watch from 0:00 or drag the bar back to review a moment.
+          </p>
         </div>
       )}
     </div>

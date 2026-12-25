@@ -18,7 +18,9 @@ import {
   Headphones,
   ImagePlus,
   Link2,
+  ListTree,
   Loader2,
+  Lock,
   Maximize,
   Maximize2,
   MessageSquare,
@@ -44,6 +46,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tv,
+  Unlock,
   Video,
   Volume2,
   VolumeX,
@@ -72,6 +75,7 @@ import {
   WatchHistoryEntry,
   WatchHistorySourceKind,
   YouTubeChannelProfile,
+  YouTubeEmbedErrorInfo,
   YouTubePlaylistSummary,
   YouTubeRatingValue,
   YouTubeVideoEngagement,
@@ -139,7 +143,6 @@ import {
 } from '../utils/videoLinkParser';
 import { parseBookmarkOrLinkBatch } from '../utils/queueParser';
 import {
-  createAdFilteringHlsLoader,
   DEFAULT_ADBLOCK_CONFIG,
 } from '../utils/adBlocker';
 import {
@@ -147,9 +150,7 @@ import {
   getSponsorCategoryMeta,
 } from '../utils/sponsorBlock';
 import {
-  findClosestHlsLevelIndex,
   formatHeightLabel,
-  VIDEO_QUALITY_OPTIONS,
 } from '../utils/videoQuality';
 import {
   buildHistoryEntryId,
@@ -168,6 +169,7 @@ import {
   SAMPLE_REFERENCE_CHAPTERS,
   fetchYouTubeVideoChapters,
   normalizeChapterBounds,
+  parseChaptersFromDescription,
 } from '../utils/videoChapters';
 import {
   OFFLINE_AUTONEXT_KEY,
@@ -217,12 +219,21 @@ import { LinkQueueSpot } from './LinkQueueSpot';
 import { LiveChatPanel } from './LiveChatPanel';
 import { OfflineLibraryPanel } from './OfflineLibraryPanel';
 import {
-  AudioOnlyDeck,
   AutoplayCountdownOverlay,
   EndedRecommendationsOverlay,
   EndScreenAnnotationsOverlay,
   UpNextOutroCard,
 } from './PlayerOverlays';
+import { CyberAudioVisualizerDeck } from './player/CyberAudioVisualizerDeck';
+import { AudioClipSheet } from './player/AudioClipSheet';
+import { ChaptersDrawer } from './player/ChaptersDrawer';
+import { YouTubeRecoveryOverlay } from './player/YouTubeRecoveryOverlay';
+import {
+  ReactiveVideoTitle,
+  resolveOriginalVideoUrl,
+} from './player/ReactiveVideoTitle';
+import { useHlsStream } from '../hooks/useHlsStream';
+import { useAudioClipSync } from '../hooks/useAudioClipSync';
 import { PlayerSettingsMenu } from './PlayerSettingsMenu';
 import { ScrubberPreview, ScrubberPreviewState } from './ScrubberPreview';
 import { ShaderCanvasOverlay } from './ShaderCanvasOverlay';
@@ -271,6 +282,9 @@ interface SpeedLabProps {
   historyPlayRequest: { entry: WatchHistoryEntry; resumeFromSaved: boolean; nonce: number } | null;
   historyQueueRequest: { entry: WatchHistoryEntry; nonce: number } | null;
   historyFileRequest: { file: File; nonce: number } | null;
+  defaultUserSpeed?: number;
+  onQueueChange?: (items: QueueItem[]) => void;
+  cloudQueuePayload?: { items: QueueItem[]; nonce: number } | null;
 }
 
 type MediaSourceType = 'sample' | 'file' | 'url' | 'hls' | 'youtube' | 'vimeo' | 'twitch';
@@ -314,6 +328,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   historyPlayRequest,
   historyQueueRequest,
   historyFileRequest,
+  defaultUserSpeed = 1,
+  onQueueChange,
+  cloudQueuePayload,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const samplePipVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -332,6 +349,18 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [embedVideoId, setEmbedVideoId] = useState<string>('');
   const [sourceLabel, setSourceLabel] = useState<string>('Reference Speech Cadence');
   const [urlError, setUrlError] = useState<string>('');
+  const [ytEmbedError, setYtEmbedError] = useState<YouTubeEmbedErrorInfo | null>(null);
+  const [isPlayerLocked, setIsPlayerLocked] = useState<boolean>(false);
+  const [lockPulse, setLockPulse] = useState<boolean>(false);
+  const [exitFullscreenArmed, setExitFullscreenArmed] = useState<boolean>(false);
+  const actionCooldownRef = useRef<Map<string, number>>(new Map());
+  const fullscreenBusyRef = useRef<boolean>(false);
+  const exitGuardTimerRef = useRef<number | null>(null);
+  const lockPulseTimerRef = useRef<number | null>(null);
+  const unlockHoldTimerRef = useRef<number | null>(null);
+  const unlockLastTapRef = useRef<number>(0);
+  const applyingCloudQueueRef = useRef<boolean>(false);
+  const lastCloudQueueNonceRef = useRef<number>(0);
   const [isResolvingLink, setIsResolvingLink] = useState<boolean>(false);
   const [recentLinks, setRecentLinks] = useState<RecentLink[]>(() =>
     loadValidatedStorage('velox_recent_links', RecentLinksArraySchema, [])
@@ -379,6 +408,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [hudInteracting, setHudInteracting] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const skipIndicatorTimerRef = useRef<number | null>(null);
+  const skipTargetRef = useRef<{ target: number; ts: number } | null>(null);
+  const [skipIndicator, setSkipIndicator] = useState<{
+    deltaSec: number;
+    direction: 'forward' | 'back';
+    nonce: number;
+  } | null>(null);
   const [drawMode, setDrawMode] = useState<boolean>(false);
   const [overlayImage, setOverlayImage] = useState<TempOverlayImage | null>(null);
   const overlayImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -413,10 +449,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const lastTimeEmitRef = useRef<number>(0);
   const scrubRafRef = useRef<number | null>(null);
   const pendingScrubValRef = useRef<number | null>(null);
-  const hlsRecoveryCountRef = useRef<{ network: number; media: number }>({
-    network: 0,
-    media: 0,
-  });
+  const [audioClipSheetOpen, setAudioClipSheetOpen] = useState<boolean>(false);
+  const [chaptersDrawerOpen, setChaptersDrawerOpen] = useState<boolean>(false);
   const panDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -489,7 +523,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const loopConfigRef = useRef({ enabled: loopEnabled, start: loopStart, end: loopEnd });
   loopConfigRef.current = { enabled: loopEnabled, start: loopStart, end: loopEnd };
 
-  const [speed, setSpeed] = useState<number>(2.0);
+  const resolvedDefaultSpeed =
+    typeof defaultUserSpeed === 'number' &&
+    Number.isFinite(defaultUserSpeed) &&
+    defaultUserSpeed >= 0.25 &&
+    defaultUserSpeed <= 20
+      ? Math.round(defaultUserSpeed * 100) / 100
+      : 1;
+  const [speed, setSpeed] = useState<number>(resolvedDefaultSpeed);
   const [pitchMode, setPitchMode] = useState<PitchMode>('vocal-boost');
   const [clarityBoost, setClarityBoost] = useState<number>(70);
   const [volumeBoost, setVolumeBoost] = useState<number>(() => {
@@ -660,7 +701,98 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
   useEffect(() => {
     safeSetStorageItem('velox_queue', JSON.stringify(queue));
-  }, [queue]);
+    if (applyingCloudQueueRef.current) {
+      applyingCloudQueueRef.current = false;
+      return;
+    }
+    onQueueChange?.(queue);
+  }, [queue, onQueueChange]);
+
+  useEffect(() => {
+    if (!cloudQueuePayload || cloudQueuePayload.nonce === lastCloudQueueNonceRef.current) return;
+    lastCloudQueueNonceRef.current = cloudQueuePayload.nonce;
+    applyingCloudQueueRef.current = true;
+    setQueue(cloudQueuePayload.items);
+  }, [cloudQueuePayload]);
+
+  // Clear YouTube recovery overlay whenever the loaded source changes
+  useEffect(() => {
+    setYtEmbedError(null);
+  }, [sourceType, embedVideoId, registerWatchHistory, privateMode]);
+
+  // Disarm exit-fullscreen guard and clear lock timers cleanly on unmount or exit
+  useEffect(() => {
+    if (!isFullscreen && exitFullscreenArmed) {
+      setExitFullscreenArmed(false);
+    }
+  }, [isFullscreen, exitFullscreenArmed]);
+
+  useEffect(() => {
+    return () => {
+      if (exitGuardTimerRef.current !== null) window.clearTimeout(exitGuardTimerRef.current);
+      if (lockPulseTimerRef.current !== null) window.clearTimeout(lockPulseTimerRef.current);
+      if (unlockHoldTimerRef.current !== null) window.clearTimeout(unlockHoldTimerRef.current);
+    };
+  }, []);
+
+  const runGuardedAction = useCallback(
+    (key: string, action: () => void, cooldownMs = 260) => {
+      const now = performance.now();
+      const last = actionCooldownRef.current.get(key) ?? 0;
+      if (now - last < cooldownMs) return;
+      actionCooldownRef.current.set(key, now);
+      action();
+    },
+    []
+  );
+
+  const pulseLockedNotice = useCallback(() => {
+    setLockPulse(true);
+    if (lockPulseTimerRef.current !== null) window.clearTimeout(lockPulseTimerRef.current);
+    lockPulseTimerRef.current = window.setTimeout(() => setLockPulse(false), 900);
+  }, []);
+
+  const lockPlayerControls = useCallback(() => {
+    runGuardedAction(
+      'lock-toggle',
+      () => {
+        setIsSettingsMenuOpen(false);
+        setChaptersDrawerOpen(false);
+        setAudioClipSheetOpen(false);
+        setDrawMode(false);
+        setIsPlayerLocked(true);
+      },
+      250
+    );
+  }, [runGuardedAction]);
+
+  const handleUnlockTap = useCallback(() => {
+    const now = performance.now();
+    if (now - unlockLastTapRef.current <= 520) {
+      unlockLastTapRef.current = 0;
+      setIsPlayerLocked(false);
+      setLockPulse(false);
+      return;
+    }
+    unlockLastTapRef.current = now;
+    pulseLockedNotice();
+  }, [pulseLockedNotice]);
+
+  const startUnlockHold = useCallback(() => {
+    if (unlockHoldTimerRef.current !== null) window.clearTimeout(unlockHoldTimerRef.current);
+    unlockHoldTimerRef.current = window.setTimeout(() => {
+      unlockHoldTimerRef.current = null;
+      setIsPlayerLocked(false);
+      setLockPulse(false);
+    }, 450);
+  }, []);
+
+  const cancelUnlockHold = useCallback(() => {
+    if (unlockHoldTimerRef.current !== null) {
+      window.clearTimeout(unlockHoldTimerRef.current);
+      unlockHoldTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     safeSetStorageItem('velox_collections', JSON.stringify(collections));
@@ -921,6 +1053,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setChaptersAutoGenerated(false);
     setChaptersLoading(false);
   }, [sourceType, embedVideoId, activeMediaUrl, appSettings.autoLoadYouTubeChapters]);
+
+  // Extract timestamp chapters from non-YouTube video descriptions when available
+  useEffect(() => {
+    if (sourceType === 'youtube' || sourceType === 'sample') return;
+    const desc = videoDetails?.description?.trim();
+    if (!desc) return;
+    const parsed = parseChaptersFromDescription(desc, duration, 'youtube-description');
+    if (parsed.length === 0) return;
+    setChapters((prev) => (prev.length > 0 ? prev : parsed));
+  }, [sourceType, videoDetails?.description, duration]);
 
   // Keep chapter upper bounds synchronized once full media duration is known
   useEffect(() => {
@@ -1202,188 +1344,85 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     return null;
   };
 
-  // Attach HLS.js or direct video source cleanly
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
+  // Resilient HLS & direct-media attachment via modular hook
+  const handleHlsAdsBlocked = useCallback((count: number) => {
+    setAdBlockStats((prev) => ({
+      ...prev,
+      adsBlocked: prev.adsBlocked + count,
+    }));
+  }, []);
 
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-
-    setActiveQualityLabel('');
-    setAvailableQualityLabels([]);
-    setNativeDimensions(null);
-    setIsBuffering(false);
-    hlsRecoveryCountRef.current = { network: 0, media: 0 };
-
-    if (sourceType === 'hls' && activeMediaUrl) {
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = activeMediaUrl;
-      } else if (Hls.isSupported()) {
-        const useAdFilter = adBlockConfig.blockVideoAds && adBlockConfig.filterHlsAds;
-        const hlsBuffer = getHlsBufferSettings(
-          appSettings.bufferingPreset,
-          appSettings.dataSaverEnabled
-        );
-        const llEnabled = appSettings.lowLatencyLiveEnabled;
-        const llTarget = Math.max(1, Math.min(3, appSettings.lowLatencyTargetSec || 2));
-        const activePlan = computeThreadPoolPlan({
-          enabled: appSettings.dynamicThreadScalingEnabled,
-          userMaxCap: appSettings.maxWorkerThreadsCap,
-          width: nativeDimensions?.width || 0,
-          height: nativeDimensions?.height || 0,
-          bitrateBps: 0,
-          battery: batterySnapshot,
-          tabHidden: isTabThrottled,
-        });
-        const hls = new Hls({
-          enableWorker: activePlan.enableWorkerPool,
-          capLevelToPlayerSize: true,
-          progressive: llEnabled,
-          lowLatencyMode: llEnabled,
-          backBufferLength: llEnabled ? 12 : 30,
-          liveSyncDuration: llEnabled ? llTarget : undefined,
-          liveMaxLatencyDuration: llEnabled ? llTarget + 2.5 : undefined,
-          liveSyncDurationCount: llEnabled ? 2 : 3,
-          liveMaxLatencyDurationCount: llEnabled ? 5 : 10,
-          maxLiveSyncPlaybackRate: llEnabled ? 1.15 : 1.0,
-          nudgeMaxRetry: 5,
-          fragLoadingMaxRetry: 4,
-          manifestLoadingMaxRetry: 4,
-          fragLoadingTimeOut: llEnabled ? 9000 : 15000,
-          manifestLoadingTimeOut: llEnabled ? 8000 : 12000,
-          maxBufferLength: hlsBuffer.maxBufferLength,
-          maxMaxBufferLength: hlsBuffer.maxMaxBufferLength,
-          maxBufferSize: hlsBuffer.maxBufferSize,
-          startFragPrefetch: hlsBuffer.startFragPrefetch,
-          startLevel: hlsBuffer.startLevel,
-          ...(useAdFilter
-            ? {
-                loader: createAdFilteringHlsLoader((count) => {
-                  setAdBlockStats((prev) => ({
-                    ...prev,
-                    adsBlocked: prev.adsBlocked + count,
-                  }));
-                }),
-              }
-            : {}),
-        });
-        hls.loadSource(activeMediaUrl);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
-          hlsRecoveryCountRef.current = { network: 0, media: 0 };
-          const uniqueHeights = Array.from(
-            new Set(
-              data.levels
-                .map((lvl) => lvl.height || 0)
-                .filter((h) => h > 0)
-                .sort((a, b) => a - b)
-            )
-          );
-          setAvailableQualityLabels(uniqueHeights.map((h) => formatHeightLabel(h)));
-
-          const desired = VIDEO_QUALITY_OPTIONS.find((o) => o.id === videoQualityRef.current);
-          if (desired && desired.height !== null) {
-            const idx = findClosestHlsLevelIndex(data.levels, desired.height);
-            if (idx !== -1) {
-              hls.currentLevel = idx;
-              const matchedH = data.levels[idx]?.height;
-              if (matchedH) setActiveQualityLabel(formatHeightLabel(matchedH));
-            }
-          } else {
-            hls.currentLevel = -1;
-          }
-        });
-        hls.on(Hls.Events.LEVEL_SWITCHED, (_ev, data) => {
-          const h = hls.levels?.[data.level]?.height;
-          if (h) {
-            setActiveQualityLabel(formatHeightLabel(h));
-          }
-        });
-        hls.on(Hls.Events.BUFFER_APPENDED, () => {
-          syncBufferedFromMedia(video);
-        });
-        hls.on(Hls.Events.FRAG_BUFFERED, () => {
-          syncBufferedFromMedia(video);
-          setIsBuffering(false);
-        });
-        hls.on(Hls.Events.ERROR, (_ev, data) => {
-          if (!data.fatal) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRecoveryCountRef.current.network < 3) {
-            hlsRecoveryCountRef.current.network += 1;
-            setIsBuffering(true);
-            hls.startLoad();
-            return;
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hlsRecoveryCountRef.current.media < 3) {
-            hlsRecoveryCountRef.current.media += 1;
-            setIsBuffering(true);
-            hls.recoverMediaError();
-            return;
-          }
-          setIsBuffering(false);
-          setUrlError('Unable to stream that HLS playlist directly due to remote restrictions.');
-        });
-        hlsRef.current = hls;
-      } else {
-        setUrlError('HLS playback is not supported in this browser.');
-      }
-    } else if ((sourceType === 'url' || sourceType === 'file') && activeMediaUrl) {
-      video.src =
-        sourceType === 'url' && proxyAudioEnabled
-          ? `/api/proxy-stream?url=${encodeURIComponent(activeMediaUrl)}`
-          : activeMediaUrl;
-    } else {
-      video.removeAttribute('src');
-      video.load();
-      setBufferedRanges([]);
-      setDvrRange(DEFAULT_DVR_RANGE);
-    }
-  }, [sourceType, activeMediaUrl, proxyAudioEnabled, syncBufferedFromMedia]);
-
-  // Apply selected visual quality and buffering preset dynamically to active HLS.js instance
-  useEffect(() => {
-    const hls = hlsRef.current;
-    if (sourceType !== 'hls' || !hls) return;
-
-    const hlsBuffer = getHlsBufferSettings(
-      appSettings.bufferingPreset,
-      appSettings.dataSaverEnabled
-    );
-    hls.config.maxBufferLength = hlsBuffer.maxBufferLength;
-    hls.config.maxMaxBufferLength = hlsBuffer.maxMaxBufferLength;
-    hls.config.maxBufferSize = hlsBuffer.maxBufferSize;
-    hls.config.startFragPrefetch = hlsBuffer.startFragPrefetch;
-    hls.config.lowLatencyMode = appSettings.lowLatencyLiveEnabled;
-    if (appSettings.lowLatencyLiveEnabled) {
-      const target = Math.max(1, Math.min(3, appSettings.lowLatencyTargetSec || 2));
-      hls.config.liveSyncDuration = target;
-      hls.config.liveMaxLatencyDuration = target + 2.5;
-      hls.config.maxLiveSyncPlaybackRate = 1.15;
-    }
-
-    if (!hls.levels || hls.levels.length === 0) return;
-    const opt = VIDEO_QUALITY_OPTIONS.find((o) => o.id === effectiveVideoQuality);
-    if (!opt || opt.height === null) {
-      hls.currentLevel = -1;
-      return;
-    }
-    const idx = findClosestHlsLevelIndex(hls.levels, opt.height);
-    if (idx !== -1) {
-      hls.currentLevel = idx;
-      const h = hls.levels[idx]?.height;
-      if (h) setActiveQualityLabel(formatHeightLabel(h));
-    }
-  }, [
-    effectiveVideoQuality,
-    appSettings.bufferingPreset,
-    appSettings.dataSaverEnabled,
-    appSettings.lowLatencyLiveEnabled,
-    appSettings.lowLatencyTargetSec,
+  useHlsStream({
+    videoRef,
+    hlsRef,
     sourceType,
-  ]);
+    activeMediaUrl,
+    proxyAudioEnabled,
+    bufferingPreset: appSettings.bufferingPreset,
+    dataSaverEnabled: appSettings.dataSaverEnabled,
+    lowLatencyLiveEnabled: appSettings.lowLatencyLiveEnabled,
+    lowLatencyTargetSec: appSettings.lowLatencyTargetSec,
+    dynamicThreadScalingEnabled: appSettings.dynamicThreadScalingEnabled,
+    maxWorkerThreadsCap: appSettings.maxWorkerThreadsCap,
+    nativeDimensions,
+    batterySnapshot,
+    isTabThrottled,
+    adBlockConfig,
+    effectiveVideoQuality,
+    videoQualityRef,
+    syncBufferedFromMedia,
+    setActiveQualityLabel,
+    setAvailableQualityLabels,
+    setNativeDimensions,
+    setIsBuffering,
+    setBufferedRanges,
+    setDvrRange,
+    setUrlError,
+    onAdsBlocked: handleHlsAdsBlocked,
+  });
+
+  // Client-side local audio clip engine (replace or layer over video, synced to speed/seek)
+  const audioClip = useAudioClipSync({
+    isPlaying,
+    currentTime,
+    speed,
+    isMuted,
+    masterVolume: Math.min(1, volumeBoost / 100),
+    preservePitch: pitchMode !== 'raw-rate',
+  });
+
+  // Mute underlying HTML5 media whenever a custom audio clip is in Replace mode
+  useEffect(() => {
+    const media = getActiveMedia();
+    if (!media) return;
+    media.muted = isMuted || audioClip.isReplacingVideoAudio;
+  }, [isMuted, audioClip.isReplacingVideoAudio, sourceType, activeMediaUrl]);
+
+  // Close audio clip sheet cleanly on Escape key
+  useEffect(() => {
+    if (!audioClipSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setAudioClipSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [audioClipSheetOpen]);
+
+  // Close chapters slide-over drawer cleanly on Escape key
+  useEffect(() => {
+    if (!chaptersDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setChaptersDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chaptersDrawerOpen]);
 
   // Real battery / hardware probe for dynamic thread-pool scaling
   useEffect(() => {
@@ -1934,6 +1973,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
   const togglePlay = async () => {
     if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+      if (
+        sourceType !== 'twitch' &&
+        (hasEndedRef.current ||
+          (!isLiveStreamRef.current && duration > 0 && currentTime >= duration - 0.12 && !(loopEnabled && loopEnd > loopStart)))
+      ) {
+        handleReplayVideo();
+        return;
+      }
       setIsPlaying((prev) => !prev);
       return;
     }
@@ -1941,6 +1988,15 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     const media = getActiveMedia();
     if (!media) return;
     setUrlError('');
+
+    const mediaDur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : duration;
+    if (
+      media.ended ||
+      (hasEndedRef.current && mediaDur > 0 && media.currentTime >= mediaDur - 0.12 && !(loopEnabled && loopEnd > loopStart))
+    ) {
+      handleReplayVideo();
+      return;
+    }
 
     if (media.paused) {
       ensureDSPConnected(media);
@@ -1970,14 +2026,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   };
 
   const toggleMute = () => {
-    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
-      setIsMuted((prev) => !prev);
-      return;
-    }
-    const media = getActiveMedia();
-    if (!media) return;
-    media.muted = !media.muted;
-    setIsMuted(media.muted);
+    setIsMuted((prev) => {
+      const next = !prev;
+      const media = getActiveMedia();
+      if (media && sourceType !== 'youtube' && sourceType !== 'vimeo' && sourceType !== 'twitch') {
+        media.muted = next || audioClip.isReplacingVideoAudio;
+      }
+      return next;
+    });
   };
 
   const handleSeek = (val: number, options?: { fast?: boolean }) => {
@@ -1985,7 +2041,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     if (sourceType === 'twitch') return;
 
     clipReplayEndRef.current = null;
-    replayGuardUntilRef.current = performance.now() + 450;
+    replayGuardUntilRef.current = 0;
     hasEndedRef.current = false;
     setHasEnded(false);
     setAutoplayCountdown(null);
@@ -2000,17 +2056,30 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         return;
       }
       const clamped = clampSeekTarget(val, liveDvr, duration);
-      setCurrentTime(clamped);
-      issueEmbedSeek(clamped);
+      const isAtEnd = !isLiveStreamRef.current && duration > 0 && clamped >= duration - 0.12;
+      const target = isAtEnd ? duration : clamped;
+      setCurrentTime(target);
+      issueEmbedSeek(target);
       if (liveDvr.isLive && liveDvr.isSeekable) {
-        setDvrRange(getEmbedLiveDvrRange(clamped, duration, true));
+        setDvrRange(getEmbedLiveDvrRange(target, duration, true));
+      }
+      if (isAtEnd && !options?.fast) {
+        if (!loopEnabled && !appSettings.repeatVideoEnabled) {
+          setIsPlaying(false);
+        }
+        handleMediaEnded();
       }
       return;
     }
 
     const media = getActiveMedia();
     if (!media) return;
-    const applied = seekMediaElement(media, val, {
+    const effectiveDur =
+      Number.isFinite(media.duration) && media.duration > 0 ? media.duration : duration;
+    const isAtEnd = !isLiveStreamRef.current && effectiveDur > 0 && val >= effectiveDur - 0.12;
+    const seekVal = isAtEnd && !options?.fast ? effectiveDur : val;
+
+    const applied = seekMediaElement(media, seekVal, {
       fast: options?.fast,
       isLive: isLiveStreamRef.current,
     });
@@ -2018,6 +2087,19 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setCurrentTime(applied);
     if (isLiveStreamRef.current) {
       setDvrRange(getMediaDvrRange(media, applied, true));
+      return;
+    }
+    if (isAtEnd && !options?.fast) {
+      if (!loopEnabled && !appSettings.repeatVideoEnabled) {
+        if (!media.paused) {
+          media.pause();
+        }
+        if (sourceType === 'sample' && samplePipVideoRef.current && !samplePipVideoRef.current.paused) {
+          samplePipVideoRef.current.pause();
+        }
+        setIsPlaying(false);
+      }
+      handleMediaEnded();
     }
   };
 
@@ -2042,6 +2124,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
     const target = finalVal ?? pendingScrubValRef.current ?? scrubPreviewTime;
     pendingScrubValRef.current = null;
+    isScrubbingRef.current = false;
     setIsScrubbing(false);
     setScrubPreviewTime(null);
     if (target !== null && Number.isFinite(target)) {
@@ -2361,13 +2444,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
       const data = (await res.json()) as {
         streamUrl?: string;
-        kind?: 'hls' | 'direct';
+        videoId?: string;
+        channel?: string;
+        originalUrl?: string;
+        kind?: 'youtube' | 'vimeo' | 'twitch' | 'hls' | 'direct';
         title?: string;
         error?: string;
       };
       if (loadNonceRef.current !== nonce) return;
 
-      if (!res.ok || !data.streamUrl) {
+      if (!res.ok) {
         setUrlError(
           data.error ||
             'No playable stream found on that webpage. Open it in your browser and launch the Velox Floating HUD.'
@@ -2376,6 +2462,91 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       }
 
       const resolvedLabel = options?.titleOverride || data.title || parsed.label;
+      const resolvedOriginUrl = data.originalUrl || parsed.originalUrl;
+
+      if (data.kind === 'youtube' && data.videoId) {
+        setActiveOriginalUrl(resolvedOriginUrl);
+        setCustomUrlInput(resolvedOriginUrl);
+        setEmbedInitialSeekSec(resumeAt > 0 ? resumeAt : undefined);
+        setSourceType('youtube');
+        setEmbedVideoId(data.videoId);
+        setActiveMediaUrl('');
+        setSourceLabel(resolvedLabel);
+        setIsPlaying(true);
+        setCurrentTime(resumeAt);
+        setDspActive(false);
+        recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
+        recordAppHistoryStart({
+          sourceKind: 'youtube',
+          title: resolvedLabel,
+          url: resolvedOriginUrl,
+          videoId: data.videoId,
+          initialPositionSec: resumeAt,
+          skipForPrivate: isPrivateLoad,
+        });
+        return;
+      }
+
+      if (data.kind === 'vimeo' && data.videoId) {
+        setActiveOriginalUrl(resolvedOriginUrl);
+        setCustomUrlInput(resolvedOriginUrl);
+        setEmbedInitialSeekSec(resumeAt > 0 ? resumeAt : undefined);
+        setSourceType('vimeo');
+        setEmbedVideoId(data.videoId);
+        setActiveMediaUrl('');
+        setSourceLabel(resolvedLabel);
+        setIsPlaying(true);
+        setCurrentTime(resumeAt);
+        setDspActive(false);
+        setLiveChatDetectedLive(false);
+        setLiveChatHasData(false);
+        setShowLiveChat(false);
+        recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
+        recordAppHistoryStart({
+          sourceKind: 'vimeo',
+          title: resolvedLabel,
+          url: resolvedOriginUrl,
+          videoId: data.videoId,
+          initialPositionSec: resumeAt,
+          skipForPrivate: isPrivateLoad,
+        });
+        return;
+      }
+
+      if (data.kind === 'twitch' && data.channel) {
+        setActiveOriginalUrl(resolvedOriginUrl);
+        setCustomUrlInput(resolvedOriginUrl);
+        setEmbedInitialSeekSec(undefined);
+        setSourceType('twitch');
+        setEmbedVideoId(data.channel);
+        setActiveMediaUrl('');
+        setSourceLabel(resolvedLabel);
+        setIsPlaying(true);
+        setCurrentTime(0);
+        setDuration(0);
+        setDspActive(false);
+        setLiveChatDetectedLive(true);
+        setLiveChatHasData(true);
+        setShowLiveChat(true);
+        recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
+        recordAppHistoryStart({
+          sourceKind: 'url',
+          title: resolvedLabel,
+          url: resolvedOriginUrl,
+          initialPositionSec: 0,
+          skipForPrivate: isPrivateLoad,
+        });
+        return;
+      }
+
+      if (!data.streamUrl) {
+        setUrlError(
+          data.error ||
+            'No playable stream found on that webpage. Open it in your browser and launch the Velox Floating HUD.'
+        );
+        return;
+      }
+
       setEmbedInitialSeekSec(undefined);
       setSourceType(data.kind === 'hls' ? 'hls' : 'url');
       setActiveMediaUrl(data.streamUrl);
@@ -3241,6 +3412,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const recommendedItems = buildRecommendedItems();
   const nextPlayableRecommendation = recommendedItems[0] || null;
   const activeVideoKey = `${sourceType}:${embedVideoId || activeOriginalUrl || activeMediaUrl || 'sample'}`;
+  const originalVideoUrl = resolveOriginalVideoUrl({
+    sourceType,
+    activeOriginalUrl,
+    activeMediaUrl,
+    embedVideoId,
+    detailsUrl: videoDetails?.url,
+  });
 
   const handlePlayRecommendation = (item: RecommendedVideoItem) => {
     setHasEnded(false);
@@ -3365,6 +3543,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     if (clipReplayEndRef.current !== null) {
       clipReplayEndRef.current = null;
     }
+    if (isScrubbingRef.current) {
+      setIsPlaying(false);
+      return;
+    }
+    if (hasEndedRef.current) return;
     if (loopEnabled && loopEnd > loopStart) {
       const media = getActiveMedia();
       if (media) {
@@ -3375,6 +3558,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         media.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
       } else if (sourceType === 'youtube' || sourceType === 'vimeo') {
         handleSeek(loopStart);
+        replayGuardUntilRef.current = performance.now() + 600;
         setIsPlaying(true);
       }
       return;
@@ -3832,12 +4016,39 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    if (getFullscreenElement(videoRef.current)) {
-      await exitAnyFullscreen(videoRef.current);
-    } else {
-      await requestElementFullscreen(playerContainerRef.current, videoRef.current);
+    if (isPlayerLocked) {
+      pulseLockedNotice();
+      return;
     }
-  }, []);
+    if (fullscreenBusyRef.current) return;
+    const currentlyFullscreen = Boolean(getFullscreenElement(videoRef.current));
+    if (currentlyFullscreen && isPlaying && !exitFullscreenArmed) {
+      setExitFullscreenArmed(true);
+      revealControlsRef.current?.();
+      if (exitGuardTimerRef.current !== null) window.clearTimeout(exitGuardTimerRef.current);
+      exitGuardTimerRef.current = window.setTimeout(() => {
+        setExitFullscreenArmed(false);
+      }, 3000);
+      return;
+    }
+    if (exitGuardTimerRef.current !== null) {
+      window.clearTimeout(exitGuardTimerRef.current);
+      exitGuardTimerRef.current = null;
+    }
+    setExitFullscreenArmed(false);
+    fullscreenBusyRef.current = true;
+    try {
+      if (currentlyFullscreen) {
+        await exitAnyFullscreen(videoRef.current);
+      } else {
+        await requestElementFullscreen(playerContainerRef.current, videoRef.current);
+      }
+    } finally {
+      window.setTimeout(() => {
+        fullscreenBusyRef.current = false;
+      }, 280);
+    }
+  }, [isPlayerLocked, pulseLockedNotice, isPlaying, exitFullscreenArmed]);
 
   // Auto-hide controls after inactivity while playing
   const clearControlsHideTimer = useCallback(() => {
@@ -3865,6 +4076,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     isPanningVideo,
     clearControlsHideTimer,
   ]);
+
+  const revealControlsRef = useRef<(() => void) | null>(null);
+  revealControlsRef.current = revealControls;
 
   useEffect(() => {
     if (!isPlaying || isSettingsMenuOpen || hudInteracting || isPanningVideo || appSettings.controlsAutoHideSec === 0) {
@@ -4022,6 +4236,60 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
+  useEffect(() => {
+    return () => {
+      if (skipIndicatorTimerRef.current !== null) {
+        window.clearTimeout(skipIndicatorTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (skipIndicatorTimerRef.current !== null) {
+      window.clearTimeout(skipIndicatorTimerRef.current);
+      skipIndicatorTimerRef.current = null;
+    }
+    skipTargetRef.current = null;
+    setSkipIndicator(null);
+  }, [activeVideoKey]);
+
+  const triggerSkipWithIndicator = (direction: 'forward' | 'back') => {
+    if (sourceType === 'twitch') return;
+    if (isLiveStream && !dvrRange.isSeekable) return;
+    const step = appSettings.skipStepSeconds;
+    const minPos = isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
+    const now = performance.now();
+    const baseTime =
+      skipTargetRef.current && now - skipTargetRef.current.ts < 900
+        ? skipTargetRef.current.target
+        : currentTime;
+    const target =
+      direction === 'back'
+        ? Math.max(minPos, baseTime - step)
+        : clampSeekTarget(baseTime + step, dvrRange, duration);
+    skipTargetRef.current = { target, ts: now };
+    handleSeek(target);
+    revealControls();
+
+    const signedStep = direction === 'forward' ? step : -step;
+    setSkipIndicator((prev) => ({
+      direction,
+      deltaSec:
+        prev && prev.direction === direction
+          ? prev.deltaSec + signedStep
+          : signedStep,
+      nonce: Date.now(),
+    }));
+    if (skipIndicatorTimerRef.current !== null) {
+      window.clearTimeout(skipIndicatorTimerRef.current);
+    }
+    skipIndicatorTimerRef.current = window.setTimeout(() => {
+      setSkipIndicator(null);
+      skipTargetRef.current = null;
+      skipIndicatorTimerRef.current = null;
+    }, 1100);
+  };
+
   const shortcutHandlersRef = useRef<Record<ShortcutActionId, () => void>>({
     playPause: () => {},
     speedUp: () => {},
@@ -4043,20 +4311,12 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     },
     speedUp: () => adjustSpeed(0.25),
     speedDown: () => adjustSpeed(-0.25),
-    resetSpeed: () => setSpeed(1),
+    resetSpeed: () => setSpeed(defaultUserSpeed || 1),
     seekBack: () => {
-      if (isLiveStream && !dvrRange.isSeekable) return;
-      const minPos = isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
-      handleSeek(Math.max(minPos, currentTime - appSettings.skipStepSeconds));
+      triggerSkipWithIndicator('back');
     },
     seekForward: () => {
-      if (isLiveStream && !dvrRange.isSeekable) return;
-      const target = clampSeekTarget(
-        currentTime + appSettings.skipStepSeconds,
-        dvrRange,
-        duration
-      );
-      handleSeek(target);
+      triggerSkipWithIndicator('forward');
     },
     muteToggle: () => toggleMute(),
     pipToggle: () => {
@@ -4071,10 +4331,43 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   };
 
   useEffect(() => {
-    if (!isActiveTab || !appSettings.keyboardShortcutsEnabled) return;
+    if (!isActiveTab) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const isProgressSlider =
+        e.target instanceof HTMLInputElement &&
+        e.target.classList.contains('studio-progress-slider');
+      if (isEditableEventTarget(e.target) && !isProgressSlider) return;
+      if (isPlayerLocked) {
+        if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key !== 'Escape') {
+          const isArrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+          const isF = e.key.toLowerCase() === 'f';
+          const isStep = e.key === ',' || e.key === '.';
+          const matched = matchShortcutAction(e, appSettings.keyboardShortcuts);
+          if (isArrow || isF || isStep || matched) {
+            e.preventDefault();
+            pulseLockedNotice();
+          }
+        }
+        return;
+      }
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        (isFullscreen || appSettings.keyboardShortcutsEnabled)
+      ) {
+        e.preventDefault();
+        revealControls();
+        shortcutHandlersRef.current[
+          e.key === 'ArrowLeft' ? 'seekBack' : 'seekForward'
+        ]();
+        return;
+      }
       if (isEditableEventTarget(e.target)) return;
+      if (!appSettings.keyboardShortcutsEnabled) return;
       if (
         !e.metaKey &&
         !e.ctrlKey &&
@@ -4102,18 +4395,35 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     isActiveTab,
+    isFullscreen,
+    isPlayerLocked,
+    pulseLockedNotice,
     appSettings.keyboardShortcutsEnabled,
     appSettings.keyboardShortcuts,
     revealControls,
     toggleFullscreen,
   ]);
 
+  const visibleChapters = appSettings.allowAutoGeneratedChapters
+    ? chapters
+    : chapters.filter((ch) => !ch.isAutoGenerated && ch.source !== 'youtube-auto');
+  const hasHiddenAutoChapters =
+    !appSettings.allowAutoGeneratedChapters &&
+    chapters.some((ch) => ch.isAutoGenerated || ch.source === 'youtube-auto');
+  const visibleChaptersAutoGenerated =
+    chaptersAutoGenerated &&
+    visibleChapters.some((ch) => ch.isAutoGenerated || ch.source === 'youtube-auto');
+
   const effectiveControlsVisible =
     controlsVisible ||
+    hasEnded ||
     !isPlaying ||
     isSettingsMenuOpen ||
     hudInteracting ||
     isScrubbing ||
+    audioClipSheetOpen ||
+    chaptersDrawerOpen ||
+    skipIndicator !== null ||
     drawMode ||
     appSettings.controlsAutoHideSec === 0;
   const videoClarityCss = buildVideoClarityFilter(
@@ -4136,7 +4446,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const scrubberSpan = Math.max(1, scrubberMax - scrubberMin);
   const displayTimelinePos = isScrubbing && scrubPreviewTime !== null
     ? scrubPreviewTime
-    : currentTime;
+    : hasEnded && !isLiveStream && duration > 0
+      ? scrubberMax
+      : currentTime;
   const scrubberFillPct =
     isLiveStream && !dvrRange.isSeekable
       ? 100
@@ -4160,10 +4472,19 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={togglePlay}
+              onClick={() =>
+                runGuardedAction(
+                  hasEnded ? 'tv-replay' : 'tv-play-toggle',
+                  () => {
+                    if (hasEnded) handleReplayVideo();
+                    else void togglePlay();
+                  },
+                  220
+                )
+              }
               className="min-h-[44px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF]"
             >
-              {isPlaying ? 'Pause' : 'Play'}
+              {hasEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
             </button>
             <button
               type="button"
@@ -4295,48 +4616,42 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 Paste
               </button>
 
-              {isLikelySearchQuery(customUrlInput) ? (
-                <a
-                  href={buildDuckDuckGoVideoSearchUrl(customUrlInput)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
-                >
-                  <Search className="w-4 h-4" />
-                  Search DuckDuckGo
-                </a>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={isResolvingLink || !customUrlInput.trim()}
-                    onClick={() => void loadVideoUrl(customUrlInput, { privateOverride: true })}
-                    data-tip="Open Private"
-                    title="Open in Private / Incognito Mode (no watch history or embed cookies)"
-                    aria-label="Open link in private mode"
-                    className="vx-tip min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#A78BFA]/60 hover:text-[#DDD6FE] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-45"
-                  >
-                    <EyeOff className="w-4 h-4 text-[#A78BFA]" />
-                    <span className="hidden md:inline">Private</span>
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isResolvingLink}
-                    className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-60 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
-                  >
-                    {isResolvingLink ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Loading...
-                      </>
-                    ) : (
-                      'Play Link'
-                    )}
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                disabled={isResolvingLink || !customUrlInput.trim()}
+                onClick={() => void loadVideoUrl(customUrlInput, { privateOverride: true })}
+                data-tip="Open Private"
+                title="Open in Private / Incognito Mode (no watch history or embed cookies)"
+                aria-label="Open link in private mode"
+                className="vx-tip min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#A78BFA]/60 hover:text-[#DDD6FE] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-45"
+              >
+                <EyeOff className="w-4 h-4 text-[#A78BFA]" />
+                <span className="hidden md:inline">Private</span>
+              </button>
+              <button
+                type="submit"
+                disabled={isResolvingLink || !customUrlInput.trim()}
+                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-60 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
+              >
+                {isResolvingLink ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  'Play Link'
+                )}
+              </button>
             </div>
           </div>
+          {isResolvingLink && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Resolving video link"
+              className="h-1 w-full rounded-full vx-skeleton-track"
+            />
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <a
@@ -4464,7 +4779,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               setControlsVisible(false);
             }
           }}
-          className={`relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
+          className={`vx-player-frame relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
             privateMode ? 'border-[#A78BFA]/55' : 'border-[#00F0FF]/25'
           } ${
             videoTransform.zoom > 1 && !isEmbedSource
@@ -4593,6 +4908,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 setAutoplayCountdown(null);
               }
               setIsPlaying(true);
+            }}
+            onPause={() => {
+              setIsBuffering(false);
+              setIsPlaying(false);
             }}
             onEnded={handleMediaEnded}
           />
@@ -4736,7 +5055,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 speed={speed}
                 quality={effectiveVideoQuality}
                 isPlaying={isPlaying}
-                muted={isMuted}
+                muted={isMuted || audioClip.isReplacingVideoAudio}
                 isLive={isLiveStream}
                 seekToRequest={seekToRequest}
                 seekRequestSeq={seekRequestSeq}
@@ -4773,8 +5092,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   setAvailableQualityLabels(avail);
                 }}
                 onError={(msg) => setUrlError(msg)}
+                onEmbedError={(info) => setYtEmbedError(info)}
                 onEnded={handleMediaEnded}
-                registerWatchHistory={registerWatchHistory && !privateMode}
+                registerWatchHistory={(registerWatchHistory || Boolean(ytAccessToken)) && !privateMode}
                 loopRange={{ enabled: loopEnabled, start: loopStart, end: loopEnd }}
                 sponsorSegments={adBlockConfig.sponsorBlockEnabled ? sponsorSegments : []}
                 autoSkipSponsors={
@@ -4893,16 +5213,83 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             bgThrottled={isTabThrottled}
           />
 
-          {/* Crisp centered buffering indicator when waiting on network/decoder */}
+          {/* Crisp centered buffering indicator with subtle shimmer when waiting on network/decoder */}
           {isBuffering && !hasEnded && !appSettings.audioOnlyMode && (
             <div
               aria-live="polite"
               aria-label="Buffering video"
-              className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/25"
+              className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/30 vx-buffer-sheen"
             >
-              <div className="w-11 h-11 rounded-full bg-black/65 border border-white/15 flex items-center justify-center shadow-lg">
+              <div className="w-11 h-11 rounded-full bg-black/70 border border-white/15 flex items-center justify-center shadow-lg">
                 <Loader2 className="w-5 h-5 text-[#00F0FF] animate-spin" />
               </div>
+              <div className="absolute inset-x-4 bottom-2.5 h-1 rounded-full vx-skeleton-track" />
+            </div>
+          )}
+
+          {/* Honest YouTube Age-Restricted / Embed-Blocked Recovery Card */}
+          {sourceType === 'youtube' && ytEmbedError && embedVideoId && (
+            <YouTubeRecoveryOverlay
+              errorInfo={ytEmbedError}
+              youtubeUrl={`https://www.youtube.com/watch?v=${encodeURIComponent(embedVideoId)}`}
+              usingNoCookieOrPrivate={(!registerWatchHistory && !ytAccessToken) || privateMode}
+              youtubeSignedIn={Boolean(ytAccessToken) && !ytNeedsAuth}
+              onSwitchToStandardEmbed={() => {
+                setPrivateMode(false);
+                setRegisterWatchHistory(true);
+                setYtEmbedError(null);
+                setUrlError('');
+              }}
+              onConnectYouTube={() => void handleYouTubeSignIn()}
+              onUploadLocalFile={() => {
+                setYtEmbedError(null);
+                fileInputRef.current?.click();
+              }}
+              onOpenBridge={() => {
+                void exitAnyFullscreen(videoRef.current).finally(() => onOpenBridge());
+              }}
+              onDismiss={() => setYtEmbedError(null)}
+            />
+          )}
+
+          {/* Player Lock Protection Shield (intercepts accidental clicks/taps/scrubs while locked) */}
+          {isPlayerLocked && (
+            <div
+              role="region"
+              aria-label="Player controls locked"
+              onClick={(e) => {
+                e.stopPropagation();
+                pulseLockedNotice();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute inset-0 z-[55] bg-black/15 flex items-start justify-center pt-16 cursor-not-allowed select-none"
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleUnlockTap();
+                }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  startUnlockHold();
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  cancelUnlockHold();
+                }}
+                onPointerLeave={cancelUnlockHold}
+                onPointerCancel={cancelUnlockHold}
+                aria-label="Unlock player controls (double-tap or hold)"
+                className={`z-[56] min-h-[42px] px-4 inline-flex items-center gap-2 rounded-full bg-black/80 border backdrop-blur-md text-xs font-bold text-white shadow-xl transition cursor-pointer ${
+                  lockPulse
+                    ? 'border-[#00F0FF] scale-105 text-[#00F0FF]'
+                    : 'border-white/25 hover:border-[#00F0FF]/70'
+                }`}
+              >
+                <Unlock className="w-4 h-4 text-[#00F0FF]" />
+                <span>Locked · Double-tap or hold to unlock</span>
+              </button>
             </div>
           )}
 
@@ -4921,19 +5308,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           )}
 
           {/* Top Auto-Hiding HUD Scrim (Title, Live/Private label + Fullscreen Quick Action Bar) */}
-          {(!hasEnded || isFullscreen) && (
+          <div
+            aria-hidden={!effectiveControlsVisible && !isFullscreen}
+            className={`vx-hud-top-scrim absolute inset-x-0 top-0 px-3 pt-2.5 pb-6 z-40 flex items-center justify-between gap-2 transition-all duration-200 ${
+              effectiveControlsVisible || isFullscreen
+                ? 'opacity-100 translate-y-0 pointer-events-auto'
+                : 'opacity-0 -translate-y-2 pointer-events-none'
+            }`}
+          >
             <div
-              aria-hidden={!effectiveControlsVisible && !isFullscreen}
-              className={`vx-hud-top-scrim absolute inset-x-0 top-0 px-3 pt-2.5 pb-6 z-40 flex items-center justify-between gap-2 transition-all duration-200 ${
-                effectiveControlsVisible || (hasEnded && isFullscreen)
-                  ? 'opacity-100 translate-y-0 pointer-events-auto'
-                  : 'opacity-0 -translate-y-2 pointer-events-none'
+              className={`min-w-0 flex items-center gap-2 text-white/95 drop-shadow transition-[padding] duration-200 ${
+                isFullscreen ? 'pl-4 sm:pl-6 md:pl-7' : ''
               }`}
             >
-            <div className="min-w-0 flex items-center gap-2 text-xs text-white/95 drop-shadow">
-              <span className="font-semibold truncate max-w-[200px] sm:max-w-[340px]">
-                {videoDetails?.title || sourceLabel}
-              </span>
+              <ReactiveVideoTitle
+                title={videoDetails?.title || sourceLabel}
+                href={originalVideoUrl}
+                variant={isFullscreen ? 'hud-fullscreen' : 'hud'}
+              />
               {isLiveStream && (
                 <span className="font-mono-tabular text-[11px] font-bold text-[#FF4D7D] shrink-0">
                   · LIVE{liveViewerText ? ` (${liveViewerText})` : ''}
@@ -4999,6 +5391,28 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   }`}
                 >
                   <Film className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAudioClipSheetOpen((prev) => {
+                      const next = !prev;
+                      if (next) setChaptersDrawerOpen(false);
+                      return next;
+                    });
+                  }}
+                  aria-expanded={audioClipSheetOpen}
+                  aria-pressed={appSettings.audioOnlyMode || audioClip.hasClip}
+                  data-tip={audioClip.hasClip ? 'Audio Clip' : 'Add Audio'}
+                  title="Audio-Only mode & upload local audio clip"
+                  aria-label="Audio-only mode and audio clip"
+                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
+                    audioClipSheetOpen || appSettings.audioOnlyMode || audioClip.hasClip
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <AudioWaveform className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
@@ -5079,6 +5493,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={lockPlayerControls}
+                  data-tip="Lock Controls"
+                  title="Lock player and fullscreen controls against accidental taps"
+                  aria-label="Lock player controls"
+                  className="vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     void exitAnyFullscreen(videoRef.current).finally(() => {
                       window.setTimeout(() => {
@@ -5145,6 +5569,38 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    setAudioClipSheetOpen((prev) => {
+                      const next = !prev;
+                      if (next) setChaptersDrawerOpen(false);
+                      return next;
+                    });
+                  }}
+                  aria-expanded={audioClipSheetOpen}
+                  aria-pressed={appSettings.audioOnlyMode || audioClip.hasClip}
+                  data-tip={audioClip.hasClip ? 'Audio Clip' : 'Add Audio'}
+                  title="Audio-Only mode & upload local audio clip"
+                  aria-label="Audio-only mode and audio clip"
+                  className={`vx-tip vx-tip-below min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition ${
+                    audioClipSheetOpen || appSettings.audioOnlyMode || audioClip.hasClip
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                  }`}
+                >
+                  <AudioWaveform className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={lockPlayerControls}
+                  data-tip="Lock Controls"
+                  title="Lock player controls against accidental taps"
+                  aria-label="Lock player controls"
+                  className="vx-tip vx-tip-below min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowStatsOverlay((prev) => !prev)}
                   aria-pressed={showStatsOverlay}
                   data-tip="Stats"
@@ -5158,14 +5614,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 >
                   <Activity className="w-3.5 h-3.5" />
                 </button>
-              </div>
-            )}
             </div>
           )}
+          </div>
 
-          {/* Audio-Only Listening Deck Overlay (keeps embed/video mounted underneath for continuous audio) */}
+          {/* Audio-Only Listening Deck Overlay (reactive CyberCore visualizer with clip support) */}
           {appSettings.audioOnlyMode && (
-            <AudioOnlyDeck
+            <CyberAudioVisualizerDeck
               title={videoDetails?.title || sourceLabel}
               channelName={videoDetails?.channelName || ''}
               thumbnailUrl={videoDetails?.thumbnailUrl}
@@ -5175,12 +5630,57 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               speed={speed}
               monoAudio={appSettings.monoAudioEnabled}
               loudnessNormalized={appSettings.loudnessNormalizeEnabled}
+              hasCustomClip={audioClip.hasClip}
+              customClipName={audioClip.clip.fileName}
+              customClipMode={audioClip.clip.mode}
+              analyserRef={audioClip.analyserRef}
               onTogglePlay={() => void togglePlay()}
+              onOpenAudioSheet={() => {
+                setChaptersDrawerOpen(false);
+                setAudioClipSheetOpen(true);
+              }}
               onSwitchToVideo={() =>
                 onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: false }))
               }
             />
           )}
+
+          {/* Fullscreen-compatible Audio-Only & Local Audio Clip Control Sheet */}
+          <AudioClipSheet
+            open={audioClipSheetOpen}
+            audioOnlyMode={appSettings.audioOnlyMode}
+            clip={audioClip.clip}
+            onClose={() => setAudioClipSheetOpen(false)}
+            onToggleAudioOnly={(enabled) =>
+              onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: enabled }))
+            }
+            onUploadFile={(file) => audioClip.loadAudioFile(file)}
+            onChangeMode={audioClip.setClipMode}
+            onChangeVolume={audioClip.setClipVolume}
+            onChangeOffset={audioClip.setClipOffset}
+            onToggleLoop={audioClip.setClipLoop}
+            onClearClip={audioClip.clearAudioClip}
+            onDismissError={audioClip.dismissClipError}
+          />
+
+          {/* Right-Edge Slide-Over Video Chapters Drawer (windowed & fullscreen) */}
+          <ChaptersDrawer
+            open={chaptersDrawerOpen}
+            chapters={visibleChapters}
+            isLoading={chaptersLoading}
+            hasHiddenAutoChapters={hasHiddenAutoChapters}
+            allowAutoGenerated={appSettings.allowAutoGeneratedChapters}
+            currentTime={currentTime}
+            isFullscreen={isFullscreen}
+            onClose={() => setChaptersDrawerOpen(false)}
+            onSelectChapter={(startSec) => handleSeek(startSec)}
+            onEnableAutoGenerated={() =>
+              onUpdateAppSettings((prev) => ({
+                ...prev,
+                allowAutoGeneratedChapters: true,
+              }))
+            }
+          />
 
           {/* YouTube End-Screen Annotations Overlay */}
           {sourceType === 'youtube' &&
@@ -5247,23 +5747,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             />
           )}
 
-          {/* Bottom Auto-Hiding In-Video Overlay Control Bar */}
-          {!hasEnded && (
-            <div
-              onMouseEnter={() => {
-                setHudInteracting(true);
-                revealControls();
-              }}
-              onMouseLeave={() => setHudInteracting(false)}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-hidden={!effectiveControlsVisible}
-              className={`vx-hud-bottom-scrim absolute inset-x-0 bottom-0 px-2.5 sm:px-3.5 pt-8 pb-2 z-30 transition-all duration-200 ${
-                effectiveControlsVisible
-                  ? 'opacity-100 translate-y-0 pointer-events-auto'
-                  : 'opacity-0 translate-y-3 pointer-events-none'
-              }`}
-            >
+          {/* Bottom In-Video Overlay Control Bar (stays persistently visible when video ends) */}
+          <div
+            onMouseEnter={() => {
+              setHudInteracting(true);
+              revealControls();
+            }}
+            onMouseLeave={() => setHudInteracting(false)}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-hidden={!effectiveControlsVisible}
+            className={`vx-hud-bottom-scrim absolute inset-x-0 bottom-0 px-2.5 sm:px-3.5 pt-8 pb-2 z-30 transition-all duration-200 ${
+              effectiveControlsVisible
+                ? 'opacity-100 translate-y-0 pointer-events-auto'
+                : 'opacity-0 translate-y-3 pointer-events-none'
+            }`}
+          >
               {/* Scrubber Bar elevated cleanly above button hover tooltips */}
               {scrubberCanSeek && (
                 <div
@@ -5296,8 +5795,43 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       duration={duration}
                       activeQualityLabel={activeQualityLabel}
                       sponsorSegments={adBlockConfig.sponsorBlockEnabled ? sponsorSegments : []}
-                      chapters={chapters}
+                      chapters={visibleChapters}
                     />
+                  )}
+
+                  {/* Floating accumulating skip delta badge anchored above the playback thumb square */}
+                  {skipIndicator && (
+                    <div
+                      key={skipIndicator.nonce}
+                      role="status"
+                      aria-live="polite"
+                      style={{ left: `${Math.max(4, Math.min(96, scrubberFillPct))}%` }}
+                      className={`pointer-events-none absolute -top-9 -translate-x-1/2 z-30 flex flex-col items-center select-none ${
+                        skipIndicator.direction === 'forward'
+                          ? 'text-[#00F0FF]'
+                          : 'text-[#FF6B9A]'
+                      }`}
+                    >
+                      <span
+                        className={`px-2 py-0.5 bg-[#07080D]/95 border rounded-[2px_6px_2px_6px] font-mono-tabular text-xs font-extrabold tracking-wide whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.72)] ${
+                          skipIndicator.direction === 'forward'
+                            ? 'border-[#00F0FF] vx-glow-cyan'
+                            : 'border-[#FF2A6D] vx-glow-magenta'
+                        }`}
+                      >
+                        {skipIndicator.deltaSec > 0
+                          ? `+${skipIndicator.deltaSec}`
+                          : `${skipIndicator.deltaSec}`}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 -mt-1 rotate-45 bg-[#07080D]/95 border-r border-b ${
+                          skipIndicator.direction === 'forward'
+                            ? 'border-[#00F0FF]'
+                            : 'border-[#FF2A6D]'
+                        }`}
+                      />
+                    </div>
                   )}
 
                   {/* Compact DVR hover time label when scrubbing a livestream */}
@@ -5343,9 +5877,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   </div>
 
                   {!isLiveStream &&
-                    chapters.length > 1 &&
+                    visibleChapters.length > 1 &&
                     duration > 0 &&
-                    chapters.slice(1).map((ch) => {
+                    visibleChapters.slice(1).map((ch) => {
                       const pct = Math.max(0, Math.min(100, (ch.startSec / duration) * 100));
                       return (
                         <div
@@ -5435,13 +5969,43 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   {sourceType !== 'twitch' && (
                     <button
                       type="button"
-                      onClick={togglePlay}
-                      data-tip={isPlaying ? 'Pause' : 'Play'}
-                      title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-                      aria-label={isPlaying ? 'Pause playback' : 'Start playback'}
+                      onClick={() =>
+                        runGuardedAction(
+                          hasEnded ? 'replay' : 'play-toggle',
+                          () => {
+                            if (hasEnded) {
+                              handleReplayVideo();
+                            } else {
+                              void togglePlay();
+                            }
+                          },
+                          220
+                        )
+                      }
+                      data-tip={hasEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+                      title={
+                        hasEnded
+                          ? 'Replay from start (Space)'
+                          : isPlaying
+                            ? 'Pause (Space)'
+                            : 'Play (Space)'
+                      }
+                      aria-label={
+                        hasEnded
+                          ? 'Replay video from start'
+                          : isPlaying
+                            ? 'Pause playback'
+                            : 'Start playback'
+                      }
                       className="vx-tip vx-tip-start min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#00F0FF] text-[#07080D] hover:opacity-90 active:scale-95 transition shrink-0"
                     >
-                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      {hasEnded ? (
+                        <RotateCcw className="w-4 h-4" />
+                      ) : isPlaying ? (
+                        <Pause className="w-4 h-4" />
+                      ) : (
+                        <Play className="w-4 h-4" />
+                      )}
                     </button>
                   )}
 
@@ -5449,11 +6013,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     <>
                       <button
                         type="button"
-                        onClick={() => {
-                          const minPos =
-                            isLiveStream && dvrRange.isSeekable ? dvrRange.start : 0;
-                          handleSeek(Math.max(minPos, currentTime - appSettings.skipStepSeconds));
-                        }}
+                        onClick={() =>
+                          runGuardedAction('skip-back', () => triggerSkipWithIndicator('back'), 180)
+                        }
                         disabled={
                           isLiveStream &&
                           dvrRange.isSeekable &&
@@ -5474,14 +6036,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => {
-                          const target = clampSeekTarget(
-                            currentTime + appSettings.skipStepSeconds,
-                            dvrRange,
-                            duration
-                          );
-                          handleSeek(target);
-                        }}
+                        onClick={() =>
+                          runGuardedAction(
+                            'skip-forward',
+                            () => triggerSkipWithIndicator('forward'),
+                            180
+                          )
+                        }
                         disabled={isLiveStream && dvrRange.atLiveEdge}
                         data-tip={
                           isLiveStream && dvrRange.atLiveEdge
@@ -5523,7 +6084,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
                   <button
                     type="button"
-                    onClick={toggleMute}
+                    onClick={() => runGuardedAction('mute-toggle', toggleMute, 200)}
                     data-tip={isMuted ? 'Unmute' : 'Mute'}
                     title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
                     aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
@@ -5597,12 +6158,40 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   )}
                 </div>
 
-                {/* Right cluster: Loop, Screenshot, PiP, Chat, Unified Settings, Fullscreen */}
+                {/* Right cluster: Chapters, Loop, Screenshot, PiP, Chat, Unified Settings, Fullscreen */}
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runGuardedAction(
+                        'chapters-toggle',
+                        () => {
+                          setChaptersDrawerOpen((prev) => {
+                            const next = !prev;
+                            if (next) setAudioClipSheetOpen(false);
+                            return next;
+                          });
+                        },
+                        220
+                      )
+                    }
+                    aria-expanded={chaptersDrawerOpen}
+                    aria-label={chaptersDrawerOpen ? 'Close chapters' : 'Open chapters'}
+                    data-tip="Chapters"
+                    title="Open video chapters"
+                    className={`vx-tip min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border transition ${
+                      chaptersDrawerOpen
+                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                        : 'bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                    }`}
+                  >
+                    <ListTree className="w-4 h-4" />
+                  </button>
+
                   {sourceType !== 'twitch' && (
                     <button
                       type="button"
-                      onClick={toggleSectionLoop}
+                      onClick={() => runGuardedAction('loop-toggle', toggleSectionLoop, 220)}
                       aria-pressed={loopEnabled}
                       data-tip={loopEnabled ? 'Loop On' : 'Loop'}
                       title={loopEnabled ? 'Disable A–B Loop' : 'Enable A–B Loop'}
@@ -5619,7 +6208,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
                   <button
                     type="button"
-                    onClick={handleTakeScreenshot}
+                    onClick={() =>
+                      runGuardedAction('screenshot', () => void handleTakeScreenshot(), 400)
+                    }
                     data-tip="Screenshot"
                     title="Capture Video Screenshot"
                     aria-label="Screenshot frame"
@@ -5630,7 +6221,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
                   <button
                     type="button"
-                    onClick={togglePictureInPicture}
+                    onClick={() =>
+                      runGuardedAction('pip-toggle', () => void togglePictureInPicture(), 300)
+                    }
                     aria-pressed={isPipActive}
                     data-tip="PiP"
                     title={isPipActive ? 'Exit Picture-in-Picture' : 'Picture-in-Picture'}
@@ -5724,17 +6317,45 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       setCustomShaderEnabled(enabled);
                     }}
                     isEmbedSource={isEmbedSource}
+                    isFullscreen={isFullscreen}
                   />
 
                   <button
                     type="button"
-                    onClick={() => void toggleFullscreen()}
-                    data-tip={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                    title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
-                    aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                    className="vx-tip vx-tip-end min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition"
+                    onClick={() => runGuardedAction('fullscreen-toggle', () => void toggleFullscreen(), 220)}
+                    data-tip={
+                      exitFullscreenArmed
+                        ? 'Click again to exit'
+                        : isFullscreen
+                          ? 'Exit Fullscreen'
+                          : 'Fullscreen'
+                    }
+                    title={
+                      exitFullscreenArmed
+                        ? 'Click again to confirm exiting fullscreen'
+                        : isFullscreen
+                          ? 'Exit Fullscreen (F)'
+                          : 'Fullscreen (F)'
+                    }
+                    aria-label={
+                      exitFullscreenArmed
+                        ? 'Click again to exit fullscreen'
+                        : isFullscreen
+                          ? 'Exit fullscreen'
+                          : 'Enter fullscreen'
+                    }
+                    className={`vx-tip vx-tip-end min-h-[38px] flex items-center justify-center gap-1.5 rounded-lg border transition ${
+                      exitFullscreenArmed
+                        ? 'px-2.5 bg-[#FF2A6D] border-[#FF2A6D] text-white'
+                        : 'min-w-[38px] bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                    }`}
                   >
-                    {isFullscreen ? (
+                    {exitFullscreenArmed ? (
+                      <>
+                        <Minimize className="w-4 h-4 shrink-0" />
+                        <span className="text-[11px] font-bold whitespace-nowrap">Exit?</span>
+                      </>
+                    ) : isFullscreen ? (
                       <Minimize className="w-4 h-4 text-[#00F0FF]" />
                     ) : (
                       <Maximize className="w-4 h-4" />
@@ -5742,8 +6363,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+          </div>
         </div>
         </div>
 
@@ -6044,8 +6664,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           error={videoDetailsError}
           engagement={sourceType === 'youtube' ? ytEngagement : null}
           fallbackTitle={sourceLabel}
+          originalUrl={originalVideoUrl}
           duration={duration}
-          chapters={chapters}
+          chapters={visibleChapters}
           onSeek={handleSeek}
         />
 
@@ -6523,10 +7144,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSpeed(1)}
+              onClick={() => setSpeed(resolvedDefaultSpeed)}
               className="vx-btn-dashed vx-chamfer-sm min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
             >
-              Reset 1.00x
+              Reset {resolvedDefaultSpeed.toFixed(2)}x
             </button>
           </div>
         </div>
@@ -6749,9 +7370,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
         {appSettings.showChaptersPanel && (
           <VideoChaptersPanel
-            chapters={chapters}
+            chapters={visibleChapters}
             isLoading={chaptersLoading}
-            isAutoGenerated={chaptersAutoGenerated}
+            isAutoGenerated={visibleChaptersAutoGenerated}
             currentTime={currentTime}
             duration={duration}
             panelHeight={appSettings.chaptersPanelHeight}

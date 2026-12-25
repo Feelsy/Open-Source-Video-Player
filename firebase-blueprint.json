@@ -59,9 +59,70 @@
           "type": "string",
           "maxLength": 128,
           "description": "UID or email of the actor who last modified role or status."
+        },
+        "avatarPresetId": {
+          "type": "string",
+          "enum": ["none", "cyan-orbit", "violet-pulse", "emerald-grid", "amber-flare", "rose-prism", "slate-mono"],
+          "description": "Optional user-selected preset avatar style."
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^$|^#[0-9a-fA-F]{6}$",
+          "description": "Optional custom hex accent color override."
+        },
+        "defaultSpeed": {
+          "type": "number",
+          "description": "Optional user default playback speed (0.25 to 20)."
         }
       },
       "required": ["uid", "email", "displayName", "role", "status", "createdAt", "lastSeenAt", "updatedBy"]
+    },
+    "UserSyncDocument": {
+      "title": "UserSyncDocument",
+      "description": "Per-user cloud-synced document storing preferences, presets, queue, or watch history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["preferences", "presets", "queue", "history"],
+          "description": "Sync document kind matching document ID."
+        },
+        "version": {
+          "type": "number",
+          "description": "Schema version (1)."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Sanitized VeloxAppSettings map (preferences doc only)."
+        },
+        "themeId": {
+          "type": "string",
+          "enum": ["cyber-dark", "eye-care-dark", "amoled-oled", "warm-amber", "forest-night"],
+          "description": "Active Velox theme preset (preferences doc only)."
+        },
+        "eyeComfortDim": {
+          "type": "boolean",
+          "description": "Eye-comfort dimmer toggle (preferences doc only)."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of presets, queue items, or watch history entries."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "kind", "version", "updatedAt"]
     },
     "RoleInvite": {
       "title": "RoleInvite",
@@ -250,7 +311,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User account profiles, RBAC role assignments, and active/suspended status."
+      "description": "User account profiles, customization, RBAC role assignments, and active/suspended status."
+    },
+    "/users/{userId}/sync/{docId}": {
+      "schema": { "$ref": "#/entities/UserSyncDocument" },
+      "description": "Private per-user cloud sync documents for preferences, speed presets, watch queue, and watch history."
     },
     "/roleInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/RoleInvite" },

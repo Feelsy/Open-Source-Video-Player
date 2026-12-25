@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Columns2, Gauge, Globe, History, Layers, Settings, ShieldCheck } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, Columns2, Gauge, Globe, History, Layers, MoreHorizontal, Settings, ShieldCheck, X } from 'lucide-react';
 import {
   AppTab,
+  CloudSyncStatus,
   InjectorConfig,
   OfflineVideoRecord,
+  QueueItem,
   SiteRule,
   SpeedPreset,
+  UserCustomization,
   VeloxAppSettings,
   VeloxThemeId,
   WatchHistoryEntry,
@@ -14,7 +17,25 @@ import {
   APP_WATCH_HISTORY_RECORDING_KEY,
   APP_WATCH_HISTORY_STORAGE_KEY,
 } from './utils/appWatchHistory';
-import { loadVeloxSettings, saveVeloxSettings } from './utils/appSettings';
+import { DEFAULT_VELOX_SETTINGS, loadVeloxSettings, saveVeloxSettings } from './utils/appSettings';
+import {
+  applyUserAccentColor,
+  loadLocalUserCustomization,
+  sanitizeAvatarPreset,
+  sanitizeDefaultSpeed,
+  sanitizeHexColor,
+  saveLocalUserCustomization,
+} from './utils/userCustomization';
+import {
+  fetchUserSyncSnapshot,
+  mergeHistoryLists,
+  mergeQueueLists,
+  saveUserCustomizationProfile,
+  saveUserHistoryDoc,
+  saveUserPreferencesDoc,
+  saveUserPresetsDoc,
+  saveUserQueueDoc,
+} from './utils/userCloudSync';
 import {
   OFFLINE_QUEUE_STORAGE_KEY,
   clearAllOfflineVideos,
@@ -38,17 +59,43 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { OfflineBanner } from './components/OfflineBanner';
 import { SpeedLab } from './components/SpeedLab';
-import { AppWatchHistoryPanel } from './components/AppWatchHistoryPanel';
-import { CrossBrowserBridge } from './components/CrossBrowserBridge';
-import { MultiVideoSyncView } from './components/MultiVideoSyncView';
-import { SettingsView } from './components/SettingsView';
-import { SiteRulesView } from './components/SiteRulesView';
-import { SetupGuideView } from './components/SetupGuideView';
 import { ActionableErrorBanner, TabErrorBoundary } from './components/StateViews';
-import { AccountCloudCard } from './components/AccountCloudCard';
-import { AdminPanelView } from './components/AdminPanelView';
+import { TabContentSkeleton } from './components/CyberSkeletons';
+import { AccountAvatar, AccountCloudCard } from './components/AccountCloudCard';
+import { AdminAccessGate } from './components/admin/AdminAccessGate';
+
+// Lazy-load secondary workspace views to keep initial boot lean and fast
+const AppWatchHistoryPanel = lazy(() =>
+  import('./components/AppWatchHistoryPanel').then((m) => ({ default: m.AppWatchHistoryPanel }))
+);
+const CrossBrowserBridge = lazy(() =>
+  import('./components/CrossBrowserBridge').then((m) => ({ default: m.CrossBrowserBridge }))
+);
+const MultiVideoSyncView = lazy(() =>
+  import('./components/MultiVideoSyncView').then((m) => ({ default: m.MultiVideoSyncView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const SiteRulesView = lazy(() =>
+  import('./components/SiteRulesView').then((m) => ({ default: m.SiteRulesView }))
+);
+const SetupGuideView = lazy(() =>
+  import('./components/SetupGuideView').then((m) => ({ default: m.SetupGuideView }))
+);
+const AdminPanelView = lazy(() =>
+  import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
+);
 import { useVeloxAdminAuth } from './hooks/useVeloxAdminAuth';
 import { isStaffRole } from './utils/adminService';
+import {
+  formatFriendlyFirestoreError,
+  reauthenticateWithVeloxGoogle,
+} from './utils/firebaseClient';
+import { isEditableEventTarget } from './utils/keyboardShortcuts';
+
+const ADMIN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const ADMIN_IDLE_WARN_SEC = 60;
 
 const DEFAULT_PRESETS: SpeedPreset[] = [
   { id: 'p-1', label: '1.0x', speed: 1 },
@@ -185,7 +232,23 @@ function loadStored<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>('studio');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    try {
+      return window.location.hash.toLowerCase() === '#admin' ? 'admin' : 'studio';
+    } catch {
+      return 'studio';
+    }
+  });
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen]);
   const [presets, setPresets] = useState<SpeedPreset[]>(() =>
     loadValidatedStorage('velox_presets', SpeedPresetsArraySchema, DEFAULT_PRESETS)
   );
@@ -282,25 +345,423 @@ export default function App() {
   }, [themeId, eyeComfortDim]);
 
   const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
+  const [userCustomization, setUserCustomization] = useState<UserCustomization>(() =>
+    loadLocalUserCustomization()
+  );
+  const [syncedQueueSnapshot, setSyncedQueueSnapshot] = useState<QueueItem[] | null>(null);
+  const [cloudQueuePayload, setCloudQueuePayload] = useState<{
+    items: QueueItem[];
+    nonce: number;
+  } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('signed-out');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const suppressSyncRef = useRef<boolean>(false);
+  const latestLocalStateRef = useRef({
+    appSettings,
+    themeId,
+    eyeComfortDim,
+    presets,
+    appHistory,
+    syncedQueueSnapshot,
+  });
+  latestLocalStateRef.current = {
+    appSettings,
+    themeId,
+    eyeComfortDim,
+    presets,
+    appHistory,
+    syncedQueueSnapshot,
+  };
+
+  useEffect(() => {
+    applyUserAccentColor(userCustomization.accentColor);
+    saveLocalUserCustomization(userCustomization);
+  }, [userCustomization]);
+
   const {
     authReady,
     user: adminUser,
     profile: adminProfile,
+    setProfile: setAdminProfile,
     effectiveRole,
     hasAdminAccess,
     authError,
+    setAuthError,
     signingIn,
     globalConfig,
     setGlobalConfig,
     signIn: handleVeloxSignIn,
+    signUpWithEmail: handleVeloxSignUpEmail,
+    signInWithEmail: handleVeloxSignInEmail,
+    resetPassword: handleVeloxResetPassword,
+    resendVerification: handleVeloxResendVerification,
+    checkVerification: handleVeloxCheckVerification,
     signOut: handleVeloxSignOut,
   } = useVeloxAdminAuth();
 
+  // Pull profile customization whenever signed-in profile loads from Firestore
   useEffect(() => {
-    if (authReady && activeTab === 'admin' && !hasAdminAccess) {
-      setActiveTab('studio');
+    if (!adminProfile) return;
+    setUserCustomization((prev) => ({
+      displayName: adminProfile.displayName || prev.displayName,
+      photoURL: adminProfile.photoURL ?? prev.photoURL ?? '',
+      avatarPresetId: sanitizeAvatarPreset(adminProfile.avatarPresetId ?? prev.avatarPresetId),
+      accentColor: sanitizeHexColor(adminProfile.accentColor ?? prev.accentColor),
+      defaultSpeed: sanitizeDefaultSpeed(adminProfile.defaultSpeed ?? prev.defaultSpeed),
+    }));
+  }, [adminProfile]);
+
+  const hydrateAndMergeCloudData = useCallback(async (uid: string) => {
+    setSyncStatus('loading');
+    try {
+      const snap = await fetchUserSyncSnapshot(uid);
+      const local = latestLocalStateRef.current;
+      suppressSyncRef.current = true;
+
+      if (snap.preferences) {
+        setAppSettings((prev) => ({
+          ...DEFAULT_VELOX_SETTINGS,
+          ...prev,
+          ...snap.preferences?.settings,
+        }));
+        setThemeId(snap.preferences.themeId);
+        setEyeComfortDim(snap.preferences.eyeComfortDim);
+      } else {
+        await saveUserPreferencesDoc(uid, local.appSettings, local.themeId, local.eyeComfortDim);
+      }
+
+      if (snap.presets && snap.presets.items.length > 0) {
+        setPresets(snap.presets.items);
+      } else {
+        await saveUserPresetsDoc(uid, local.presets);
+      }
+
+      if (snap.history) {
+        const mergedHistory = mergeHistoryLists(local.appHistory, snap.history.items);
+        setAppHistory(mergedHistory);
+        if (mergedHistory.length !== snap.history.items.length) {
+          await saveUserHistoryDoc(uid, mergedHistory);
+        }
+      } else if (local.appHistory.length > 0) {
+        await saveUserHistoryDoc(uid, local.appHistory);
+      }
+
+      const localQueue = local.syncedQueueSnapshot || [];
+      if (snap.queue) {
+        const mergedQueue = mergeQueueLists(localQueue, snap.queue.items);
+        setSyncedQueueSnapshot(mergedQueue);
+        setCloudQueuePayload({ items: mergedQueue, nonce: Date.now() });
+        if (mergedQueue.length !== snap.queue.items.length) {
+          await saveUserQueueDoc(uid, mergedQueue);
+        }
+      } else if (localQueue.length > 0) {
+        await saveUserQueueDoc(uid, localQueue);
+      }
+
+      cloudHydratedUidRef.current = uid;
+      setSyncStatus('synced');
+      setLastSyncedAt(Date.now());
+      window.setTimeout(() => {
+        suppressSyncRef.current = false;
+      }, 300);
+    } catch {
+      suppressSyncRef.current = false;
+      setSyncStatus('error');
     }
-  }, [authReady, activeTab, hasAdminAccess]);
+  }, []);
+
+  // Trigger initial cloud sync once a verified user signs in
+  useEffect(() => {
+    if (!adminUser) {
+      cloudHydratedUidRef.current = null;
+      setSyncStatus('signed-out');
+      setLastSyncedAt(null);
+      return;
+    }
+    if (!adminUser.emailVerified) {
+      cloudHydratedUidRef.current = null;
+      setSyncStatus('unverified');
+      return;
+    }
+    if (cloudHydratedUidRef.current === adminUser.uid) return;
+    void hydrateAndMergeCloudData(adminUser.uid);
+  }, [adminUser, hydrateAndMergeCloudData]);
+
+  // Debounced outbound sync: preferences (settings + theme + eye comfort)
+  useEffect(() => {
+    if (
+      !adminUser ||
+      !adminUser.emailVerified ||
+      cloudHydratedUidRef.current !== adminUser.uid ||
+      suppressSyncRef.current
+    ) {
+      return;
+    }
+    const uid = adminUser.uid;
+    const timer = window.setTimeout(async () => {
+      setSyncStatus('syncing');
+      try {
+        await saveUserPreferencesDoc(uid, appSettings, themeId, eyeComfortDim);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } catch {
+        setSyncStatus('error');
+      }
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [adminUser, appSettings, themeId, eyeComfortDim]);
+
+  // Debounced outbound sync: speed presets
+  useEffect(() => {
+    if (
+      !adminUser ||
+      !adminUser.emailVerified ||
+      cloudHydratedUidRef.current !== adminUser.uid ||
+      suppressSyncRef.current
+    ) {
+      return;
+    }
+    const uid = adminUser.uid;
+    const timer = window.setTimeout(async () => {
+      setSyncStatus('syncing');
+      try {
+        await saveUserPresetsDoc(uid, presets);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } catch {
+        setSyncStatus('error');
+      }
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [adminUser, presets]);
+
+  // Debounced outbound sync: watch history
+  useEffect(() => {
+    if (
+      !adminUser ||
+      !adminUser.emailVerified ||
+      cloudHydratedUidRef.current !== adminUser.uid ||
+      suppressSyncRef.current
+    ) {
+      return;
+    }
+    const uid = adminUser.uid;
+    const timer = window.setTimeout(async () => {
+      setSyncStatus('syncing');
+      try {
+        await saveUserHistoryDoc(uid, appHistory);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } catch {
+        setSyncStatus('error');
+      }
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [adminUser, appHistory]);
+
+  // Debounced outbound sync: watch queue
+  useEffect(() => {
+    if (
+      !syncedQueueSnapshot ||
+      !adminUser ||
+      !adminUser.emailVerified ||
+      cloudHydratedUidRef.current !== adminUser.uid ||
+      suppressSyncRef.current
+    ) {
+      return;
+    }
+    const uid = adminUser.uid;
+    const timer = window.setTimeout(async () => {
+      setSyncStatus('syncing');
+      try {
+        await saveUserQueueDoc(uid, syncedQueueSnapshot);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } catch {
+        setSyncStatus('error');
+      }
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [adminUser, syncedQueueSnapshot]);
+
+  const handleSaveUserCustomization = useCallback(
+    async (next: UserCustomization) => {
+      setUserCustomization(next);
+      if (adminUser && adminUser.emailVerified) {
+        const saved = await saveUserCustomizationProfile(adminUser.uid, next);
+        setUserCustomization(saved);
+        setAdminProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: saved.displayName,
+                photoURL: saved.photoURL || undefined,
+                avatarPresetId: saved.avatarPresetId,
+                accentColor: saved.accentColor,
+                defaultSpeed: saved.defaultSpeed,
+              }
+            : prev
+        );
+      }
+    },
+    [adminUser, setAdminProfile]
+  );
+
+  const handleSyncNow = useCallback(async () => {
+    if (!adminUser || !adminUser.emailVerified) return;
+    await hydrateAndMergeCloudData(adminUser.uid);
+  }, [adminUser, hydrateAndMergeCloudData]);
+
+  const handleQueueSnapshotFromPlayer = useCallback((items: QueueItem[]) => {
+    setSyncedQueueSnapshot(items);
+  }, []);
+
+  const [adminLocked, setAdminLocked] = useState(false);
+  const [adminLockReason, setAdminLockReason] = useState('');
+  const [adminUnlockBusy, setAdminUnlockBusy] = useState(false);
+  const [adminGateError, setAdminGateError] = useState('');
+  const [lastReauthAt, setLastReauthAt] = useState<number | null>(null);
+  const adminLastActiveAtRef = useRef<number>(Date.now());
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
+
+  // Keep #admin URL hash synced cleanly with active tab
+  useEffect(() => {
+    const handleHashChange = () => {
+      if (window.location.hash.toLowerCase() === '#admin') {
+        setActiveTab('admin');
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const currentHash = window.location.hash.toLowerCase();
+      if (activeTab === 'admin' && currentHash !== '#admin') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#admin`);
+      } else if (activeTab !== 'admin' && currentHash === '#admin') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+  }, [activeTab]);
+
+  // Global quick access shortcut: Ctrl+Shift+A (or Cmd+Shift+A on macOS)
+  useEffect(() => {
+    const handleAdminHotkey = (e: KeyboardEvent) => {
+      if (isEditableEventTarget(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setAdminGateError('');
+        setActiveTab('admin');
+      }
+    };
+    window.addEventListener('keydown', handleAdminHotkey);
+    return () => window.removeEventListener('keydown', handleAdminHotkey);
+  }, []);
+
+  // Reset in-memory lock & re-auth state when signing out
+  useEffect(() => {
+    if (!adminUser) {
+      setAdminLocked(false);
+      setAdminLockReason('');
+      setLastReauthAt(null);
+      setIdleSecondsLeft(null);
+    }
+  }, [adminUser]);
+
+  const handleLockAdminNow = useCallback((reason = 'Admin workspace locked manually.') => {
+    setAdminLocked(true);
+    setAdminLockReason(reason);
+    setLastReauthAt(null);
+    setIdleSecondsLeft(null);
+    setAdminGateError('');
+  }, []);
+
+  const handleStayActiveAdmin = useCallback(() => {
+    adminLastActiveAtRef.current = Date.now();
+    setIdleSecondsLeft(null);
+  }, []);
+
+  const handleUnlockAdmin = useCallback(async () => {
+    setAdminUnlockBusy(true);
+    setAdminGateError('');
+    try {
+      await reauthenticateWithVeloxGoogle();
+      const now = Date.now();
+      setLastReauthAt(now);
+      adminLastActiveAtRef.current = now;
+      setAdminLocked(false);
+      setAdminLockReason('');
+      setIdleSecondsLeft(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
+        setAdminGateError(
+          formatFriendlyFirestoreError(err, 'Google re-verification failed. Try again.')
+        );
+      }
+    } finally {
+      setAdminUnlockBusy(false);
+    }
+  }, []);
+
+  const handleSwitchAdminAccount = useCallback(async () => {
+    setAdminGateError('');
+    try {
+      await handleVeloxSignOut();
+      await handleVeloxSignIn();
+    } catch (err) {
+      setAdminGateError(
+        formatFriendlyFirestoreError(err, 'Unable to switch Google accounts right now.')
+      );
+    }
+  }, [handleVeloxSignOut, handleVeloxSignIn]);
+
+  // Inactivity auto-lock while viewing unlocked Admin Access Panel
+  useEffect(() => {
+    if (activeTab !== 'admin' || !hasAdminAccess || !adminUser || adminLocked) {
+      setIdleSecondsLeft(null);
+      return;
+    }
+    adminLastActiveAtRef.current = Date.now();
+    const bumpActivity = () => {
+      adminLastActiveAtRef.current = Date.now();
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'wheel',
+      'touchstart',
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, bumpActivity, { passive: true });
+    }
+    return () => {
+      for (const evt of events) {
+        window.removeEventListener(evt, bumpActivity);
+      }
+    };
+  }, [activeTab, hasAdminAccess, adminUser, adminLocked]);
+
+  useEffect(() => {
+    if (activeTab !== 'admin' || !hasAdminAccess || !adminUser || adminLocked) return;
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - adminLastActiveAtRef.current;
+      const remainingSec = Math.max(0, Math.ceil((ADMIN_IDLE_TIMEOUT_MS - elapsed) / 1000));
+      if (remainingSec <= 0) {
+        handleLockAdminNow('Admin session auto-locked after 10 minutes of inactivity.');
+      } else if (remainingSec <= ADMIN_IDLE_WARN_SEC) {
+        setIdleSecondsLeft(remainingSec);
+      } else {
+        setIdleSecondsLeft(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, hasAdminAccess, adminUser, adminLocked, handleLockAdminNow]);
   const [autoNext, setAutoNext] = useState<boolean>(() => {
     try {
       const unified = localStorage.getItem('velox_auto_next');
@@ -553,25 +1014,25 @@ export default function App() {
       : []),
     {
       id: 'history',
-      label: appHistory.length > 0 ? `History (${appHistory.length})` : 'Watch History',
+      label: appHistory.length > 0 ? `History (${appHistory.length})` : 'History',
       mobileLabel: 'History',
       icon: <History className="w-5 h-5" />,
     },
     {
       id: 'bridge',
-      label: 'Cross-Browser',
+      label: 'Bridge',
       mobileLabel: 'Bridge',
       icon: <Layers className="w-5 h-5" />,
     },
     {
       id: 'sites',
-      label: 'Site Rules',
+      label: 'Sites',
       mobileLabel: 'Sites',
       icon: <Globe className="w-5 h-5" />,
     },
     {
       id: 'guide',
-      label: 'Setup Guide',
+      label: 'Guide',
       mobileLabel: 'Guide',
       icon: <BookOpen className="w-5 h-5" />,
     },
@@ -593,25 +1054,25 @@ export default function App() {
       : []),
   ];
 
-  const mobileNavGridClass =
-    navItems.length >= 8
-      ? 'grid-cols-8'
-      : navItems.length === 7
-        ? 'grid-cols-7'
-        : 'grid-cols-6';
+  const mobilePrimaryIds: AppTab[] = ['studio', 'history', 'sites', 'settings'];
+  const mobilePrimaryItems = mobilePrimaryIds
+    .map((id) => navItems.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const mobileOverflowItems = navItems.filter((item) => !mobilePrimaryIds.includes(item.id));
+  const isOverflowTabActive = mobileOverflowItems.some((item) => item.id === activeTab);
 
   return (
     <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
-      {/* Top Bar: Strictly 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 h-11 md:h-16 bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45]">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+      {/* Top Bar: Strictly 3 balanced zones */}
+      <header className="vx-header-glass sticky top-0 z-30 h-12 md:h-16 bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45]">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#studio"
             onClick={(e) => {
               e.preventDefault();
               setActiveTab('studio');
             }}
-            className="inline-flex items-center gap-2 font-display text-xl font-bold tracking-[0.14em] uppercase whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 font-display text-lg md:text-xl font-bold tracking-[0.14em] uppercase whitespace-nowrap shrink-0"
           >
             <span aria-hidden="true" className="vx-glow-magenta text-base font-bold tracking-tighter">
               //
@@ -619,7 +1080,10 @@ export default function App() {
             <span className="vx-glow-cyan">Velox</span>
           </a>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-3.5 lg:gap-5">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-2.5 lg:gap-5 overflow-x-auto"
+          >
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -627,7 +1091,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`min-h-[44px] px-1.5 font-display text-xs font-semibold uppercase tracking-[0.1em] transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  className={`min-h-[44px] px-1.5 font-display text-xs font-semibold uppercase tracking-[0.09em] transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     isActive
                       ? 'vx-nav-active text-[#00F0FF] border-[#00F0FF]'
                       : 'text-[#8A9BB8] border-transparent hover:text-[#E6F1FF]'
@@ -646,6 +1110,21 @@ export default function App() {
               onSelectTheme={setThemeId}
               onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
             />
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              title={adminUser ? `Account: ${userCustomization.displayName || adminUser.email}` : 'Sign in or create account'}
+              aria-label={adminUser ? 'Open account settings' : 'Sign in or create account'}
+              className="min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center border border-[#23304C] bg-[#0D111C] hover:border-[#00F0FF]/60 transition overflow-hidden"
+            >
+              <AccountAvatar
+                displayName={userCustomization.displayName || adminUser?.displayName || adminUser?.email || 'V'}
+                photoURL={userCustomization.photoURL || adminUser?.photoURL || ''}
+                avatarPresetId={userCustomization.avatarPresetId}
+                sizeClass="w-8 h-8"
+                textClass="text-[11px]"
+              />
+            </button>
             <PWAInstallButton />
           </div>
         </div>
@@ -720,177 +1199,332 @@ export default function App() {
               historyPlayRequest={historyPlayRequest}
               historyQueueRequest={historyQueueRequest}
               historyFileRequest={historyFileRequest}
+              defaultUserSpeed={userCustomization.defaultSpeed}
+              onQueueChange={handleQueueSnapshotFromPlayer}
+              cloudQueuePayload={cloudQueuePayload}
             />
           </TabErrorBoundary>
         </div>
 
         {activeTab === 'history' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Watch History"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <AppWatchHistoryPanel
-              entries={appHistory}
-              isRecording={recordAppHistory}
-              animatedThumbnails={appSettings.animatedThumbnails && !appSettings.dataSaverEnabled}
-              activeHistoryId={activeHistoryId}
-              onToggleRecording={() => setRecordAppHistory((prev) => !prev)}
-              onPlayEntry={(entry, resumeFromSaved) => {
-                setHistoryPlayRequest({ entry, resumeFromSaved, nonce: Date.now() });
-                setActiveTab('studio');
-              }}
-              onAddEntryToQueue={(entry) => {
-                setHistoryQueueRequest({ entry, nonce: Date.now() });
-              }}
-              onPickLocalFile={(file) => {
-                setHistoryFileRequest({ file, nonce: Date.now() });
-                setActiveTab('studio');
-              }}
-              onOpenSpeedLab={() => setActiveTab('studio')}
-              onDeleteEntry={(id) => {
-                setAppHistory((prev) => prev.filter((item) => item.id !== id));
-                if (activeHistoryId === id) setActiveHistoryId(null);
-              }}
-              onClearHistory={() => {
-                setAppHistory([]);
-                setActiveHistoryId(null);
-              }}
-            />
+            <Suspense fallback={<TabContentSkeleton variant="history" label="Loading watch history" />}>
+              <AppWatchHistoryPanel
+                entries={appHistory}
+                isRecording={recordAppHistory}
+                animatedThumbnails={appSettings.animatedThumbnails && !appSettings.dataSaverEnabled}
+                activeHistoryId={activeHistoryId}
+                onToggleRecording={() => setRecordAppHistory((prev) => !prev)}
+                onPlayEntry={(entry, resumeFromSaved) => {
+                  setHistoryPlayRequest({ entry, resumeFromSaved, nonce: Date.now() });
+                  setActiveTab('studio');
+                }}
+                onAddEntryToQueue={(entry) => {
+                  setHistoryQueueRequest({ entry, nonce: Date.now() });
+                }}
+                onPickLocalFile={(file) => {
+                  setHistoryFileRequest({ file, nonce: Date.now() });
+                  setActiveTab('studio');
+                }}
+                onOpenSpeedLab={() => setActiveTab('studio')}
+                onDeleteEntry={(id) => {
+                  setAppHistory((prev) => prev.filter((item) => item.id !== id));
+                  if (activeHistoryId === id) setActiveHistoryId(null);
+                }}
+                onClearHistory={() => {
+                  setAppHistory([]);
+                  setActiveHistoryId(null);
+                }}
+              />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'multisync' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Multi-Sync"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <MultiVideoSyncView />
+            <Suspense fallback={<TabContentSkeleton variant="multisync" label="Loading multi-sync" />}>
+              <MultiVideoSyncView />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'bridge' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Cross-Browser Bridge"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <CrossBrowserBridge
-              config={injectorConfig}
-              onChangeConfig={handleUpdateInjectorConfig}
-              rules={rules}
-            />
+            <Suspense fallback={<TabContentSkeleton label="Loading cross-browser bridge" />}>
+              <CrossBrowserBridge
+                config={injectorConfig}
+                onChangeConfig={handleUpdateInjectorConfig}
+                rules={rules}
+              />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'sites' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Site Rules"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <SiteRulesView
-              rules={rules}
-              onToggleRule={handleToggleRule}
-              onUpdateRuleSpeed={handleUpdateRuleSpeed}
-              onToggleRuleOption={handleToggleRuleOption}
-              onAddRule={handleAddRule}
-              onDeleteRule={handleDeleteRule}
-              onRestoreDefaults={handleRestoreDefaultRules}
-            />
+            <Suspense fallback={<TabContentSkeleton label="Loading site rules" />}>
+              <SiteRulesView
+                rules={rules}
+                onToggleRule={handleToggleRule}
+                onUpdateRuleSpeed={handleUpdateRuleSpeed}
+                onToggleRuleOption={handleToggleRuleOption}
+                onAddRule={handleAddRule}
+                onDeleteRule={handleDeleteRule}
+                onRestoreDefaults={handleRestoreDefaultRules}
+              />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'guide' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Setup Guide"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <SetupGuideView />
+            <Suspense fallback={<TabContentSkeleton variant="guide" label="Loading setup guide" />}>
+              <SetupGuideView />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'settings' && (
+          <div className="vx-view-enter">
           <TabErrorBoundary
             sectionName="Settings"
             resetKey={activeTab}
             onGoHome={() => setActiveTab('studio')}
           >
-            <SettingsView
-              settings={appSettings}
-              onUpdateSettings={setAppSettings}
-              injectorConfig={injectorConfig}
-              onUpdateInjectorConfig={handleUpdateInjectorConfig}
-              autoNext={autoNext}
-              onToggleAutoNext={() => setAutoNext((prev) => !prev)}
-              recordAppHistory={recordAppHistory}
-              onToggleRecordAppHistory={() => setRecordAppHistory((prev) => !prev)}
-              themeId={themeId}
-              eyeComfortDim={eyeComfortDim}
-              onSelectTheme={setThemeId}
-              onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
-              offlineCount={offlineRecords.length}
-              offlineTotalBytes={offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0)}
-              onClearOfflineDownloads={() => void handleClearOfflineDownloads()}
-              onNavigateTab={setActiveTab}
-              accountSlot={
-                <AccountCloudCard
-                  authReady={authReady}
-                  email={adminUser?.email ?? null}
-                  displayName={adminUser?.displayName ?? null}
-                  photoURL={adminUser?.photoURL ?? null}
-                  profile={adminProfile}
-                  effectiveRole={effectiveRole}
-                  hasAdminAccess={hasAdminAccess}
-                  signingIn={signingIn}
-                  authError={authError}
-                  onSignIn={() => void handleVeloxSignIn()}
-                  onSignOut={() => void handleVeloxSignOut()}
-                  onOpenAdmin={() => setActiveTab('admin')}
-                />
-              }
-            />
+            <Suspense fallback={<TabContentSkeleton variant="settings" label="Loading settings" />}>
+              <SettingsView
+                settings={appSettings}
+                onUpdateSettings={setAppSettings}
+                injectorConfig={injectorConfig}
+                onUpdateInjectorConfig={handleUpdateInjectorConfig}
+                autoNext={autoNext}
+                onToggleAutoNext={() => setAutoNext((prev) => !prev)}
+                recordAppHistory={recordAppHistory}
+                onToggleRecordAppHistory={() => setRecordAppHistory((prev) => !prev)}
+                themeId={themeId}
+                eyeComfortDim={eyeComfortDim}
+                onSelectTheme={setThemeId}
+                onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
+                offlineCount={offlineRecords.length}
+                offlineTotalBytes={offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0)}
+                onClearOfflineDownloads={() => void handleClearOfflineDownloads()}
+                onNavigateTab={setActiveTab}
+                accountSlot={
+                  <AccountCloudCard
+                    authReady={authReady}
+                    email={adminUser?.email ?? null}
+                    emailVerified={Boolean(adminUser?.emailVerified)}
+                    displayName={adminUser?.displayName ?? null}
+                    photoURL={adminUser?.photoURL ?? null}
+                    profile={adminProfile}
+                    effectiveRole={effectiveRole}
+                    hasAdminAccess={hasAdminAccess}
+                    signingIn={signingIn}
+                    authError={authError}
+                    onClearAuthError={() => setAuthError('')}
+                    syncStatus={syncStatus}
+                    lastSyncedAt={lastSyncedAt}
+                    customization={userCustomization}
+                    onSignInGoogle={() => void handleVeloxSignIn()}
+                    onSignUpEmail={handleVeloxSignUpEmail}
+                    onSignInEmail={handleVeloxSignInEmail}
+                    onResetPassword={handleVeloxResetPassword}
+                    onResendVerification={handleVeloxResendVerification}
+                    onCheckVerification={handleVeloxCheckVerification}
+                    onSaveCustomization={handleSaveUserCustomization}
+                    onSyncNow={handleSyncNow}
+                    onSignOut={() => void handleVeloxSignOut()}
+                    onOpenAdmin={() => setActiveTab('admin')}
+                  />
+                }
+              />
+            </Suspense>
           </TabErrorBoundary>
+          </div>
         )}
 
-        {activeTab === 'admin' &&
-          hasAdminAccess &&
-          adminUser &&
-          isStaffRole(effectiveRole) && (
-            <TabErrorBoundary
-              sectionName="Admin Access Panel"
-              resetKey={activeTab}
-              onGoHome={() => setActiveTab('studio')}
-            >
-              <AdminPanelView
-                actorUid={adminUser.uid}
-                actorEmail={(adminUser.email || '').toLowerCase()}
-                actorRole={effectiveRole}
-                globalConfig={globalConfig}
-                onGlobalConfigChange={setGlobalConfig}
-                onMergeGlobalRulesToLocal={handleMergeGlobalRulesToLocal}
+        {activeTab === 'admin' && (
+          <div className="vx-view-enter">
+          <TabErrorBoundary
+            sectionName="Admin Access Panel"
+            resetKey={`${activeTab}-${adminLocked ? 'locked' : 'open'}`}
+            onGoHome={() => setActiveTab('studio')}
+          >
+            {!authReady ? (
+              <AdminAccessGate
+                mode="loading"
+                userEmail={null}
+                effectiveRole={effectiveRole}
+                busy={false}
+                errorMsg=""
+                onSignIn={() => void handleVeloxSignIn()}
+                onUnlock={() => void handleUnlockAdmin()}
+                onSwitchAccount={() => void handleSwitchAdminAccount()}
+                onSignOut={() => void handleVeloxSignOut()}
+                onReturnToPlayer={() => setActiveTab('studio')}
               />
-            </TabErrorBoundary>
-          )}
+            ) : !adminUser ? (
+              <AdminAccessGate
+                mode="signed-out"
+                userEmail={null}
+                effectiveRole={effectiveRole}
+                busy={signingIn}
+                errorMsg={adminGateError || authError}
+                onSignIn={() => void handleVeloxSignIn()}
+                onUnlock={() => void handleUnlockAdmin()}
+                onSwitchAccount={() => void handleSwitchAdminAccount()}
+                onSignOut={() => void handleVeloxSignOut()}
+                onReturnToPlayer={() => setActiveTab('studio')}
+              />
+            ) : !hasAdminAccess || !isStaffRole(effectiveRole) ? (
+              <AdminAccessGate
+                mode="restricted"
+                userEmail={adminUser.email || null}
+                effectiveRole={effectiveRole}
+                busy={signingIn}
+                errorMsg={adminGateError || authError}
+                onSignIn={() => void handleVeloxSignIn()}
+                onUnlock={() => void handleUnlockAdmin()}
+                onSwitchAccount={() => void handleSwitchAdminAccount()}
+                onSignOut={() => void handleVeloxSignOut()}
+                onReturnToPlayer={() => setActiveTab('studio')}
+              />
+            ) : adminLocked ? (
+              <AdminAccessGate
+                mode="locked"
+                userEmail={adminUser.email || null}
+                effectiveRole={effectiveRole}
+                busy={adminUnlockBusy}
+                errorMsg={adminGateError}
+                lockReason={adminLockReason}
+                onSignIn={() => void handleVeloxSignIn()}
+                onUnlock={() => void handleUnlockAdmin()}
+                onSwitchAccount={() => void handleSwitchAdminAccount()}
+                onSignOut={() => void handleVeloxSignOut()}
+                onReturnToPlayer={() => setActiveTab('studio')}
+              />
+            ) : (
+              <Suspense fallback={<TabContentSkeleton variant="admin" label="Loading admin panel" />}>
+                <AdminPanelView
+                  actorUid={adminUser.uid}
+                  actorEmail={(adminUser.email || '').toLowerCase()}
+                  actorRole={effectiveRole}
+                  globalConfig={globalConfig}
+                  lastReauthAt={lastReauthAt}
+                  idleSecondsLeft={idleSecondsLeft}
+                  onReauthVerified={setLastReauthAt}
+                  onStayActive={handleStayActiveAdmin}
+                  onLockNow={() => handleLockAdminNow('Admin workspace locked manually.')}
+                  onGlobalConfigChange={setGlobalConfig}
+                  onMergeGlobalRulesToLocal={handleMergeGlobalRulesToLocal}
+                />
+              </Suspense>
+            )}
+          </TabErrorBoundary>
+          </div>
+        )}
       </main>
 
-      {/* Mobile Fixed Bottom Thumb Navigation Bar */}
+      {/* Mobile "More" Drawer Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="vx-backdrop-enter md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="More navigation views"
+            onClick={(e) => e.stopPropagation()}
+            className="vx-sheet-enter vx-chamfer-sm w-full bg-[#0A0E17] border-t border-[#00F0FF]/35 px-4 pt-4 pb-6 pb-safe space-y-3 shadow-[0_-18px_48px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xs font-bold uppercase tracking-[0.12em] text-[#00F0FF]">
+                More Tools
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Close menu"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#8A9BB8] hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {mobileOverflowItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`vx-chamfer-sm min-h-[52px] px-3.5 flex items-center gap-3 border text-left transition ${
+                      isActive
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-[#111624] border-[#22304C] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                    }`}
+                  >
+                    <span className="shrink-0">{item.icon}</span>
+                    <span className="text-xs font-semibold truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Fixed 5-Slot Bottom Thumb Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#07080D]/95 backdrop-blur-md border-t border-[#00F0FF]/20 pb-safe"
       >
-        <div className={`grid ${mobileNavGridClass} h-full max-w-lg mx-auto`}>
-          {navItems.map((item) => {
+        <div className="grid grid-cols-5 h-full max-w-lg mx-auto">
+          {mobilePrimaryItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setActiveTab(item.id);
+                }}
                 className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  isActive ? 'text-[#00F0FF]' : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                  isActive ? 'vx-mobile-nav-active text-[#00F0FF]' : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
                 }`}
               >
                 {item.icon}
@@ -900,6 +1534,22 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            aria-expanded={mobileMoreOpen}
+            aria-label="More navigation options"
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              mobileMoreOpen || isOverflowTabActive
+                ? 'vx-mobile-nav-active text-[#00F0FF]'
+                : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+            }`}
+          >
+            <MoreHorizontal className="w-5 h-5" />
+            <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
+              More
+            </span>
+          </button>
         </div>
       </nav>
     </div>
