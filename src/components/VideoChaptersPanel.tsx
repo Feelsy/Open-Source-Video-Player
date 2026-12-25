@@ -16,6 +16,7 @@ import {
   parseChaptersFromDescription,
 } from '../utils/videoChapters';
 import { EmptyStateCard } from './StateViews';
+import { parseSubtitlesWithPython } from '../utils/pythonEngine';
 
 interface VideoChaptersPanelProps {
   chapters: VideoChapter[];
@@ -56,6 +57,7 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
   const [customTitle, setCustomTitle] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [bulkError, setBulkError] = useState('');
+  const [isParsingPython, setIsParsingPython] = useState(false);
 
   const activeChapter = findChapterAtTime(chapters, currentTime);
 
@@ -123,6 +125,44 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
     onAddCustomChapters(parsed);
     setBulkText('');
     setComposerOpen(false);
+  };
+
+  const handleParseWithPython = async () => {
+    setBulkError('');
+    if (!bulkText.trim()) {
+      setBulkError('Paste SRT, WebVTT, or timestamped chapter text first.');
+      return;
+    }
+    setIsParsingPython(true);
+    try {
+      const res = await parseSubtitlesWithPython(bulkText, 12);
+      if (!res.ok || !res.chapters || res.chapters.length === 0) {
+        setBulkError(res.error || 'No valid chapters were detected.');
+        return;
+      }
+      const fallbackEnd = Math.max(duration || 0, res.durationSec || 0);
+      const mapped: VideoChapter[] = res.chapters.map((ch, idx, arr) => {
+        const nextStart = arr[idx + 1]?.startSec;
+        const endSec =
+          typeof nextStart === 'number' && nextStart > ch.startSec
+            ? nextStart
+            : Math.max(ch.startSec + 1, fallbackEnd);
+        return {
+          id: `py-ch-${Date.now()}-${idx}`,
+          title: ch.title,
+          startSec: ch.startSec,
+          endSec,
+          source: 'custom',
+        };
+      });
+      onAddCustomChapters(mapped);
+      setBulkText('');
+      setComposerOpen(false);
+    } catch (err) {
+      setBulkError(err instanceof Error ? err.message : 'Python parser unavailable.');
+    } finally {
+      setIsParsingPython(false);
+    }
   };
 
   return (
@@ -216,13 +256,24 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
               className="w-full rounded-md bg-[#0D111C] border border-[#23304C] p-2 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
             />
             {bulkError && <p className="text-[11px] text-[#FF6B9A]">{bulkError}</p>}
-            <button
-              type="button"
-              onClick={handleImportBulkChapters}
-              className="min-h-[36px] px-3 rounded-md bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
-            >
-              Apply Timestamp List
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleImportBulkChapters}
+                className="min-h-[36px] px-3 rounded-md bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              >
+                Apply Timestamp List
+              </button>
+              <button
+                type="button"
+                disabled={isParsingPython || !bulkText.trim()}
+                onClick={() => void handleParseWithPython()}
+                className="min-h-[36px] px-3 rounded-md bg-[#00F0FF]/12 border border-[#00F0FF]/45 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 transition inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {isParsingPython && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Parse SRT / VTT (Python)
+              </button>
+            </div>
           </div>
         </div>
       )}

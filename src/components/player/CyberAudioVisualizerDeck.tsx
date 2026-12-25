@@ -146,6 +146,7 @@ export const CyberAudioVisualizerDeck: React.FC<CyberAudioVisualizerDeckProps> =
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-12 blur-2xl scale-110"
+          referrerPolicy="no-referrer"
         />
       )}
       <div

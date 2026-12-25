@@ -209,6 +209,7 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
               alt=""
               loading="lazy"
               className="w-10 h-10 rounded-full object-cover border border-[#00F0FF]/30 shrink-0"
+              referrerPolicy="no-referrer"
             />
           ) : (
             <div className="w-10 h-10 rounded-full bg-[#151B2B] border border-[#293858] flex items-center justify-center shrink-0">
@@ -366,8 +367,17 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
         {descriptionLines.length > 0 ? (
           <div className="space-y-2">
             <div
+              role={!expanded && hasLongDescription ? 'button' : undefined}
+              tabIndex={!expanded && hasLongDescription ? 0 : undefined}
+              aria-expanded={hasLongDescription ? expanded : undefined}
               onClick={() => {
                 if (!expanded && hasLongDescription) setExpanded(true);
+              }}
+              onKeyDown={(e) => {
+                if (!expanded && hasLongDescription && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  setExpanded(true);
+                }
               }}
               className={
                 expanded

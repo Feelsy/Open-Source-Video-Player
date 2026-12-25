@@ -5,13 +5,12 @@ import {
   Download,
   FileVideo,
   HardDriveDownload,
-  ListMusic,
   Loader2,
   Play,
   Plus,
   SkipForward,
   Trash2,
-  WifiOff,
+  WifiOff
 } from 'lucide-react';
 import { OfflineVideoRecord } from '../types';
 import { formatClockSec } from '../utils/appWatchHistory';

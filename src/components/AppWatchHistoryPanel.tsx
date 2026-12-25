@@ -33,6 +33,7 @@ import {
 } from '../utils/appWatchHistory';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
+import { PythonToolboxPanel } from './PythonToolboxPanel';
 
 interface AppWatchHistoryPanelProps {
   entries: WatchHistoryEntry[];
@@ -693,6 +694,8 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
           )}
         </div>
       </section>
+
+      <PythonToolboxPanel entries={entries} />
     </div>
   );
 };

@@ -86,6 +86,12 @@
     --vx-slider-track: #252C3D;
     --vx-buffer-fill: rgba(155, 165, 183, 0.36);
     --vx-glow-on: 0;
+    --vx-surface-hover: #283044;
+    --vx-surface-active: #303A52;
+    --vx-focus-ring: rgba(96, 165, 250, 0.55);
+    --vx-scrollbar-thumb-hover: rgba(96, 165, 250, 0.5);
+    --vx-shadow-glow: 0 0 0 transparent;
+
   }
 
   html[data-theme="amoled-oled"] {
@@ -111,6 +117,12 @@
     --vx-slider-track: #151B2B;
     --vx-buffer-fill: rgba(139, 152, 176, 0.38);
     --vx-glow-on: 0;
+    --vx-surface-hover: #181E2E;
+    --vx-surface-active: #20283D;
+    --vx-focus-ring: rgba(56, 189, 248, 0.55);
+    --vx-scrollbar-thumb-hover: rgba(56, 189, 248, 0.5);
+    --vx-shadow-glow: 0 0 0 transparent;
+
   }
 
   html[data-theme="warm-amber"] {
@@ -136,6 +148,12 @@
     --vx-slider-track: #2D2720;
     --vx-buffer-fill: rgba(174, 162, 146, 0.36);
     --vx-glow-on: 0;
+    --vx-surface-hover: #302B24;
+    --vx-surface-active: #3B342C;
+    --vx-focus-ring: rgba(245, 158, 11, 0.55);
+    --vx-scrollbar-thumb-hover: rgba(245, 158, 11, 0.5);
+    --vx-shadow-glow: 0 0 0 transparent;
+
   }
 
   html[data-theme="forest-night"] {
@@ -161,6 +179,12 @@
     --vx-slider-track: #173026;
     --vx-buffer-fill: rgba(142, 176, 162, 0.36);
     --vx-glow-on: 0;
+    --vx-surface-hover: #1D352B;
+    --vx-surface-active: #244337;
+    --vx-focus-ring: rgba(52, 211, 153, 0.55);
+    --vx-scrollbar-thumb-hover: rgba(52, 211, 153, 0.5);
+    --vx-shadow-glow: 0 0 0 transparent;
+
   }
 
   html {
@@ -490,38 +514,6 @@ html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/50,
 html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/55,
 html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/60 {
   border-color: var(--vx-accent-border) !important;
-}
-
-html[data-theme="eye-care-dark"] {
-  --vx-surface-hover: #283044;
-  --vx-surface-active: #303A52;
-  --vx-focus-ring: rgba(96, 165, 250, 0.55);
-  --vx-scrollbar-thumb-hover: rgba(96, 165, 250, 0.5);
-  --vx-shadow-glow: 0 0 0 transparent;
-}
-
-html[data-theme="amoled-oled"] {
-  --vx-surface-hover: #181E2E;
-  --vx-surface-active: #20283D;
-  --vx-focus-ring: rgba(56, 189, 248, 0.55);
-  --vx-scrollbar-thumb-hover: rgba(56, 189, 248, 0.5);
-  --vx-shadow-glow: 0 0 0 transparent;
-}
-
-html[data-theme="warm-amber"] {
-  --vx-surface-hover: #302B24;
-  --vx-surface-active: #3B342C;
-  --vx-focus-ring: rgba(245, 158, 11, 0.55);
-  --vx-scrollbar-thumb-hover: rgba(245, 158, 11, 0.5);
-  --vx-shadow-glow: 0 0 0 transparent;
-}
-
-html[data-theme="forest-night"] {
-  --vx-surface-hover: #1D352B;
-  --vx-surface-active: #244337;
-  --vx-focus-ring: rgba(52, 211, 153, 0.55);
-  --vx-scrollbar-thumb-hover: rgba(52, 211, 153, 0.5);
-  --vx-shadow-glow: 0 0 0 transparent;
 }
 
 /* Optional per-user custom accent color override (works cleanly on all 5 themes) */
@@ -1555,5 +1547,4 @@ input[type="range"].studio-progress-slider:hover::-moz-range-thumb {
     display: none !important;
   }
 }
-
 

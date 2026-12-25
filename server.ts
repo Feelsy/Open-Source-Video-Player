@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import {
   ApiLiveChatQuerySchema,
   ApiUrlPayloadSchema,
@@ -1835,7 +1836,15 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(buildSecurityHeadersMiddleware());
-  app.use(express.json({ limit: '16kb', strict: true }));
+  const defaultJsonParser = express.json({ limit: '16kb', strict: true });
+  const pythonJsonParser = express.json({ limit: '128kb', strict: true });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/python/')) {
+      pythonJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // Sanitize incoming JSON bodies and query objects against prototype-pollution keys
   app.use('/api', (req: Request, _res: Response, next: NextFunction) => {
@@ -4026,6 +4035,217 @@ async function startServer() {
     const snapshot = await buildAdminHealthSnapshot(caller.role, true);
     res.setHeader('Cache-Control', 'no-store');
     res.json(snapshot);
+  });
+
+  // Safe isolated Python 3.11 helper engine (stdlib-only, no shell, stdin/stdout JSON)
+  const PYTHON_SCRIPT_BASE = path.resolve(__dirname, 'scripts');
+  const PYTHON_SCRIPT_PATH = path.resolve(PYTHON_SCRIPT_BASE, 'velox_py_engine.py');
+  const MAX_PYTHON_STDOUT_BYTES = 512 * 1024;
+  const MAX_CONCURRENT_PYTHON_JOBS = 4;
+  let activePythonJobs = 0;
+
+  const PythonHistoryEntrySchema = z.object({
+    title: z.string().max(240).optional(),
+    domain: z.string().max(120).optional(),
+    url: z.string().max(600).optional(),
+    sourceKind: z.string().max(32).optional(),
+    durationSec: z.number().finite().min(0).max(86_400 * 14).optional(),
+    watchedSec: z.number().finite().min(0).max(86_400 * 14).optional(),
+    lastPositionSec: z.number().finite().min(0).max(86_400 * 14).optional(),
+    playbackSpeed: z.number().finite().min(0.1).max(20).optional(),
+    playCount: z.number().int().min(1).max(10_000).optional(),
+    lastWatchedAt: z.number().finite().min(0).max(4.1e12).optional(),
+    completed: z.boolean().optional(),
+  });
+
+  const PythonAnalyzeHistorySchema = z.object({
+    entries: z.array(PythonHistoryEntrySchema).max(500),
+    exportFormat: z.enum(['none', 'csv', 'markdown', 'json']).optional().default('none'),
+  });
+
+  const PythonParseSubtitlesSchema = z.object({
+    text: z.string().min(1).max(95_000),
+    chapterGapSec: z.number().finite().min(2).max(300).optional().default(12),
+  });
+
+  const PythonPlanPacingSchema = z.object({
+    totalMinutes: z.number().finite().positive().max(100_000),
+    targetBudgetMinutes: z.number().finite().min(0).max(100_000).optional().default(0),
+    dailyMinutes: z.number().finite().min(5).max(960).optional().default(45),
+    breakEveryMinutes: z.number().finite().min(0).max(240).optional().default(25),
+    breakDurationMinutes: z.number().finite().min(0).max(60).optional().default(5),
+    currentSpeed: z.number().finite().min(0.25).max(20).optional().default(1.5),
+  });
+
+  async function runPythonEngine(
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    if (!PYTHON_SCRIPT_PATH.startsWith(PYTHON_SCRIPT_BASE + path.sep)) {
+      throw new Error('Python helper script path validation failed.');
+    }
+    try {
+      await fs.access(PYTHON_SCRIPT_PATH);
+    } catch {
+      throw new Error('Python helper script is not available on this server.');
+    }
+    if (activePythonJobs >= MAX_CONCURRENT_PYTHON_JOBS) {
+      throw new Error('Python engine is busy right now. Try again in a moment.');
+    }
+
+    activePythonJobs += 1;
+    try {
+      return await new Promise<Record<string, unknown>>((resolve, reject) => {
+        const child = spawn('python3', ['-I', '-S', PYTHON_SCRIPT_PATH], {
+          shell: false,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+
+        let settled = false;
+        let stdoutBytes = 0;
+        const stdoutChunks: Buffer[] = [];
+        const stderrChunks: Buffer[] = [];
+
+        const finish = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          fn();
+        };
+
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          finish(() => reject(new Error('Python task timed out.')));
+        }, 5000);
+
+        child.on('error', () => {
+          finish(() => reject(new Error('Python 3 runtime is not installed on this server.')));
+        });
+
+        child.stdout.on('data', (chunk: Buffer) => {
+          stdoutBytes += chunk.length;
+          if (stdoutBytes > MAX_PYTHON_STDOUT_BYTES) {
+            child.kill('SIGKILL');
+            finish(() => reject(new Error('Python output exceeded safety size limit.')));
+            return;
+          }
+          stdoutChunks.push(chunk);
+        });
+
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (stderrChunks.length < 8) stderrChunks.push(chunk);
+        });
+
+        child.on('close', (code) => {
+          if (settled) return;
+          if (code !== 0) {
+            finish(() => reject(new Error('Python helper exited unexpectedly.')));
+            return;
+          }
+          try {
+            const raw = Buffer.concat(stdoutChunks).toString('utf8');
+            const parsed = JSON.parse(raw) as unknown;
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              finish(() => reject(new Error('Python helper returned an invalid response.')));
+              return;
+            }
+            finish(() => resolve(parsed as Record<string, unknown>));
+          } catch {
+            finish(() => reject(new Error('Could not parse Python helper response.')));
+          }
+        });
+
+        child.stdin.on('error', () => {
+          // Ignore broken pipe if child exited early
+        });
+        child.stdin.end(JSON.stringify(payload), 'utf8');
+      });
+    } finally {
+      activePythonJobs = Math.max(0, activePythonJobs - 1);
+    }
+  }
+
+  app.get('/api/python/status', apiHeavyLimiter, async (_req, res) => {
+    try {
+      const result = await runPythonEngine({ action: 'capabilities' });
+      res.setHeader('Cache-Control', 'private, max-age=120');
+      res.json(result);
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Python engine unavailable.',
+      });
+    }
+  });
+
+  app.post('/api/python/analyze-history', apiHeavyLimiter, async (req, res) => {
+    const parsed = PythonAnalyzeHistorySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Invalid watch history analysis payload.' });
+      return;
+    }
+    try {
+      const result = await runPythonEngine({
+        action: 'analyze_history',
+        entries: parsed.data.entries,
+        exportFormat: parsed.data.exportFormat,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.ok === false ? 400 : 200).json(result);
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Python analytics failed.',
+      });
+    }
+  });
+
+  app.post('/api/python/parse-subtitles', apiHeavyLimiter, async (req, res) => {
+    const parsed = PythonParseSubtitlesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: 'Paste valid SRT, WebVTT, or timestamp lines (max 95,000 characters).',
+      });
+      return;
+    }
+    try {
+      const result = await runPythonEngine({
+        action: 'parse_subtitles',
+        text: parsed.data.text,
+        chapterGapSec: parsed.data.chapterGapSec,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.ok === false ? 400 : 200).json(result);
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Python subtitle parser failed.',
+      });
+    }
+  });
+
+  app.post('/api/python/plan-pacing', apiHeavyLimiter, async (req, res) => {
+    const parsed = PythonPlanPacingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter valid positive durations and daily budget values.',
+      });
+      return;
+    }
+    try {
+      const result = await runPythonEngine({
+        action: 'plan_pacing',
+        ...parsed.data,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.ok === false ? 400 : 200).json(result);
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Python pacing planner failed.',
+      });
+    }
   });
 
   app.all('/api/*', (_req, res) => {

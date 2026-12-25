@@ -256,6 +256,7 @@ export const FullscreenAnnotationOverlay: React.FC<FullscreenAnnotationOverlayPr
             draggable={false}
             style={{ maxHeight: `${MAX_OVERLAY_HEIGHT_PCT}vh` }}
             className="w-full h-auto max-h-full object-contain rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.65)] ring-1 ring-white/25"
+            referrerPolicy="no-referrer"
           />
         </div>
       )}

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
   CheckCircle2,
   ExternalLink,
   History,
@@ -10,7 +9,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  Youtube,
+  Youtube
 } from 'lucide-react';
 import { QueueItem, YouTubeChannelProfile, YouTubePlaylistSummary } from '../types';
 import {

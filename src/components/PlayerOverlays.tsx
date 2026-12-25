@@ -4,11 +4,10 @@ import {
   Headphones,
   Pause,
   Play,
-  RotateCcw,
   Scissors,
   SkipForward,
   Video,
-  X,
+  X
 } from 'lucide-react';
 import { RecommendedVideoItem, YouTubeEndScreenElement } from '../types';
 import { isSafeHttpUrl, sanitizeSafeMediaSrc } from '../utils/runtimeValidation';
@@ -52,6 +51,7 @@ export const AudioOnlyDeck: React.FC<AudioOnlyDeckProps> = ({
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-15 blur-xl scale-110"
+          referrerPolicy="no-referrer"
         />
       )}
       <div className="relative z-10 flex items-center justify-between gap-3">
@@ -74,7 +74,7 @@ export const AudioOnlyDeck: React.FC<AudioOnlyDeckProps> = ({
       <div className="relative z-10 flex flex-col sm:flex-row items-center gap-5 my-auto">
         <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#0D111C] border border-[#00F0FF]/35 shrink-0 flex items-center justify-center shadow-lg">
           {safeThumb ? (
-            <img src={safeThumb} alt="" className="w-full h-full object-cover" />
+            <img src={safeThumb} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
           ) : (
             <Headphones className="w-10 h-10 text-[#00F0FF]" />
           )}
@@ -156,6 +156,7 @@ export const EndScreenAnnotationsOverlay: React.FC<EndScreenAnnotationsOverlayPr
                   src={thumb}
                   alt=""
                   className={`w-full h-full ${el.style === 'CHANNEL' ? 'object-contain p-1 rounded-full' : 'object-cover'}`}
+                  referrerPolicy="no-referrer"
                 />
               </div>
             )}
@@ -251,7 +252,7 @@ export const UpNextOutroCard: React.FC<UpNextOutroCardProps> = ({
       <div className="flex items-center gap-2.5">
         <div className="w-20 aspect-video rounded-md overflow-hidden bg-black shrink-0">
           {thumb ? (
-            <img src={thumb} alt="" className="w-full h-full object-cover" />
+            <img src={thumb} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-[#151B2B]">
               <Play className="w-4 h-4 text-[#00F0FF]" />
@@ -310,6 +311,7 @@ export const AutoplayCountdownOverlay: React.FC<AutoplayCountdownOverlayProps> =
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-25 blur-sm"
+          referrerPolicy="no-referrer"
         />
       )}
       <div className="relative z-10 w-full max-w-md rounded-xl bg-[#0D111C]/95 border border-[#00F0FF]/55 p-4 sm:p-5 shadow-2xl space-y-3.5">
@@ -323,7 +325,7 @@ export const AutoplayCountdownOverlay: React.FC<AutoplayCountdownOverlayProps> =
         <div className="flex items-center gap-3">
           <div className="w-28 sm:w-36 aspect-video rounded-lg overflow-hidden bg-black border border-[#293858] shrink-0 relative">
             {safeNextThumb ? (
-              <img src={safeNextThumb} alt="" className="w-full h-full object-cover" />
+              <img src={safeNextThumb} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
             ) : (
               <div className="w-full h-full flex items-center justify-center bg-[#151B2B]">
                 <Play className="w-5 h-5 text-[#00F0FF]" />
@@ -417,6 +419,7 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-25"
+          referrerPolicy="no-referrer"
         />
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-black/75" />
@@ -458,6 +461,7 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
                         src={thumb}
                         alt=""
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        referrerPolicy="no-referrer"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-[#151B2B]">
