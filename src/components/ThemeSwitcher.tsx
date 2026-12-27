@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Eye, Palette } from 'lucide-react';
+import { Check, Eye, Palette, RotateCcw } from 'lucide-react';
 import { VeloxThemeId } from '../types';
 import { VELOX_THEMES } from '../utils/themes';
+import { ACCENT_COLOR_SWATCHES, sanitizeHexColor } from '../utils/userCustomization';
 
 interface ThemeSwitcherProps {
   themeId: VeloxThemeId;
   eyeComfortDim: boolean;
   onSelectTheme: (id: VeloxThemeId) => void;
   onToggleEyeComfort: () => void;
+  accentColor?: string;
+  onChangeAccentColor?: (hex: string) => void;
 }
 
 export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
@@ -15,6 +18,8 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
   eyeComfortDim,
   onSelectTheme,
   onToggleEyeComfort,
+  accentColor = '',
+  onChangeAccentColor,
 }) => {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -44,6 +49,7 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
   }, [open]);
 
   const activeTheme = VELOX_THEMES.find((t) => t.id === themeId) || VELOX_THEMES[0];
+  const cleanAccent = sanitizeHexColor(accentColor);
 
   return (
     <div ref={containerRef} className="relative">
@@ -123,6 +129,45 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
               );
             })}
           </div>
+
+          {onChangeAccentColor && (
+            <div className="mt-3 pt-2.5 border-t border-[#23304C] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-[#E6F1FF]">Accent Color</p>
+                {cleanAccent && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeAccentColor('')}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#8A9BB8] hover:text-[#E6F1FF]"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ACCENT_COLOR_SWATCHES.map((sw) => {
+                  const active = cleanAccent === sw.hex;
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      onClick={() => onChangeAccentColor(sw.hex)}
+                      title={sw.label}
+                      aria-label={`Accent color ${sw.label}`}
+                      aria-pressed={active}
+                      style={{ backgroundColor: sw.hex }}
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center transition-transform ${
+                        active ? 'border-white scale-110' : 'border-white/20 hover:scale-105'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3 text-[#07080D]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="mt-3 pt-2.5 border-t border-[#23304C]">
             <button

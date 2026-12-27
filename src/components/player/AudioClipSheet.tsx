@@ -1,7 +1,8 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AudioWaveform,
   Headphones,
+  Link2,
   Repeat,
   RotateCcw,
   Trash2,
@@ -20,6 +21,7 @@ interface AudioClipSheetProps {
   onClose: () => void;
   onToggleAudioOnly: (enabled: boolean) => void;
   onUploadFile: (file: File | null | undefined) => void;
+  onLoadUrl?: (rawUrl: string) => { ok: boolean; error?: string };
   onChangeMode: (mode: AudioClipMixMode) => void;
   onChangeVolume: (vol: number) => void;
   onChangeOffset: (offsetSec: number) => void;
@@ -35,6 +37,7 @@ export const AudioClipSheet: React.FC<AudioClipSheetProps> = ({
   onClose,
   onToggleAudioOnly,
   onUploadFile,
+  onLoadUrl,
   onChangeMode,
   onChangeVolume,
   onChangeOffset,
@@ -43,6 +46,7 @@ export const AudioClipSheet: React.FC<AudioClipSheetProps> = ({
   onDismissError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [linkDraft, setLinkDraft] = useState('');
 
   if (!open) return null;
 
@@ -143,6 +147,33 @@ export const AudioClipSheet: React.FC<AudioClipSheetProps> = ({
             {hasClip ? 'Swap Audio Clip' : 'Upload Audio Clip'}
           </span>
         </button>
+
+        {onLoadUrl && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const res = onLoadUrl(linkDraft);
+              if (res.ok) setLinkDraft('');
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="url"
+              value={linkDraft}
+              onChange={(e) => setLinkDraft(e.target.value)}
+              placeholder="Or paste direct audio link..."
+              aria-label="Direct audio clip link"
+              className="flex-1 min-w-0 min-h-[36px] rounded-md bg-[#07080D] border border-[#23304C] px-2.5 text-[11px] text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+            />
+            <button
+              type="submit"
+              className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-md bg-[#151B2B] border border-[#293858] text-[11px] font-semibold text-[#00F0FF] hover:border-[#00F0FF]/55 transition shrink-0"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              Load
+            </button>
+          </form>
+        )}
 
         {clip.error && (
           <div

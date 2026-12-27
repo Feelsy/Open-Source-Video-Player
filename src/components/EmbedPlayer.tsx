@@ -11,9 +11,33 @@ import {
   VimeoPostMessageSchema,
 } from '../utils/runtimeValidation';
 
+const ALLOWED_CLIENT_EMBED_ORIGINS = new Set<string>([
+  'https://www.youtube.com',
+  'https://www.youtube-nocookie.com',
+  'https://player.vimeo.com',
+  'https://player.twitch.tv',
+  'https://clips.twitch.tv',
+  'https://www.tiktok.com',
+  'https://t.me',
+  'https://www.dailymotion.com',
+  'https://geo.dailymotion.com',
+  'https://streamable.com',
+  'https://player.bilibili.com',
+  'https://rumble.com',
+  'https://odysee.com',
+  'https://archive.org',
+  'https://www.instagram.com',
+  'https://www.facebook.com',
+  'https://www.loom.com',
+  'https://player.kick.com',
+  'https://drive.google.com',
+]);
+
 interface EmbedPlayerProps {
-  kind: 'youtube' | 'vimeo' | 'twitch';
+  kind: 'youtube' | 'vimeo' | 'twitch' | 'tiktok' | 'telegram' | 'embed';
   videoId: string;
+  embedUrl?: string;
+  providerLabel?: string;
   speed: number;
   quality: VideoQualityTier;
   isPlaying: boolean;
@@ -131,6 +155,8 @@ function loadYouTubeApi(): Promise<void> {
 export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   kind,
   videoId,
+  embedUrl,
+  providerLabel,
   speed,
   quality,
   isPlaying,
@@ -770,6 +796,105 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
         src={twitchSrc}
         title={`Twitch livestream player: ${videoId}`}
         referrerPolicy={registerWatchHistory ? 'strict-origin-when-cross-origin' : 'no-referrer'}
+        allow="autoplay; fullscreen; picture-in-picture; encrypted-media; web-share"
+        loading="eager"
+        allowFullScreen
+        className="w-full h-full border-0 bg-black"
+      />
+    );
+  }
+
+  if (kind === 'tiktok') {
+    const safeTikTokId = /^\d{6,25}$/.test(videoId) ? videoId : '';
+    if (!safeTikTokId) {
+      return (
+        <div className="w-full h-full flex items-center justify-center bg-black text-xs text-[#8A9BB8] px-4 text-center">
+          Invalid TikTok video ID.
+        </div>
+      );
+    }
+    const tiktokSrc = `https://www.tiktok.com/player/v1/${encodeURIComponent(
+      safeTikTokId
+    )}?autoplay=1&music_info=1&description=1&rel=0`;
+    return (
+      <iframe
+        src={tiktokSrc}
+        title={`TikTok video player: ${safeTikTokId}`}
+        referrerPolicy="no-referrer"
+        allow="autoplay; fullscreen; picture-in-picture; encrypted-media; web-share"
+        loading="eager"
+        allowFullScreen
+        className="w-full h-full border-0 bg-black"
+      />
+    );
+  }
+
+  if (kind === 'telegram') {
+    const safePostPath = /^[A-Za-z][A-Za-z0-9_]{2,63}\/\d{1,12}(?:\/\d{1,12})?$/.test(videoId)
+      ? videoId
+      : '';
+    if (!safePostPath) {
+      return (
+        <div className="w-full h-full flex items-center justify-center bg-black text-xs text-[#8A9BB8] px-4 text-center">
+          Invalid Telegram post link.
+        </div>
+      );
+    }
+    const telegramSrc = `https://t.me/${safePostPath}?embed=1&dark=1`;
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[#070910] overflow-y-auto p-3">
+        <iframe
+          src={telegramSrc}
+          title={`Telegram post player: ${safePostPath}`}
+          referrerPolicy="no-referrer"
+          allow="autoplay; fullscreen; picture-in-picture"
+          loading="eager"
+          allowFullScreen
+          className="w-full max-w-[540px] h-full min-h-[360px] rounded-xl border border-[#23304C] bg-[#0D111C]"
+        />
+      </div>
+    );
+  }
+
+  if (kind === 'embed') {
+    let safeSrc = '';
+    try {
+      const candidate = embedUrl || videoId;
+      const parsed = new URL(candidate);
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password &&
+        ALLOWED_CLIENT_EMBED_ORIGINS.has(parsed.origin)
+      ) {
+        if (
+          (parsed.origin === 'https://player.twitch.tv' ||
+            parsed.origin === 'https://clips.twitch.tv') &&
+          !parsed.searchParams.has('parent')
+        ) {
+          const parentHost =
+            typeof window !== 'undefined' && window.location.hostname
+              ? window.location.hostname
+              : 'localhost';
+          parsed.searchParams.set('parent', parentHost);
+        }
+        safeSrc = parsed.toString();
+      }
+    } catch {
+      safeSrc = '';
+    }
+    if (!safeSrc) {
+      return (
+        <div className="w-full h-full flex items-center justify-center bg-black text-xs text-[#8A9BB8] px-4 text-center">
+          This embedded player origin is not supported.
+        </div>
+      );
+    }
+    return (
+      <iframe
+        src={safeSrc}
+        title={providerLabel ? `${providerLabel} video player` : 'Embedded video player'}
+        referrerPolicy="no-referrer"
         allow="autoplay; fullscreen; picture-in-picture; encrypted-media; web-share"
         loading="eager"
         allowFullScreen

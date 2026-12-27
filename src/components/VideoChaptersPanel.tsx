@@ -31,6 +31,7 @@ interface VideoChaptersPanelProps {
   onToggleLoopChapter: (chapter: VideoChapter) => void;
   onAddCustomChapters: (chapters: VideoChapter[]) => void;
   onAddCurrentTimeChapter: (title: string) => void;
+  embedded?: boolean;
 }
 
 export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
@@ -46,6 +47,7 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
   onToggleLoopChapter,
   onAddCustomChapters,
   onAddCurrentTimeChapter,
+  embedded = false,
 }) => {
   const listRef = useRef<HTMLUListElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
@@ -168,21 +170,27 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
   return (
     <section
       aria-label="Video Chapters"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+      className={
+        embedded
+          ? ''
+          : 'rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]'
+      }
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-            <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
-            Video Chapters
-            {chapters.length > 0 && (
-              <span className="font-mono-tabular text-xs font-medium text-[#8A9BB8]">
-                ({chapters.length})
-              </span>
-            )}
-          </h2>
-          <p className="text-xs text-[#8A9BB8] mt-0.5 truncate">
+          {!embedded && (
+            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
+              <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              Video Chapters
+              {chapters.length > 0 && (
+                <span className="font-mono-tabular text-xs font-medium text-[#8A9BB8]">
+                  ({chapters.length})
+                </span>
+              )}
+            </h2>
+          )}
+          <p className={`text-xs text-[#8A9BB8] truncate ${embedded ? '' : 'mt-0.5'}`}>
             {activeChapter
               ? `Now playing: ${activeChapter.title}`
               : 'Hover the seek bar for chapter tooltips'}

@@ -288,6 +288,54 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLinkShare(data) {
+      return data.keys().hasAll([
+          'senderUid',
+          'senderName',
+          'recipientEmail',
+          'title',
+          'url',
+          'sourceKind',
+          'fileName',
+          'note',
+          'playbackSpeed',
+          'resumeSec',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'senderUid',
+          'senderName',
+          'recipientEmail',
+          'title',
+          'url',
+          'sourceKind',
+          'fileName',
+          'note',
+          'playbackSpeed',
+          'resumeSec',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 200
+        && data.recipientEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.url is string && data.url.size() >= 8 && data.url.size() <= 1000
+        && data.url.matches('^https?://.+')
+        && data.sourceKind in ['link', 'file-bundle']
+        && data.fileName is string && data.fileName.size() <= 160
+        && data.note is string && data.note.size() <= 320
+        && data.playbackSpeed is number && data.playbackSpeed >= 0.25 && data.playbackSpeed <= 20
+        && data.resumeSec is number && data.resumeSec >= 0 && data.resumeSec <= 86400
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: /users/{userId} (PII restricted to owner/staff) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (isSelf(userId) || isStaff());
@@ -555,6 +603,58 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidId(logId) && isOwner();
+    }
+
+    // --- Collection: /linkShares/{shareId} (Sender/Recipient-only link & file requests) ---
+    match /linkShares/{shareId} {
+      allow get: if isValidId(shareId)
+        && isEmailVerified()
+        && (
+          existing().senderUid == request.auth.uid
+          || existing().recipientEmail == request.auth.token.email.lower()
+        );
+
+      allow list: if isEmailVerified()
+        && (
+          existing().senderUid == request.auth.uid
+          || existing().recipientEmail == request.auth.token.email.lower()
+        );
+
+      allow create: if isValidId(shareId)
+        && isEmailVerified()
+        && isValidLinkShare(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().recipientEmail == incoming().recipientEmail.lower()
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(shareId)
+        && isEmailVerified()
+        && isValidLinkShare(incoming())
+        && existing().status == 'pending'
+        && existing().recipientEmail == request.auth.token.email.lower()
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderName == existing().senderName
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().title == existing().title
+        && incoming().url == existing().url
+        && incoming().sourceKind == existing().sourceKind
+        && incoming().fileName == existing().fileName
+        && incoming().note == existing().note
+        && incoming().playbackSpeed == existing().playbackSpeed
+        && incoming().resumeSec == existing().resumeSec
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['accepted', 'declined']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(shareId)
+        && isEmailVerified()
+        && (
+          existing().senderUid == request.auth.uid
+          || existing().recipientEmail == request.auth.token.email.lower()
+        );
     }
   }
 }

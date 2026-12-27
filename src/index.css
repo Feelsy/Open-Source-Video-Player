@@ -1548,3 +1548,129 @@ input[type="range"].studio-progress-slider:hover::-moz-range-thumb {
   }
 }
 
+/* ============================================================
+   User Customization Overrides (Font Scale, Density, Corners,
+   Backdrop Glow/Grid Intensity & In-App Reduced Motion)
+   ============================================================ */
+
+html[data-font-scale="compact"] {
+  font-size: 14.5px;
+}
+
+html[data-font-scale="default"] {
+  font-size: 16px;
+}
+
+html[data-font-scale="large"] {
+  font-size: 17.5px;
+}
+
+html[data-font-scale="xl"] {
+  font-size: 19px;
+}
+
+html[data-density="compact"] main section {
+  padding: 0.9rem 1rem !important;
+}
+
+html[data-density="spacious"] main section {
+  padding: 1.75rem 1.85rem !important;
+}
+
+html[data-density="compact"] main {
+  padding-top: 1rem;
+  padding-bottom: 5.5rem;
+}
+
+html[data-density="spacious"] main {
+  padding-top: 2.25rem;
+  padding-bottom: 4rem;
+}
+
+/* Corner geometry customization across chamfered controls & panels */
+html[data-corners="rounded"] .vx-chamfer-sm,
+html[data-corners="rounded"] .vx-btn-cyber,
+html[data-corners="rounded"] .vx-btn-dashed,
+html[data-corners="rounded"] .vx-btn-green {
+  border-radius: 0.625rem !important;
+}
+
+html[data-corners="rounded"] .vx-chamfer-md,
+html[data-corners="rounded"] .vx-panel,
+html[data-corners="rounded"] .vx-stat-card {
+  border-radius: 1rem !important;
+}
+
+html[data-corners="rounded"] .vx-panel::before,
+html[data-corners="rounded"] .vx-panel::after,
+html[data-corners="rounded"] .vx-stat-card::before,
+html[data-corners="rounded"] .vx-stat-card::after {
+  display: none;
+}
+
+html[data-corners="sharp"] .vx-chamfer-sm,
+html[data-corners="sharp"] .vx-chamfer-md,
+html[data-corners="sharp"] .vx-panel,
+html[data-corners="sharp"] .vx-stat-card,
+html[data-corners="sharp"] .vx-btn-cyber,
+html[data-corners="sharp"] .vx-btn-dashed,
+html[data-corners="sharp"] .vx-btn-green,
+html[data-corners="sharp"] main section {
+  border-radius: 2px !important;
+}
+
+/* Background grid & ambient glow intensity */
+html[data-backdrop="subtle"] {
+  --vx-grid-line: rgba(138, 155, 184, 0.012);
+  --vx-wash-left: rgba(0, 240, 255, 0.04);
+  --vx-wash-right: rgba(255, 42, 109, 0.03);
+  --vx-shadow-glow: 0 0 0 transparent;
+}
+
+html[data-backdrop="subtle"] .vx-glow-cyan,
+html[data-backdrop="subtle"] .vx-glow-magenta,
+html[data-backdrop="subtle"] .vx-glow-yellow,
+html[data-backdrop="subtle"] .vx-glow-green,
+html[data-backdrop="subtle"] .vx-nav-active {
+  text-shadow: none !important;
+}
+
+html[data-backdrop="minimal"] {
+  --vx-grid-line: transparent !important;
+  --vx-wash-left: transparent !important;
+  --vx-wash-right: transparent !important;
+  --vx-shadow-glow: 0 0 0 transparent !important;
+}
+
+html[data-backdrop="minimal"] body,
+html[data-backdrop="minimal"] .vx-app-shell {
+  background-image: none !important;
+}
+
+html[data-backdrop="minimal"] .vx-glow-cyan,
+html[data-backdrop="minimal"] .vx-glow-magenta,
+html[data-backdrop="minimal"] .vx-glow-yellow,
+html[data-backdrop="minimal"] .vx-glow-green,
+html[data-backdrop="minimal"] .vx-nav-active,
+html[data-backdrop="minimal"] .vx-title-link:hover {
+  text-shadow: none !important;
+}
+
+html[data-backdrop="minimal"] .vx-panel::before,
+html[data-backdrop="minimal"] .vx-panel::after,
+html[data-backdrop="minimal"] .vx-stat-card::before,
+html[data-backdrop="minimal"] .vx-stat-card::after {
+  opacity: 0.35;
+}
+
+/* Explicit in-app reduced motion toggle */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+

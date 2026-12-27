@@ -10,17 +10,45 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { GoogleGenAI } from '@google/genai';
 import {
+  discoverOembedMediaFromHtml,
+  extractJsonLdVideoFromHtml,
+  getExtraPlatformStreamHeaders,
+  isAllowedEmbedUrl,
+  resolveExtendedPlatformVideo,
+} from './server/platformResolvers.ts';
+import type { FallbackEmbedInfo, ResolverDeps } from './server/platformResolvers.ts';
+import {
+  ApiAiTranscriptUrlSchema,
   ApiLiveChatQuerySchema,
   ApiUrlPayloadSchema,
   ApiVideoDetailsQuerySchema,
   ApiYouTubeChaptersQuerySchema,
+  ApiYouTubeTranscriptQuerySchema,
   hasControlChars,
   LocalShareCodeSchema,
   LocalShareCreatePayloadSchema,
   sanitizePlainText,
   stripDangerousKeys,
 } from './src/utils/runtimeValidation.ts';
+
+// Dedicated module-scope audio client pinned to v1beta (SDK 3.0+ defaults to v1 where gemini-3.5-transcribe returns 404).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const MAX_TRANSCRIPT_MEDIA_BYTES = 60 * 1024 * 1024;
+const MAX_TRANSCRIPT_DURATION_SEC = 20 * 60;
+const TRANSCRIPT_CHUNK_MIN_SEC = 8;
+const TRANSCRIPT_CHUNK_TARGET_SEC = 18;
+const TRANSCRIPT_CHUNK_MAX_SEC = 28;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -137,7 +165,8 @@ async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
     return cachedGoogleCerts.certs;
   }
   const res = await fetch(
-    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+    { signal: AbortSignal.timeout(5000) }
   );
   if (!res.ok) {
     throw new Error('Unable to fetch Firebase public signing certificates.');
@@ -277,6 +306,7 @@ async function resolveAdminCallerRole(
   try {
     const profileRes = await fetch(docUrl, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
     });
     if (!profileRes.ok) {
       return { status: 403, error: 'Admin panel access required.' };
@@ -549,6 +579,15 @@ function normalizeSingleByteRange(rawRange: unknown): string | null {
   return `bytes=${startStr}-${endStr}`;
 }
 
+function sanitizeAcceptRangesHeader(raw: string | null): 'bytes' | 'none' {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'none' ? 'none' : 'bytes';
+}
+
+function isDomainOrSubdomain(hostname: string, domains: string[]): boolean {
+  const host = hostname.toLowerCase();
+  return domains.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
 async function pipeUpstreamMediaStream(
   upstream: globalThis.Response,
   req: Request,
@@ -563,7 +602,7 @@ async function pipeUpstreamMediaStream(
   res.setHeader('Content-Type', options.rawMime);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+  res.setHeader('Accept-Ranges', sanitizeAcceptRangesHeader(upstream.headers.get('accept-ranges')));
 
   const contentLen = upstream.headers.get('content-length');
   if (contentLen && /^\d+$/.test(contentLen)) {
@@ -676,6 +715,10 @@ function isPrivateOrBlockedIP(ip: string): boolean {
     if (
       lower === '::' ||
       lower === '::1' ||
+      lower.startsWith('64:ff9b:') ||
+      lower.startsWith('2001:db8:') ||
+      lower.startsWith('2001:0:') ||
+      lower.startsWith('2002:') ||
       lower.startsWith('fe8') ||
       lower.startsWith('fe9') ||
       lower.startsWith('fea') ||
@@ -872,6 +915,7 @@ export function createSlidingWindowLimiter(opts: {
   maxRequests: number;
   keyPrefix: string;
 }) {
+  const MAX_RATE_BUCKETS = 10_000;
   const buckets = new Map<string, RateBucket>();
 
   const cleanupTimer = setInterval(() => {
@@ -891,6 +935,16 @@ export function createSlidingWindowLimiter(opts: {
     const existing = buckets.get(key);
 
     if (!existing || now >= existing.resetAt) {
+      if (buckets.size >= MAX_RATE_BUCKETS && !buckets.has(key)) {
+        for (const [k, b] of buckets.entries()) {
+          if (now >= b.resetAt) buckets.delete(k);
+          if (buckets.size < MAX_RATE_BUCKETS) break;
+        }
+        if (buckets.size >= MAX_RATE_BUCKETS) {
+          const oldestKey = buckets.keys().next().value;
+          if (oldestKey !== undefined) buckets.delete(oldestKey);
+        }
+      }
       buckets.set(key, { count: 1, resetAt: now + opts.windowMs });
       res.setHeader('RateLimit-Limit', String(opts.maxRequests));
       res.setHeader('RateLimit-Remaining', String(Math.max(0, opts.maxRequests - 1)));
@@ -972,11 +1026,994 @@ function isAdStreamCandidate(rawUrl: string): boolean {
   }
 }
 
+interface SocialResolvedMedia {
+  kind: 'direct' | 'hls' | 'tiktok' | 'telegram';
+  streamUrl?: string;
+  videoId?: string;
+  originalUrl: string;
+  title: string;
+  description?: string;
+  channelName?: string;
+  channelUrl?: string;
+  thumbnailUrl?: string;
+  durationSec?: number | null;
+  proxyRecommended?: boolean;
+  fallbackEmbed?: {
+    kind: 'tiktok' | 'telegram';
+    videoId: string;
+    originalUrl: string;
+    title: string;
+  };
+  platform: 'twitter' | 'telegram' | 'tiktok';
+}
+
 type ExtractedServerMedia =
   | { kind: 'youtube'; videoId: string; originalUrl: string; title: string }
   | { kind: 'vimeo'; videoId: string; originalUrl: string; title: string }
   | { kind: 'twitch'; channel: string; originalUrl: string; title: string }
-  | { kind: 'hls' | 'direct'; streamUrl: string; title: string };
+  | {
+      kind: 'tiktok' | 'telegram';
+      videoId: string;
+      originalUrl: string;
+      title: string;
+    }
+  | {
+      kind: 'embed';
+      embedUrl: string;
+      provider: string;
+      originalUrl: string;
+      title: string;
+    }
+  | {
+      kind: 'hls' | 'direct';
+      streamUrl: string;
+      title: string;
+      originalUrl?: string;
+      proxyRecommended?: boolean;
+      fallbackEmbed?: FallbackEmbedInfo;
+    };
+
+const BROWSER_RESOLVER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+
+function decodeHtmlEntitiesPlain(val: string): string {
+  return val
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function parseDurationLabelToSec(label: string): number | null {
+  const cleaned = label.trim();
+  const match = cleaned.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1] || 0);
+  const m = Number(match[2] || 0);
+  const s = Number(match[3] || 0);
+  const total = h * 3600 + m * 60 + s;
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
+function formatSocialPreviewDuration(sec: number | null | undefined): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return '';
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function hostMatchesSuffix(hostname: string, suffixes: string[]): boolean {
+  const lower = hostname.toLowerCase();
+  return suffixes.some((suffix) => lower === suffix || lower.endsWith(`.${suffix}`));
+}
+
+function buildPlatformStreamHeaders(targetUrl: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': BROWSER_RESOLVER_UA,
+  };
+  try {
+    const host = new URL(targetUrl).hostname.toLowerCase();
+    if (hostMatchesSuffix(host, ['twimg.com'])) {
+      headers.Referer = 'https://x.com/';
+      headers.Origin = 'https://x.com';
+    } else if (hostMatchesSuffix(host, ['telesco.pe', 'telegram.org'])) {
+      headers.Referer = 'https://t.me/';
+    } else if (
+      hostMatchesSuffix(host, [
+        'tiktokcdn.com',
+        'tiktokcdn-us.com',
+        'tiktokcdn-eu.com',
+        'tikwm.com',
+        'tiktokv.com',
+        'byteicdn.com',
+        'ibytedtos.com',
+        'ttwstatic.com',
+      ])
+    ) {
+      headers.Referer = 'https://www.tiktok.com/';
+      headers.Origin = 'https://www.tiktok.com';
+    } else {
+      const extraHeaders = getExtraPlatformStreamHeaders(host);
+      if (extraHeaders) {
+        Object.assign(headers, extraHeaders);
+      }
+    }
+  } catch {
+    // Keep default headers if URL parsing fails
+  }
+  return headers;
+}
+
+function getPlatformResolverDeps(): ResolverDeps {
+  return {
+    validatePublicHttpUrl,
+    safePublicFetch,
+    readResponseTextWithLimit,
+    resolveCandidateUrl,
+    stripDangerousKeys,
+    decodeHtmlEntitiesPlain,
+    parseDurationLabelToSec,
+    browserUserAgent: BROWSER_RESOLVER_UA,
+  };
+}
+
+const TWITTER_SERVER_HOSTS = new Set([
+  'twitter.com',
+  'mobile.twitter.com',
+  'x.com',
+  'mobile.x.com',
+  'fxtwitter.com',
+  'fixupx.com',
+  'vxtwitter.com',
+  'fixvx.com',
+  'twittpr.com',
+]);
+
+function parseTwitterTweetUrlServer(
+  rawUrl: string
+): { tweetId: string; username?: string; canonicalUrl: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (!TWITTER_SERVER_HOSTS.has(host)) return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const statusIdx = parts.findIndex(
+      (p) => p.toLowerCase() === 'status' || p.toLowerCase() === 'statuses'
+    );
+    if (statusIdx === -1 || statusIdx + 1 >= parts.length) return null;
+    const tweetId = parts[statusIdx + 1];
+    if (!/^\d{5,25}$/.test(tweetId)) return null;
+    const username =
+      statusIdx > 0 &&
+      parts[statusIdx - 1].toLowerCase() !== 'i' &&
+      /^[A-Za-z0-9_]{1,32}$/.test(parts[statusIdx - 1])
+        ? parts[statusIdx - 1]
+        : undefined;
+    const canonicalUrl = username
+      ? `https://x.com/${username}/status/${tweetId}`
+      : `https://x.com/i/status/${tweetId}`;
+    return { tweetId, username, canonicalUrl };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTwitterVideoServer(
+  rawUrl: string
+): Promise<SocialResolvedMedia | { error: string } | null> {
+  const info = parseTwitterTweetUrlServer(rawUrl);
+  if (!info) return null;
+
+  const pickBestVariant = (
+    variants: Array<{ content_type?: string; contentType?: string; url?: string; bitrate?: number }> | undefined
+  ): { url: string; kind: 'direct' | 'hls' } | null => {
+    if (!Array.isArray(variants) || variants.length === 0) return null;
+    const mp4s = variants
+      .filter((v) => {
+        const ct = (v.content_type || v.contentType || '').toLowerCase();
+        return typeof v.url === 'string' && (ct.includes('mp4') || /\.mp4(\?|$)/i.test(v.url));
+      })
+      .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+    if (mp4s[0]?.url) {
+      return { url: mp4s[0].url, kind: 'direct' };
+    }
+    const hls = variants.find((v) => {
+      const ct = (v.content_type || v.contentType || '').toLowerCase();
+      return typeof v.url === 'string' && (ct.includes('mpegurl') || v.url.includes('.m3u8'));
+    });
+    if (hls?.url) {
+      return { url: hls.url, kind: 'hls' };
+    }
+    return null;
+  };
+
+  let sawTweetWithoutVideo = false;
+
+  // 1. FxTwitter public API v2
+  for (const apiUrl of [
+    `https://api.fxtwitter.com/2/status/${info.tweetId}`,
+    `https://api.fxtwitter.com/${info.username || 'i'}/status/${info.tweetId}`,
+  ]) {
+    try {
+      const { response } = await safePublicFetch(apiUrl, {
+        timeoutMs: 6500,
+        maxRedirects: 2,
+        headers: {
+          'User-Agent': 'VeloxMediaResolver/1.0 (+https://velox.app)',
+          Accept: 'application/json',
+        },
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      const rawText = await readResponseTextWithLimit(response, 350_000);
+      const data = stripDangerousKeys(JSON.parse(rawText)) as {
+        tweet?: {
+          text?: string;
+          author?: { name?: string; screen_name?: string; url?: string };
+          media?: {
+            videos?: Array<{
+              url?: string;
+              thumbnail_url?: string;
+              duration?: number;
+              variants?: Array<{ content_type?: string; url?: string; bitrate?: number }>;
+            }>;
+            all?: Array<{
+              type?: string;
+              url?: string;
+              thumbnail_url?: string;
+              duration?: number;
+              variants?: Array<{ content_type?: string; url?: string; bitrate?: number }>;
+            }>;
+          };
+        };
+      };
+      const tweet = data?.tweet;
+      if (!tweet) continue;
+
+      const videoObj =
+        tweet.media?.videos?.[0] ||
+        tweet.media?.all?.find((m) => m.type === 'video' || m.type === 'gif');
+
+      if (!videoObj) {
+        sawTweetWithoutVideo = true;
+        break;
+      }
+
+      const bestVariant = pickBestVariant(videoObj.variants);
+      const rawStream =
+        bestVariant?.url || (typeof videoObj.url === 'string' ? videoObj.url : '');
+      if (rawStream) {
+        const safeStream = await validatePublicHttpUrl(rawStream);
+        const screenName = tweet.author?.screen_name || info.username || '';
+        const authorName = tweet.author?.name || (screenName ? `@${screenName}` : 'X / Twitter');
+        const text = typeof tweet.text === 'string' ? tweet.text.trim() : '';
+        const shortText = text.replace(/https?:\/\/t\.co\/\S+/g, '').trim().slice(0, 90);
+        const thumb =
+          typeof videoObj.thumbnail_url === 'string'
+            ? resolveCandidateUrl(videoObj.thumbnail_url, info.canonicalUrl) || undefined
+            : undefined;
+        const dur =
+          typeof videoObj.duration === 'number' &&
+          Number.isFinite(videoObj.duration) &&
+          videoObj.duration > 0
+            ? videoObj.duration
+            : null;
+        return {
+          platform: 'twitter',
+          kind:
+            bestVariant?.kind === 'hls' || safeStream.pathname.toLowerCase().endsWith('.m3u8')
+              ? 'hls'
+              : 'direct',
+          streamUrl: safeStream.toString(),
+          originalUrl: info.canonicalUrl,
+          title: shortText ? `${authorName}: ${shortText}` : `X Video · ${authorName}`,
+          description: text || undefined,
+          channelName: screenName ? `${authorName} (@${screenName})` : authorName,
+          channelUrl: screenName ? `https://x.com/${screenName}` : undefined,
+          thumbnailUrl: thumb,
+          durationSec: dur,
+          proxyRecommended: false,
+        };
+      }
+    } catch {
+      // Try next X resolver fallback
+    }
+  }
+
+  // 2. VxTwitter public API fallback
+  if (!sawTweetWithoutVideo) {
+    try {
+      const { response } = await safePublicFetch(
+        `https://api.vxtwitter.com/${info.username || 'i'}/status/${info.tweetId}`,
+        {
+          timeoutMs: 6500,
+          maxRedirects: 2,
+          headers: {
+            'User-Agent': 'VeloxMediaResolver/1.0',
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (response.ok) {
+        const rawText = await readResponseTextWithLimit(response, 350_000);
+        const data = stripDangerousKeys(JSON.parse(rawText)) as {
+          text?: string;
+          user_name?: string;
+          user_screen_name?: string;
+          media_extended?: Array<{
+            type?: string;
+            url?: string;
+            thumbnail_url?: string;
+            duration_millis?: number;
+          }>;
+        };
+        const videoItem = data.media_extended?.find(
+          (m) => (m.type === 'video' || m.type === 'gif') && typeof m.url === 'string'
+        );
+        if (videoItem?.url) {
+          const safeStream = await validatePublicHttpUrl(videoItem.url);
+          const screenName = data.user_screen_name || info.username || '';
+          const authorName = data.user_name || (screenName ? `@${screenName}` : 'X / Twitter');
+          const text = typeof data.text === 'string' ? data.text.trim() : '';
+          const shortText = text.replace(/https?:\/\/t\.co\/\S+/g, '').trim().slice(0, 90);
+          return {
+            platform: 'twitter',
+            kind: safeStream.pathname.toLowerCase().endsWith('.m3u8') ? 'hls' : 'direct',
+            streamUrl: safeStream.toString(),
+            originalUrl: info.canonicalUrl,
+            title: shortText ? `${authorName}: ${shortText}` : `X Video · ${authorName}`,
+            description: text || undefined,
+            channelName: screenName ? `${authorName} (@${screenName})` : authorName,
+            channelUrl: screenName ? `https://x.com/${screenName}` : undefined,
+            thumbnailUrl:
+              typeof videoItem.thumbnail_url === 'string'
+                ? resolveCandidateUrl(videoItem.thumbnail_url, info.canonicalUrl) || undefined
+                : undefined,
+            durationSec:
+              typeof videoItem.duration_millis === 'number' && videoItem.duration_millis > 0
+                ? videoItem.duration_millis / 1000
+                : null,
+            proxyRecommended: false,
+          };
+        }
+        if (Array.isArray(data.media_extended)) {
+          sawTweetWithoutVideo = true;
+        }
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Try official syndication fallback
+    }
+  }
+
+  // 3. Official Twitter syndication endpoint fallback
+  if (!sawTweetWithoutVideo) {
+    try {
+      const numericId = Number(info.tweetId);
+      const token = Number.isFinite(numericId)
+        ? ((numericId / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '')
+        : 'velox';
+      const { response } = await safePublicFetch(
+        `https://cdn.syndication.twimg.com/tweet-result?id=${encodeURIComponent(info.tweetId)}&lang=en&token=${encodeURIComponent(token || 'velox')}`,
+        {
+          timeoutMs: 6500,
+          maxRedirects: 2,
+          headers: {
+            'User-Agent': BROWSER_RESOLVER_UA,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (response.ok) {
+        const rawText = await readResponseTextWithLimit(response, 350_000);
+        const data = stripDangerousKeys(JSON.parse(rawText)) as {
+          text?: string;
+          user?: { name?: string; screen_name?: string };
+          mediaDetails?: Array<{
+            type?: string;
+            media_url_https?: string;
+            video_info?: {
+              duration_millis?: number;
+              variants?: Array<{ content_type?: string; url?: string; bitrate?: number }>;
+            };
+          }>;
+        };
+        const videoItem = data.mediaDetails?.find(
+          (m) => (m.type === 'video' || m.type === 'animated_gif') && m.video_info?.variants
+        );
+        const bestVariant = pickBestVariant(videoItem?.video_info?.variants);
+        if (bestVariant?.url) {
+          const safeStream = await validatePublicHttpUrl(bestVariant.url);
+          const screenName = data.user?.screen_name || info.username || '';
+          const authorName = data.user?.name || (screenName ? `@${screenName}` : 'X / Twitter');
+          const text = typeof data.text === 'string' ? data.text.trim() : '';
+          const shortText = text.replace(/https?:\/\/t\.co\/\S+/g, '').trim().slice(0, 90);
+          return {
+            platform: 'twitter',
+            kind: bestVariant.kind,
+            streamUrl: safeStream.toString(),
+            originalUrl: info.canonicalUrl,
+            title: shortText ? `${authorName}: ${shortText}` : `X Video · ${authorName}`,
+            description: text || undefined,
+            channelName: screenName ? `${authorName} (@${screenName})` : authorName,
+            channelUrl: screenName ? `https://x.com/${screenName}` : undefined,
+            thumbnailUrl:
+              typeof videoItem?.media_url_https === 'string'
+                ? resolveCandidateUrl(videoItem.media_url_https, info.canonicalUrl) || undefined
+                : undefined,
+            durationSec:
+              typeof videoItem?.video_info?.duration_millis === 'number' &&
+              videoItem.video_info.duration_millis > 0
+                ? videoItem.video_info.duration_millis / 1000
+                : null,
+            proxyRecommended: false,
+          };
+        }
+        sawTweetWithoutVideo = true;
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Fall through to clear user error
+    }
+  }
+
+  return {
+    error: sawTweetWithoutVideo
+      ? 'That X/Twitter post does not contain a playable video or GIF.'
+      : 'Could not extract video from that X/Twitter link. Make sure the post is public and contains a video.',
+  };
+}
+
+const TELEGRAM_SERVER_HOSTS = new Set(['t.me', 'telegram.me', 'telegram.dog']);
+const TELEGRAM_SERVER_RESERVED = new Set([
+  'addemoji',
+  'addlist',
+  'addstickers',
+  'addtheme',
+  'bg',
+  'boost',
+  'c',
+  'contact',
+  'giftcode',
+  'iv',
+  'joinchat',
+  'login',
+  'proxy',
+  'setlanguage',
+  'share',
+  'socks',
+]);
+
+function parseTelegramPostUrlServer(
+  rawUrl: string
+): { channel: string; postId: string; postPath: string; canonicalUrl: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (!TELEGRAM_SERVER_HOSTS.has(host)) return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const offset = parts[0]?.toLowerCase() === 's' ? 1 : 0;
+    if (parts.length < offset + 2) return null;
+    const channel = parts[offset];
+    if (!/^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(channel)) return null;
+    if (TELEGRAM_SERVER_RESERVED.has(channel.toLowerCase())) return null;
+    const second = parts[offset + 1];
+    const third = parts[offset + 2];
+    if (third && /^\d{1,12}$/.test(second) && /^\d{1,12}$/.test(third)) {
+      const postPath = `${channel}/${second}/${third}`;
+      return {
+        channel,
+        postId: third,
+        postPath,
+        canonicalUrl: `https://t.me/${postPath}`,
+      };
+    }
+    if (/^\d{1,12}$/.test(second)) {
+      const postPath = `${channel}/${second}`;
+      return {
+        channel,
+        postId: second,
+        postPath,
+        canonicalUrl: `https://t.me/${postPath}`,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseTelegramHtmlSnippet(html: string, baseUrl: string): {
+  videoUrl?: string;
+  thumbnailUrl?: string;
+  author?: string;
+  text?: string;
+  durationSec?: number | null;
+} {
+  const videoMatch =
+    html.match(/<video[^>]+src=["']([^"']+)["']/i) ||
+    html.match(/<source[^>]+src=["']([^"']+)["']/i);
+  const videoUrl = videoMatch?.[1]
+    ? resolveCandidateUrl(videoMatch[1], baseUrl) || undefined
+    : undefined;
+
+  const thumbMatch =
+    html.match(/tgme_widget_message_video_thumb[^>]*background-image\s*:\s*url\(['"]?([^'")]+)['"]?\)/i) ||
+    html.match(/<video[^>]+poster=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+  const thumbnailUrl = thumbMatch?.[1]
+    ? resolveCandidateUrl(thumbMatch[1], baseUrl) || undefined
+    : undefined;
+
+  const authorMatch = html.match(
+    /tgme_widget_message_owner_name[^>]*>([\s\S]{1,180}?)<\/(?:a|span|div)>/i
+  );
+  const author = authorMatch?.[1] ? decodeHtmlEntitiesPlain(authorMatch[1]) : undefined;
+
+  const textMatch = html.match(
+    /tgme_widget_message_text[^>]*>([\s\S]{1,2000}?)<\/div>/i
+  );
+  const text = textMatch?.[1] ? decodeHtmlEntitiesPlain(textMatch[1]) : undefined;
+
+  const durMatch = html.match(/message_video_duration[^>]*>([^<]{1,16})<\/time>/i);
+  const durationSec = durMatch?.[1] ? parseDurationLabelToSec(decodeHtmlEntitiesPlain(durMatch[1])) : null;
+
+  return { videoUrl, thumbnailUrl, author, text, durationSec };
+}
+
+async function resolveTelegramVideoServer(
+  rawUrl: string
+): Promise<SocialResolvedMedia | { error: string } | null> {
+  const info = parseTelegramPostUrlServer(rawUrl);
+  if (!info) return null;
+
+  const fallbackMeta: {
+    author?: string;
+    text?: string;
+    thumbnailUrl?: string;
+    durationSec?: number | null;
+  } = {};
+
+  // 1. Official public Telegram embed HTML
+  try {
+    const embedUrl = `https://t.me/${info.postPath}?embed=1&mode=tme`;
+    const { response } = await safePublicFetch(embedUrl, {
+      timeoutMs: 7000,
+      maxRedirects: 2,
+      headers: {
+        'User-Agent': BROWSER_RESOLVER_UA,
+        Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+      },
+    });
+    if (response.ok) {
+      const html = await readResponseTextWithLimit(response, 500_000);
+      const parsed = parseTelegramHtmlSnippet(html, embedUrl);
+      if (parsed.author) fallbackMeta.author = parsed.author;
+      if (parsed.text) fallbackMeta.text = parsed.text;
+      if (parsed.thumbnailUrl) fallbackMeta.thumbnailUrl = parsed.thumbnailUrl;
+      if (parsed.durationSec) fallbackMeta.durationSec = parsed.durationSec;
+
+      if (parsed.videoUrl) {
+        const safeStream = await validatePublicHttpUrl(parsed.videoUrl);
+        const channelLabel = parsed.author || `@${info.channel}`;
+        const shortText = (parsed.text || '').slice(0, 80);
+        return {
+          platform: 'telegram',
+          kind: safeStream.pathname.toLowerCase().endsWith('.m3u8') ? 'hls' : 'direct',
+          streamUrl: safeStream.toString(),
+          originalUrl: info.canonicalUrl,
+          title: shortText ? `${channelLabel}: ${shortText}` : `Telegram · ${channelLabel}`,
+          description: parsed.text || undefined,
+          channelName: channelLabel,
+          channelUrl: `https://t.me/${info.channel}`,
+          thumbnailUrl: parsed.thumbnailUrl,
+          durationSec: parsed.durationSec || null,
+          proxyRecommended: false,
+          fallbackEmbed: {
+            kind: 'telegram',
+            videoId: info.postPath,
+            originalUrl: info.canonicalUrl,
+            title: shortText ? `${channelLabel}: ${shortText}` : `Telegram · ${channelLabel}`,
+          },
+        };
+      }
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to /s/ preview scrape
+  }
+
+  // 2. Public channel preview page fallback
+  try {
+    const previewUrl = `https://t.me/s/${info.postPath}`;
+    const { response } = await safePublicFetch(previewUrl, {
+      timeoutMs: 7000,
+      maxRedirects: 2,
+      headers: {
+        'User-Agent': BROWSER_RESOLVER_UA,
+        Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+      },
+    });
+    if (response.ok) {
+      const html = await readResponseTextWithLimit(response, 800_000);
+      const marker = `data-post="${info.channel}/${info.postId}"`;
+      const idx = html.toLowerCase().indexOf(marker.toLowerCase());
+      const snippet = idx >= 0 ? html.slice(idx, idx + 25_000) : html;
+      const nextIdx = idx >= 0 ? snippet.indexOf('data-post="', marker.length) : -1;
+      const bounded = nextIdx > 0 ? snippet.slice(0, nextIdx) : snippet;
+
+      const parsed = parseTelegramHtmlSnippet(bounded, previewUrl);
+      if (parsed.author && !fallbackMeta.author) fallbackMeta.author = parsed.author;
+      if (parsed.text && !fallbackMeta.text) fallbackMeta.text = parsed.text;
+      if (parsed.thumbnailUrl && !fallbackMeta.thumbnailUrl) fallbackMeta.thumbnailUrl = parsed.thumbnailUrl;
+      if (parsed.durationSec && !fallbackMeta.durationSec) fallbackMeta.durationSec = parsed.durationSec;
+
+      if (parsed.videoUrl) {
+        const safeStream = await validatePublicHttpUrl(parsed.videoUrl);
+        const channelLabel = fallbackMeta.author || `@${info.channel}`;
+        const shortText = (fallbackMeta.text || '').slice(0, 80);
+        return {
+          platform: 'telegram',
+          kind: safeStream.pathname.toLowerCase().endsWith('.m3u8') ? 'hls' : 'direct',
+          streamUrl: safeStream.toString(),
+          originalUrl: info.canonicalUrl,
+          title: shortText ? `${channelLabel}: ${shortText}` : `Telegram · ${channelLabel}`,
+          description: fallbackMeta.text || undefined,
+          channelName: channelLabel,
+          channelUrl: `https://t.me/${info.channel}`,
+          thumbnailUrl: fallbackMeta.thumbnailUrl,
+          durationSec: fallbackMeta.durationSec || null,
+          proxyRecommended: false,
+          fallbackEmbed: {
+            kind: 'telegram',
+            videoId: info.postPath,
+            originalUrl: info.canonicalUrl,
+            title: shortText ? `${channelLabel}: ${shortText}` : `Telegram · ${channelLabel}`,
+          },
+        };
+      }
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall back to official Telegram embed iframe
+  }
+
+  // 3. Official Telegram post embed fallback (handles large videos / widget-only posts)
+  const channelLabel = fallbackMeta.author || `@${info.channel}`;
+  const shortText = (fallbackMeta.text || '').slice(0, 80);
+  return {
+    platform: 'telegram',
+    kind: 'telegram',
+    videoId: info.postPath,
+    originalUrl: info.canonicalUrl,
+    title: shortText ? `${channelLabel}: ${shortText}` : `Telegram · @${info.channel}/${info.postId}`,
+    description: fallbackMeta.text || undefined,
+    channelName: channelLabel,
+    channelUrl: `https://t.me/${info.channel}`,
+    thumbnailUrl: fallbackMeta.thumbnailUrl,
+    durationSec: fallbackMeta.durationSec || null,
+  };
+}
+
+const TIKTOK_SERVER_HOSTS = new Set([
+  'tiktok.com',
+  'm.tiktok.com',
+  'vm.tiktok.com',
+  'vt.tiktok.com',
+]);
+
+function parseTikTokUrlServer(
+  rawUrl: string
+): { videoId?: string; username?: string; isShortLink: boolean; canonicalUrl: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (!TIKTOK_SERVER_HOSTS.has(host)) return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com' || (parts[0] === 't' && parts[1])) {
+      return { isShortLink: true, canonicalUrl: parsed.toString() };
+    }
+    const vidMatch = parsed.pathname.match(/\/@([A-Za-z0-9_.-]{1,40})\/video\/(\d{6,25})/);
+    if (vidMatch) {
+      return {
+        username: vidMatch[1],
+        videoId: vidMatch[2],
+        isShortLink: false,
+        canonicalUrl: `https://www.tiktok.com/@${vidMatch[1]}/video/${vidMatch[2]}`,
+      };
+    }
+    const embedMatch = parsed.pathname.match(/\/(?:embed\/v2|player\/v1|v)\/(\d{6,25})/);
+    if (embedMatch) {
+      return {
+        videoId: embedMatch[1],
+        isShortLink: false,
+        canonicalUrl: `https://www.tiktok.com/embed/v2/${embedMatch[1]}`,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTikTokVideoServer(
+  rawUrl: string
+): Promise<SocialResolvedMedia | { error: string } | null> {
+  let info = parseTikTokUrlServer(rawUrl);
+  if (!info) return null;
+
+  // Expand short links (vm.tiktok.com, vt.tiktok.com, /t/...) safely
+  if (info.isShortLink) {
+    try {
+      const { response, finalUrl } = await safePublicFetch(rawUrl, {
+        method: 'GET',
+        timeoutMs: 7000,
+        maxRedirects: 5,
+        headers: {
+          'User-Agent': BROWSER_RESOLVER_UA,
+          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+        },
+      });
+      await response.body?.cancel().catch(() => {});
+      const expanded = parseTikTokUrlServer(finalUrl.toString());
+      if (expanded && !expanded.isShortLink) {
+        info = expanded;
+      }
+    } catch {
+      // Proceed with original short URL to TikWM resolver
+    }
+  }
+
+  const canonicalUrl = info.canonicalUrl;
+  const fallbackEmbed = info.videoId
+    ? {
+        kind: 'tiktok' as const,
+        videoId: info.videoId,
+        originalUrl: canonicalUrl,
+        title: info.username ? `TikTok · @${info.username}` : `TikTok · ${info.videoId}`,
+      }
+    : undefined;
+
+  // 1. Primary resolver: TikWM public JSON API (direct MP4 without watermark)
+  try {
+    const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(canonicalUrl)}`;
+    const { response } = await safePublicFetch(apiUrl, {
+      timeoutMs: 8000,
+      maxRedirects: 2,
+      headers: {
+        'User-Agent': BROWSER_RESOLVER_UA,
+        Accept: 'application/json',
+      },
+    });
+    if (response.ok) {
+      const rawText = await readResponseTextWithLimit(response, 350_000);
+      const parsed = stripDangerousKeys(JSON.parse(rawText)) as {
+        code?: number;
+        data?: {
+          id?: string;
+          title?: string;
+          play?: string;
+          hdplay?: string;
+          wmplay?: string;
+          cover?: string;
+          origin_cover?: string;
+          duration?: number;
+          author?: { nickname?: string; unique_id?: string };
+        };
+      };
+      const d = parsed?.data;
+      const rawCandidate =
+        (parsed?.code === 0 &&
+          (typeof d?.hdplay === 'string' && d.hdplay
+            ? d.hdplay
+            : typeof d?.play === 'string' && d.play
+              ? d.play
+              : typeof d?.wmplay === 'string' && d.wmplay
+                ? d.wmplay
+                : '')) ||
+        '';
+      if (rawCandidate) {
+        const resolvedStream = resolveCandidateUrl(rawCandidate, 'https://www.tikwm.com/');
+        if (resolvedStream) {
+          const safeStream = await validatePublicHttpUrl(resolvedStream);
+          const resolvedVideoId =
+            typeof d?.id === 'string' && /^\d{6,25}$/.test(d.id) ? d.id : info.videoId;
+          const uniqueId = d?.author?.unique_id || info.username || '';
+          const authorName = d?.author?.nickname || (uniqueId ? `@${uniqueId}` : 'TikTok');
+          const caption = typeof d?.title === 'string' ? d.title.trim() : '';
+          const shortCaption = caption.slice(0, 90);
+          const rawThumb =
+            typeof d?.cover === 'string' && d.cover
+              ? d.cover
+              : typeof d?.origin_cover === 'string'
+                ? d.origin_cover
+                : '';
+          const thumb = rawThumb
+            ? resolveCandidateUrl(rawThumb, 'https://www.tikwm.com/') || undefined
+            : undefined;
+          const dur =
+            typeof d?.duration === 'number' && Number.isFinite(d.duration) && d.duration > 0
+              ? d.duration
+              : null;
+          const resolvedTitle = shortCaption
+            ? `${authorName}: ${shortCaption}`
+            : `TikTok · ${authorName}`;
+          return {
+            platform: 'tiktok',
+            kind: safeStream.pathname.toLowerCase().endsWith('.m3u8') ? 'hls' : 'direct',
+            streamUrl: safeStream.toString(),
+            originalUrl:
+              resolvedVideoId && uniqueId
+                ? `https://www.tiktok.com/@${uniqueId}/video/${resolvedVideoId}`
+                : canonicalUrl,
+            title: resolvedTitle,
+            description: caption || undefined,
+            channelName: uniqueId ? `${authorName} (@${uniqueId})` : authorName,
+            channelUrl: uniqueId ? `https://www.tiktok.com/@${uniqueId}` : undefined,
+            thumbnailUrl: thumb,
+            durationSec: dur,
+            proxyRecommended: true,
+            fallbackEmbed: resolvedVideoId
+              ? {
+                  kind: 'tiktok',
+                  videoId: resolvedVideoId,
+                  originalUrl: canonicalUrl,
+                  title: resolvedTitle,
+                }
+              : fallbackEmbed,
+          };
+        }
+      }
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to TikTok page/embed fallback
+  }
+
+  // 2. Fallback metadata via official TikTok oEmbed + direct stream check on embed/v2
+  let oembedTitle = '';
+  let oembedAuthor = '';
+  let oembedThumb: string | undefined;
+  let oembedVideoId = info.videoId;
+
+  try {
+    const { response: oeRes } = await safePublicFetch(
+      `https://www.tiktok.com/oembed?url=${encodeURIComponent(canonicalUrl)}`,
+      {
+        timeoutMs: 5000,
+        maxRedirects: 2,
+        headers: { 'User-Agent': BROWSER_RESOLVER_UA, Accept: 'application/json' },
+      }
+    );
+    if (oeRes.ok) {
+      const oe = stripDangerousKeys(
+        JSON.parse(await readResponseTextWithLimit(oeRes, 64_000))
+      ) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+        embed_product_id?: string;
+      };
+      if (typeof oe.title === 'string') oembedTitle = oe.title.trim();
+      if (typeof oe.author_name === 'string') oembedAuthor = oe.author_name.trim();
+      if (typeof oe.thumbnail_url === 'string') {
+        oembedThumb = resolveCandidateUrl(oe.thumbnail_url, canonicalUrl) || undefined;
+      }
+      if (!oembedVideoId && typeof oe.embed_product_id === 'string' && /^\d{6,25}$/.test(oe.embed_product_id)) {
+        oembedVideoId = oe.embed_product_id;
+      }
+    } else {
+      await oeRes.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Ignore oEmbed failure
+  }
+
+  if (oembedVideoId) {
+    try {
+      const { response: embedRes } = await safePublicFetch(
+        `https://www.tiktok.com/embed/v2/${oembedVideoId}`,
+        {
+          timeoutMs: 6500,
+          maxRedirects: 2,
+          headers: {
+            'User-Agent': BROWSER_RESOLVER_UA,
+            Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          },
+        }
+      );
+      if (embedRes.ok) {
+        const html = await readResponseTextWithLimit(embedRes, 1_200_000);
+        const playMatch =
+          html.match(/"playAddr"\s*:\s*"((?:https?:\\?\/\\?\/)[^"]+)"/i) ||
+          html.match(/"downloadAddr"\s*:\s*"((?:https?:\\?\/\\?\/)[^"]+)"/i);
+        if (playMatch?.[1]) {
+          const decoded = playMatch[1]
+            .replace(/\\u002F/gi, '/')
+            .replace(/\\u0026/gi, '&')
+            .replace(/\\\//g, '/');
+          const safeCandidate = resolveCandidateUrl(decoded, canonicalUrl);
+          if (safeCandidate) {
+            const safeStream = await validatePublicHttpUrl(safeCandidate);
+            const authorLabel = oembedAuthor || (info.username ? `@${info.username}` : 'TikTok');
+            const title = oembedTitle
+              ? `${authorLabel}: ${oembedTitle.slice(0, 90)}`
+              : `TikTok · ${authorLabel}`;
+            return {
+              platform: 'tiktok',
+              kind: 'direct',
+              streamUrl: safeStream.toString(),
+              originalUrl: canonicalUrl,
+              title,
+              description: oembedTitle || undefined,
+              channelName: authorLabel,
+              thumbnailUrl: oembedThumb,
+              proxyRecommended: true,
+              fallbackEmbed: {
+                kind: 'tiktok',
+                videoId: oembedVideoId,
+                originalUrl: canonicalUrl,
+                title,
+              },
+            };
+          }
+        }
+      } else {
+        await embedRes.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Fall back to official TikTok player v1 iframe
+    }
+
+    // 3. Official TikTok Player v1 iframe fallback
+    const authorLabel = oembedAuthor || (info.username ? `@${info.username}` : 'TikTok');
+    return {
+      platform: 'tiktok',
+      kind: 'tiktok',
+      videoId: oembedVideoId,
+      originalUrl: canonicalUrl,
+      title: oembedTitle ? `${authorLabel}: ${oembedTitle.slice(0, 90)}` : `TikTok · ${authorLabel}`,
+      description: oembedTitle || undefined,
+      channelName: authorLabel,
+      thumbnailUrl: oembedThumb,
+      durationSec: null,
+    };
+  }
+
+  return {
+    error:
+      'Could not resolve that TikTok link. Paste a full TikTok video URL (https://www.tiktok.com/@user/video/...).',
+  };
+}
 
 function classifyEmbedUrlServer(
   rawUrl: string,
@@ -1090,8 +2127,8 @@ function extractMediaFromHtml(
   const directStreamPatterns: RegExp[] = [
     /<meta[^>]+(?:property|name)=["'](?:og:video:secure_url|og:video:url|og:video|twitter:player:stream)["'][^>]+content=["']([^"']+)["']/gi,
     /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:video:secure_url|og:video:url|og:video|twitter:player:stream)["']/gi,
-    /<(?:video|source)[^>]+src=["']([^"']+)["']/gi,
-    /"contentUrl"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/gi,
+    /<(?:video|source)[^>]+(?:src|data-src|data-hls|data-mp4|data-video-url)=["']([^"']+)["']/gi,
+    /"(?:contentUrl|hlsUrl|videoUrl|playbackUrl|streamUrl|mp4Url)"\s*:\s*"((?:https?:\\?\/\\?\/)[^"]+)"/gi,
     /["'](https?:\/\/[^"'\s<>]+\.(?:m3u8|mp4|webm|mov|m4v)(?:\?[^"'\s<>]*)?)["']/gi,
   ];
 
@@ -1100,7 +2137,10 @@ function extractMediaFromHtml(
   for (const regex of directStreamPatterns) {
     let match: RegExpExecArray | null;
     while ((match = regex.exec(html)) !== null) {
-      const rawCandidate = match[1].replace(/\\\//g, '/');
+      const rawCandidate = match[1]
+        .replace(/\\u002F/gi, '/')
+        .replace(/\\u0026/gi, '&')
+        .replace(/\\\//g, '/');
       const candidate = resolveCandidateUrl(rawCandidate, baseUrl);
       if (!candidate || isAdStreamCandidate(candidate)) continue;
 
@@ -1122,12 +2162,33 @@ function extractMediaFromHtml(
     }
   }
 
+  const jsonLdMedia = extractJsonLdVideoFromHtml(html, baseUrl, getPlatformResolverDeps());
+  if (jsonLdMedia) {
+    if (jsonLdMedia.kind === 'embed' && jsonLdMedia.embedUrl) {
+      if (!embedFallback) {
+        embedFallback = {
+          kind: 'embed',
+          embedUrl: jsonLdMedia.embedUrl,
+          provider: jsonLdMedia.provider,
+          originalUrl: baseUrl,
+          title: jsonLdMedia.title || title,
+        };
+      }
+    } else if (jsonLdMedia.streamUrl) {
+      return {
+        streamUrl: jsonLdMedia.streamUrl,
+        kind: jsonLdMedia.kind === 'hls' ? 'hls' : 'direct',
+        title: jsonLdMedia.title || title,
+      };
+    }
+  }
+
   if (embedFallback) return embedFallback;
 
   const embedPatterns: RegExp[] = [
     /<meta[^>]+(?:property|name)=["']twitter:player["'][^>]+content=["']([^"']+)["']/gi,
     /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']twitter:player["']/gi,
-    /<iframe[^>]+src=["']([^"']+)["']/gi,
+    /<iframe[^>]+(?:src|data-src)=["']([^"']+)["']/gi,
     /"embedUrl"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/gi,
     /(https?:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com\/embed\/[a-zA-Z0-9_-]{6,15}|player\.vimeo\.com\/video\/\d{5,15}|player\.twitch\.tv\/\?[^"'\s<>]*channel=[a-zA-Z0-9_]{3,25}))/gi,
   ];
@@ -1135,11 +2196,27 @@ function extractMediaFromHtml(
   for (const regex of embedPatterns) {
     let match: RegExpExecArray | null;
     while ((match = regex.exec(html)) !== null) {
-      const rawCandidate = match[1].replace(/\\\//g, '/');
+      const rawCandidate = match[1]
+        .replace(/\\u002F/gi, '/')
+        .replace(/\\u0026/gi, '&')
+        .replace(/\\\//g, '/');
       const candidate = resolveCandidateUrl(rawCandidate, baseUrl);
       if (!candidate) continue;
       const embedHit = classifyEmbedUrlServer(candidate, title);
       if (embedHit) return embedHit;
+      if (isAllowedEmbedUrl(candidate)) {
+        try {
+          return {
+            kind: 'embed',
+            embedUrl: candidate,
+            provider: new URL(candidate).hostname.replace(/^www\./, ''),
+            originalUrl: baseUrl,
+            title,
+          };
+        } catch {
+          // Ignore malformed candidate
+        }
+      }
     }
   }
 
@@ -1376,7 +2453,7 @@ function extractYouTubeIdFromUrl(safeUrl: URL): string | null {
     if (seg && /^[A-Za-z0-9_-]{11}$/.test(seg)) return seg;
     return null;
   }
-  if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+  if (isDomainOrSubdomain(host, ['youtube.com', 'youtube-nocookie.com'])) {
     const vParam = safeUrl.searchParams.get('v');
     if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
     const parts = safeUrl.pathname.split('/').filter(Boolean);
@@ -1775,7 +2852,7 @@ function buildSecurityHeadersMiddleware() {
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https: http:",
     "media-src 'self' blob: data: mediastream: https: http:",
-    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://*.firebaseapp.com https://accounts.google.com",
+    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.twitch.tv https://clips.twitch.tv https://www.tiktok.com https://t.me https://www.dailymotion.com https://geo.dailymotion.com https://streamable.com https://player.bilibili.com https://rumble.com https://odysee.com https://archive.org https://www.instagram.com https://www.facebook.com https://www.loom.com https://player.kick.com https://drive.google.com https://*.firebaseapp.com https://accounts.google.com",
     "connect-src 'self' ws: wss: https: http:",
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -1802,7 +2879,10 @@ function isBlockedStaticPath(reqPath: string, originalUrl = reqPath): boolean {
   const normalized = reqPath.toLowerCase();
   const base = path.posix.basename(normalized);
   if (base.startsWith('.')) return true;
-  if (normalized.endsWith('.env')) {
+  if (normalized.endsWith('.env') || normalized.endsWith('.py')) {
+    return true;
+  }
+  if (normalized.startsWith('/server/') || normalized.startsWith('/scripts/')) {
     return true;
   }
   if (isProduction && (normalized.endsWith('.map') || normalized.endsWith('.ts') || normalized.endsWith('.tsx'))) {
@@ -1821,6 +2901,7 @@ function isBlockedStaticPath(reqPath: string, originalUrl = reqPath): boolean {
     'bun.lock',
     'tsconfig.json',
     'server.ts',
+    'platformresolvers.ts',
     'vite.config.ts',
     'firebase-blueprint.json',
     'firestore.rules',
@@ -1876,8 +2957,237 @@ async function startServer() {
     maxRequests: 240,
     keyPrefix: 'api-stream',
   });
+  const shareLookupLimiter = createSlidingWindowLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    keyPrefix: 'api-share-lookup',
+  });
 
   app.use('/api', apiGeneralLimiter);
+
+  app.post('/api/check-link-compatibility', apiHeavyLimiter, async (req, res) => {
+    const parsedBody = ApiUrlPayloadSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      res.status(400).json({
+        ok: false,
+        status: 'incompatible',
+        message: 'Provide a valid HTTP or HTTPS link to check.',
+      });
+      return;
+    }
+
+    try {
+      const targetUrl = unwrapSearchRedirectServer(parsedBody.data.url);
+      const { response, finalUrl } = await safePublicFetch(targetUrl, {
+        method: 'HEAD',
+        timeoutMs: 4000,
+        maxRedirects: 3,
+        headers: buildPlatformStreamHeaders(targetUrl),
+      });
+
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel failure
+      }
+
+      const httpStatus = response.status;
+      const rawContentType = (response.headers.get('content-type') || '').trim();
+      const mimeType = rawContentType ? rawContentType.split(';')[0].trim().toLowerCase() : '';
+      const rawLength = response.headers.get('content-length');
+      const parsedLength = rawLength && /^\d+$/.test(rawLength.trim()) ? Number(rawLength.trim()) : null;
+      const contentLengthBytes =
+        parsedLength !== null && Number.isSafeInteger(parsedLength) && parsedLength >= 0
+          ? parsedLength
+          : null;
+      const acceptRanges = (response.headers.get('accept-ranges') || '').toLowerCase();
+      const supportsSeeking = acceptRanges ? acceptRanges.includes('bytes') : null;
+
+      if (httpStatus === 404 || httpStatus === 410) {
+        res.json({
+          ok: false,
+          status: 'incompatible',
+          httpStatus,
+          mimeType: mimeType || undefined,
+          contentLengthBytes,
+          supportsSeeking,
+          message: 'This file or page was not found on the remote server.',
+          recommendation: 'Check that the link is complete and still publicly available.',
+        });
+        return;
+      }
+
+      if (httpStatus === 405 || httpStatus === 501) {
+        res.json({
+          ok: true,
+          status: 'unknown',
+          httpStatus,
+          message: 'The server skipped the pre-check, so Velox will verify it when you play.',
+        });
+        return;
+      }
+
+      if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429 || httpStatus >= 500) {
+        res.json({
+          ok: true,
+          status: 'warning',
+          httpStatus,
+          mimeType: mimeType || undefined,
+          contentLengthBytes,
+          supportsSeeking,
+          message:
+            httpStatus === 401 || httpStatus === 403
+              ? 'Access was restricted during the quick check (private link or anti-bot rule).'
+              : httpStatus === 429
+                ? 'The remote server temporarily rate-limited the pre-check.'
+                : 'The remote server returned an error during the quick check.',
+          recommendation: 'You can still try playing the link—some hosts only allow full playback requests.',
+        });
+        return;
+      }
+
+      const isDirectPlayableMime =
+        mimeType.startsWith('video/') ||
+        mimeType.startsWith('audio/') ||
+        mimeType === 'application/vnd.apple.mpegurl' ||
+        mimeType === 'application/x-mpegurl' ||
+        mimeType === 'application/mp4' ||
+        mimeType === 'application/ogg';
+
+      if (isDirectPlayableMime) {
+        const veryLargeBytes = 500 * 1024 * 1024;
+        const isVeryLarge = contentLengthBytes !== null && contentLengthBytes > veryLargeBytes;
+        const limitedMime =
+          mimeType === 'video/x-msvideo' ||
+          mimeType === 'video/x-ms-wmv' ||
+          mimeType === 'video/x-flv' ||
+          mimeType === 'video/x-matroska';
+
+        if (limitedMime) {
+          res.json({
+            ok: true,
+            status: 'warning',
+            httpStatus,
+            mimeType,
+            contentLengthBytes,
+            supportsSeeking,
+            message: 'Media found, but this container has limited browser support.',
+            recommendation: 'MP4 (H.264/AAC) or WebM usually plays more reliably in browsers.',
+          });
+          return;
+        }
+
+        if (isVeryLarge) {
+          res.json({
+            ok: true,
+            status: 'warning',
+            httpStatus,
+            mimeType,
+            contentLengthBytes,
+            supportsSeeking,
+            message: 'Compatible stream detected, though the file is very large (>500 MB).',
+            recommendation: 'Initial buffering or offline download may take longer on slower connections.',
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          status: 'compatible',
+          httpStatus,
+          mimeType,
+          contentLengthBytes,
+          supportsSeeking,
+          message: 'Playable media stream confirmed.',
+        });
+        return;
+      }
+
+      if (mimeType === 'text/html' || mimeType === 'application/xhtml+xml') {
+        res.json({
+          ok: true,
+          status: 'unknown',
+          httpStatus,
+          mimeType,
+          contentLengthBytes,
+          supportsSeeking,
+          message: 'Webpage detected — ready to scan for embedded video streams.',
+        });
+        return;
+      }
+
+      const isBlockedMime =
+        mimeType === 'application/pdf' ||
+        mimeType.startsWith('image/') ||
+        mimeType === 'application/zip' ||
+        mimeType === 'application/x-zip-compressed' ||
+        mimeType === 'application/x-rar-compressed' ||
+        mimeType === 'application/x-7z-compressed' ||
+        mimeType === 'application/x-msdownload' ||
+        mimeType === 'text/csv' ||
+        mimeType === 'application/json';
+
+      if (isBlockedMime) {
+        res.json({
+          ok: false,
+          status: 'incompatible',
+          httpStatus,
+          mimeType,
+          contentLengthBytes,
+          supportsSeeking,
+          message: 'The link points to a non-video file type.',
+          recommendation: 'Paste a direct video/audio link or a webpage that contains an embedded video.',
+        });
+        return;
+      }
+
+      // Check octet-stream against final URL extension
+      const finalExtMatch = finalUrl.pathname.match(/\.([a-z0-9]{2,6})$/i);
+      const finalExt = finalExtMatch ? finalExtMatch[1].toLowerCase() : '';
+      if (
+        finalExt &&
+        ['pdf', 'zip', 'rar', '7z', 'exe', 'dmg', 'apk', 'iso', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'txt', 'csv', 'json', 'doc', 'docx', 'xls', 'xlsx'].includes(finalExt)
+      ) {
+        res.json({
+          ok: false,
+          status: 'incompatible',
+          httpStatus,
+          mimeType: mimeType || undefined,
+          contentLengthBytes,
+          supportsSeeking,
+          message: `The link points to a .${finalExt} file instead of video or audio.`,
+          recommendation: 'Paste a playable video link (MP4, WebM, M3U8, or a supported video page).',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        status: 'unknown',
+        httpStatus,
+        mimeType: mimeType || undefined,
+        contentLengthBytes,
+        supportsSeeking,
+        message: 'Link responded, but its media format will be verified when loading.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/private|loopback|local|restricted|blocked|credential|protocol|invalid url|valid http/i.test(msg)) {
+        res.json({
+          ok: false,
+          status: 'incompatible',
+          message: 'This link cannot be checked because it points to a restricted or invalid address.',
+          recommendation: 'Use a public HTTP or HTTPS video URL.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        status: 'unknown',
+        message: 'Quick pre-check timed out or was blocked — ready to try resolving on play.',
+      });
+    }
+  });
 
   app.post('/api/resolve-video', apiHeavyLimiter, async (req, res) => {
     const parsedBody = ApiUrlPayloadSchema.safeParse(req.body);
@@ -1892,6 +3202,72 @@ async function startServer() {
       if (directEmbed) {
         res.json(directEmbed);
         return;
+      }
+
+      const socialResult =
+        (await resolveTwitterVideoServer(targetUrl)) ||
+        (await resolveTelegramVideoServer(targetUrl)) ||
+        (await resolveTikTokVideoServer(targetUrl));
+      if (socialResult) {
+        if ('error' in socialResult) {
+          res.status(422).json({ error: socialResult.error });
+          return;
+        }
+        if (socialResult.kind === 'tiktok' || socialResult.kind === 'telegram') {
+          res.json({
+            kind: socialResult.kind,
+            videoId: socialResult.videoId,
+            originalUrl: socialResult.originalUrl,
+            title: socialResult.title,
+          });
+          return;
+        }
+        if (socialResult.streamUrl) {
+          await validatePublicHttpUrl(socialResult.streamUrl);
+          res.json({
+            kind: socialResult.kind,
+            streamUrl: socialResult.streamUrl,
+            originalUrl: socialResult.originalUrl,
+            title: socialResult.title,
+            proxyRecommended: Boolean(socialResult.proxyRecommended),
+            fallbackEmbed: socialResult.fallbackEmbed,
+          });
+          return;
+        }
+      }
+
+      const extendedResult = await resolveExtendedPlatformVideo(targetUrl, getPlatformResolverDeps());
+      if (extendedResult) {
+        if ('error' in extendedResult) {
+          res.status(422).json({ error: extendedResult.error });
+          return;
+        }
+        if (extendedResult.kind === 'embed' && extendedResult.embedUrl) {
+          if (!isAllowedEmbedUrl(extendedResult.embedUrl)) {
+            res.status(422).json({ error: 'Embedded player origin is not permitted.' });
+            return;
+          }
+          res.json({
+            kind: 'embed',
+            embedUrl: extendedResult.embedUrl,
+            provider: extendedResult.provider,
+            originalUrl: extendedResult.originalUrl,
+            title: extendedResult.title,
+          });
+          return;
+        }
+        if (extendedResult.streamUrl) {
+          await validatePublicHttpUrl(extendedResult.streamUrl);
+          res.json({
+            kind: extendedResult.kind,
+            streamUrl: extendedResult.streamUrl,
+            originalUrl: extendedResult.originalUrl,
+            title: extendedResult.title,
+            proxyRecommended: Boolean(extendedResult.proxyRecommended),
+            fallbackEmbed: extendedResult.fallbackEmbed,
+          });
+          return;
+        }
       }
 
       const { response, finalUrl } = await safePublicFetch(targetUrl, {
@@ -1935,6 +3311,21 @@ async function startServer() {
       const text = await readResponseTextWithLimit(response, 1_500_000);
       const extracted = extractMediaFromHtml(text, finalUrl.toString());
       if (!extracted) {
+        const discovered = await discoverOembedMediaFromHtml(
+          text,
+          finalUrl.toString(),
+          getPlatformResolverDeps()
+        );
+        if (discovered?.kind === 'embed' && discovered.embedUrl && isAllowedEmbedUrl(discovered.embedUrl)) {
+          res.json({
+            kind: 'embed',
+            embedUrl: discovered.embedUrl,
+            provider: discovered.provider,
+            originalUrl: discovered.originalUrl,
+            title: discovered.title,
+          });
+          return;
+        }
         res.status(422).json({
           error:
             'No playable video stream or embed was found on that webpage. Open it in your browser and tap the Velox Floating HUD bookmarklet.',
@@ -1944,6 +3335,11 @@ async function startServer() {
 
       if ('streamUrl' in extracted) {
         await validatePublicHttpUrl(extracted.streamUrl);
+      } else if (extracted.kind === 'embed') {
+        if (!isAllowedEmbedUrl(extracted.embedUrl)) {
+          res.status(422).json({ error: 'Embedded player origin is not permitted.' });
+          return;
+        }
       } else {
         await validatePublicHttpUrl(extracted.originalUrl);
       }
@@ -1957,7 +3353,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/youtube-chapters', async (req, res) => {
+  app.get('/api/youtube-chapters', apiHeavyLimiter, async (req, res) => {
     const parsedQuery = ApiYouTubeChaptersQuerySchema.safeParse({
       videoId: typeof req.query.videoId === 'string' ? req.query.videoId : '',
     });
@@ -2023,7 +3419,7 @@ async function startServer() {
       if (host === 'youtu.be') {
         const seg = safeUrl.pathname.split('/').filter(Boolean)[0];
         if (seg && /^[A-Za-z0-9_-]{11}$/.test(seg)) ytId = seg;
-      } else if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      } else if (isDomainOrSubdomain(host, ['youtube.com', 'youtube-nocookie.com'])) {
         const vParam = safeUrl.searchParams.get('v');
         if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) {
           ytId = vParam;
@@ -2159,6 +3555,53 @@ async function startServer() {
         }
       }
 
+      // 2b. X/Twitter, Telegram, and TikTok rich previews
+      const socialPreview =
+        (await resolveTwitterVideoServer(safeUrl.toString())) ||
+        (await resolveTelegramVideoServer(safeUrl.toString())) ||
+        (await resolveTikTokVideoServer(safeUrl.toString()));
+      if (socialPreview && !('error' in socialPreview)) {
+        res.json({
+          url: socialPreview.originalUrl,
+          title: socialPreview.title,
+          channel:
+            socialPreview.channelName ||
+            (socialPreview.platform === 'twitter'
+              ? 'X (Twitter)'
+              : socialPreview.platform === 'telegram'
+                ? 'Telegram'
+                : 'TikTok'),
+          durationSec: socialPreview.durationSec ?? null,
+          durationLabel: formatSocialPreviewDuration(socialPreview.durationSec),
+          thumbnailUrl: socialPreview.thumbnailUrl || '',
+          kind: 'webpage',
+          descriptionSnippet: socialPreview.description
+            ? socialPreview.description.slice(0, 240)
+            : undefined,
+        });
+        return;
+      }
+
+      const extendedPreview = await resolveExtendedPlatformVideo(
+        safeUrl.toString(),
+        getPlatformResolverDeps()
+      );
+      if (extendedPreview && !('error' in extendedPreview)) {
+        res.json({
+          url: extendedPreview.originalUrl,
+          title: extendedPreview.title,
+          channel: extendedPreview.channelName || extendedPreview.provider,
+          durationSec: extendedPreview.durationSec ?? null,
+          durationLabel: formatSocialPreviewDuration(extendedPreview.durationSec),
+          thumbnailUrl: extendedPreview.thumbnailUrl || '',
+          kind: extendedPreview.kind === 'hls' ? 'hls' : 'webpage',
+          descriptionSnippet: extendedPreview.description
+            ? extendedPreview.description.slice(0, 240)
+            : undefined,
+        });
+        return;
+      }
+
       // 3. Direct media or webpage metadata extraction
       const lowerPath = safeUrl.pathname.toLowerCase();
       if (
@@ -2286,9 +3729,7 @@ async function startServer() {
       const { response: upstream } = await safePublicFetch(parsedQuery.data.url, {
         timeoutMs: 45_000,
         maxRedirects: 3,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaDownloader/1.0)',
-        },
+        headers: buildPlatformStreamHeaders(parsedQuery.data.url),
       });
 
       if (!upstream.ok || !upstream.body) {
@@ -2532,6 +3973,67 @@ async function startServer() {
         }
       }
 
+      // 2b. X/Twitter, Telegram, and TikTok rich metadata
+      const socialDetails =
+        (await resolveTwitterVideoServer(safeUrl.toString())) ||
+        (await resolveTelegramVideoServer(safeUrl.toString())) ||
+        (await resolveTikTokVideoServer(safeUrl.toString()));
+      if (socialDetails && !('error' in socialDetails)) {
+        res.json({
+          sourceKind: socialDetails.kind === 'hls' ? 'hls' : 'webpage',
+          url: socialDetails.originalUrl,
+          title: socialDetails.title,
+          description: socialDetails.description || '',
+          channelName:
+            socialDetails.channelName ||
+            (socialDetails.platform === 'twitter'
+              ? 'X (Twitter)'
+              : socialDetails.platform === 'telegram'
+                ? 'Telegram'
+                : 'TikTok'),
+          channelUrl: socialDetails.channelUrl,
+          durationSec: socialDetails.durationSec ?? null,
+          thumbnailUrl: socialDetails.thumbnailUrl,
+          endScreenElements: [],
+          recommendations: [],
+          extraFacts: [
+            {
+              label: 'Platform',
+              value:
+                socialDetails.platform === 'twitter'
+                  ? 'X (Twitter)'
+                  : socialDetails.platform === 'telegram'
+                    ? 'Telegram'
+                    : 'TikTok',
+            },
+          ],
+          fetchedAt: Date.now(),
+        });
+        return;
+      }
+
+      const extendedDetails = await resolveExtendedPlatformVideo(
+        safeUrl.toString(),
+        getPlatformResolverDeps()
+      );
+      if (extendedDetails && !('error' in extendedDetails)) {
+        res.json({
+          sourceKind: extendedDetails.kind === 'hls' ? 'hls' : 'webpage',
+          url: extendedDetails.originalUrl,
+          title: extendedDetails.title,
+          description: extendedDetails.description || '',
+          channelName: extendedDetails.channelName || extendedDetails.provider,
+          channelUrl: extendedDetails.channelUrl,
+          durationSec: extendedDetails.durationSec ?? null,
+          thumbnailUrl: extendedDetails.thumbnailUrl,
+          endScreenElements: [],
+          recommendations: [],
+          extraFacts: [{ label: 'Platform', value: extendedDetails.provider }],
+          fetchedAt: Date.now(),
+        });
+        return;
+      }
+
       // 3. Direct media or webpage metadata extraction
       const lowerPath = safeUrl.pathname.toLowerCase();
       if (
@@ -2682,7 +4184,7 @@ async function startServer() {
     res.status(201).json({ shareCode: code, bundle, expiresAt: now + LOCAL_SHARE_TTL_MS });
   });
 
-  app.get('/api/local-shares/:code', (req, res) => {
+  app.get('/api/local-shares/:code', shareLookupLimiter, (req, res) => {
     const parsedCode = LocalShareCodeSchema.safeParse(req.params.code);
     if (!parsedCode.success) {
       res.status(400).json({ error: 'Invalid share code format (expected VX-XXXXXX).' });
@@ -2873,7 +4375,7 @@ async function startServer() {
         {
           method: 'HEAD',
           timeoutMs: 12_000,
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaStreamer/1.0)' },
+          headers: buildPlatformStreamHeaders(parsedQuery.data.url),
         },
         ac.signal
       );
@@ -2890,7 +4392,7 @@ async function startServer() {
         res.status(415).end();
         return;
       }
-      const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+      const acceptRanges = sanitizeAcceptRangesHeader(upstream.headers.get('accept-ranges'));
       const contentLen = upstream.headers.get('content-length');
       const safeContentLen = contentLen && /^\d+$/.test(contentLen) ? contentLen : null;
       const etag = upstream.headers.get('etag');
@@ -2973,9 +4475,7 @@ async function startServer() {
     res.once('close', onClose);
 
     try {
-      const safeHeaders: Record<string, string> = {
-        'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaStreamer/1.0)',
-      };
+      const safeHeaders: Record<string, string> = buildPlatformStreamHeaders(parsedQuery.data.url);
       if (normalizedRange) {
         safeHeaders.Range = normalizedRange;
       }
@@ -3039,23 +4539,35 @@ async function startServer() {
         const parts: Buffer[] = [];
         let total = 0;
         let overflowed = false;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          total += value.byteLength;
-          if (total > STREAM_RANGE_CHUNK_MAX_BYTES) {
-            overflowed = true;
-            await reader.cancel().catch(() => {});
-            break;
+        let timedOut = false;
+        const readTimer = setTimeout(() => {
+          timedOut = true;
+          reader.cancel().catch(() => {});
+        }, 15_000);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (timedOut) {
+              throw new Error('Upstream media chunk timed out.');
+            }
+            if (done) break;
+            if (!value) continue;
+            total += value.byteLength;
+            if (total > STREAM_RANGE_CHUNK_MAX_BYTES) {
+              overflowed = true;
+              await reader.cancel().catch(() => {});
+              break;
+            }
+            parts.push(Buffer.from(value));
           }
-          parts.push(Buffer.from(value));
+        } finally {
+          clearTimeout(readTimer);
+          reader.releaseLock();
         }
-        reader.releaseLock();
 
         if (!overflowed && total > 0 && !ac.signal.aborted) {
           const buffer = Buffer.concat(parts, total);
-          const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+          const acceptRanges = sanitizeAcceptRangesHeader(upstream.headers.get('accept-ranges'));
           const contentRangeRaw = upstream.headers.get('content-range');
           const safeContentRange =
             contentRangeRaw && /^bytes\s+\d+-\d+\/(\d+|\*)$/i.test(contentRangeRaw)
@@ -3165,7 +4677,7 @@ async function startServer() {
         timeoutMs: 20_000,
         maxRedirects: 3,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; VeloxMediaInspector/1.0)',
+          ...buildPlatformStreamHeaders(parsed.data.url),
           Range: `bytes=0-${MAX_MEDIA_PROBE_BYTES - 1}`,
         },
       });
@@ -3189,9 +4701,17 @@ async function startServer() {
       const reader = upstream.body.getReader();
       const chunks: Buffer[] = [];
       let total = 0;
+      let probeTimedOut = false;
+      const probeReadTimer = setTimeout(() => {
+        probeTimedOut = true;
+        reader.cancel().catch(() => {});
+      }, 20_000);
       try {
         while (total < MAX_MEDIA_PROBE_BYTES) {
           const { done, value } = await reader.read();
+          if (probeTimedOut) {
+            throw new Error('Media probe read timed out.');
+          }
           if (done || !value) break;
           const remaining = MAX_MEDIA_PROBE_BYTES - total;
           const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
@@ -3199,6 +4719,7 @@ async function startServer() {
           total += slice.byteLength;
         }
       } finally {
+        clearTimeout(probeReadTimer);
         await reader.cancel().catch(() => {});
         reader.releaseLock();
       }
@@ -3232,6 +4753,18 @@ async function startServer() {
   app.post(
     '/api/media/encode-clip',
     apiHeavyLimiter,
+    async (_req, res, next) => {
+      const caps = await detectMediaCapabilities();
+      if (!caps.ffmpegAvailable) {
+        res.status(503).json({ error: 'Video encoding backend (ffmpeg) is unavailable.' });
+        return;
+      }
+      if (activeMediaJobs >= MAX_CONCURRENT_MEDIA_JOBS) {
+        res.status(429).json({ error: 'Video encoder is busy. Try again in a few seconds.' });
+        return;
+      }
+      next();
+    },
     express.raw({
       type: ['video/*', 'audio/*', 'application/octet-stream'],
       limit: `${Math.floor(MAX_MEDIA_ENCODE_BYTES / (1024 * 1024))}mb`,
@@ -3292,7 +4825,21 @@ async function startServer() {
           .split(';')[0]
           .trim()
           .toLowerCase();
-        const inExt = contentTypeHeader.includes('mp4') ? 'mp4' : 'webm';
+        const inExt = contentTypeHeader.includes('mp4')
+          ? 'mp4'
+          : contentTypeHeader.includes('webm')
+            ? 'webm'
+            : contentTypeHeader.includes('ogg')
+              ? 'ogg'
+              : contentTypeHeader.includes('quicktime')
+                ? 'mov'
+                : contentTypeHeader.includes('matroska')
+                  ? 'mkv'
+                  : contentTypeHeader.includes('mpeg')
+                    ? 'mp3'
+                    : contentTypeHeader.includes('wav')
+                      ? 'wav'
+                      : 'bin';
         const inputPath = path.join(tempDir, `input.${inExt}`);
         const outputPath = path.join(tempDir, `output.${format}`);
         await fs.writeFile(inputPath, inputBuf);
@@ -3396,7 +4943,7 @@ async function startServer() {
         const encRes = await runProcess('ffmpeg', args, 60_000, 128 * 1024);
         if (encRes.code !== 0) {
           res.status(422).json({
-            error: encRes.stderr.trim().slice(0, 180) || 'FFmpeg could not encode the clip.',
+            error: 'FFmpeg could not encode the clip. Try a different source clip or format.',
           });
           return;
         }
@@ -3408,14 +4955,11 @@ async function startServer() {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Velox-Encoder', format === 'mp4' ? 'ffmpeg-h264' : 'ffmpeg-vp9');
         res.send(outBuf);
-      } catch (err) {
+      } catch {
         finishTrackedMediaJob(encodeJob, 'failed');
         if (!res.headersSent) {
           res.status(500).json({
-            error:
-              err instanceof Error && err.message.length < 180
-                ? err.message
-                : 'Video encoding failed.',
+            error: 'Video encoding failed.',
           });
         }
       } finally {
@@ -4248,6 +5792,804 @@ async function startServer() {
     }
   });
 
+  // ==========================================================================
+  // AI Transcript & YouTube Captions Engine
+  // ==========================================================================
+
+  interface ServerTranscriptCue {
+    id: string;
+    startSec: number;
+    endSec: number;
+    text: string;
+  }
+
+  interface YouTubeRawCaptionTrack {
+    baseUrl?: string;
+    languageCode?: string;
+    kind?: string;
+    name?: { simpleText?: string; runs?: Array<{ text?: string }> };
+  }
+
+  const decodeXmlEntities = (raw: string): string =>
+    raw
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_m, n) => {
+        const code = Number(n);
+        return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+      });
+
+  const cleanCaptionText = (raw: string): string =>
+    decodeXmlEntities(raw)
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normalizeCueTimings = (rawCues: ServerTranscriptCue[]): ServerTranscriptCue[] => {
+    const cleaned = rawCues
+      .map((c) => ({
+        ...c,
+        text: c.text.replace(/\s+/g, ' ').trim(),
+        startSec: Math.max(0, Number.isFinite(c.startSec) ? Number(c.startSec.toFixed(2)) : 0),
+        endSec: Math.max(0, Number.isFinite(c.endSec) ? Number(c.endSec.toFixed(2)) : 0),
+      }))
+      .filter((c) => c.text.length > 0 && c.text !== '[Music]' && c.text !== '♪')
+      .sort((a, b) => a.startSec - b.startSec);
+
+    const deduped: ServerTranscriptCue[] = [];
+    for (let i = 0; i < cleaned.length; i++) {
+      const cue = cleaned[i];
+      const prev = deduped[deduped.length - 1];
+      if (prev && prev.text.toLowerCase() === cue.text.toLowerCase() && cue.startSec - prev.startSec < 4) {
+        prev.endSec = Math.max(prev.endSec, cue.endSec);
+        continue;
+      }
+      const next = cleaned[i + 1];
+      let endSec = cue.endSec > cue.startSec + 0.15 ? cue.endSec : cue.startSec + 2.4;
+      if (next && next.startSec > cue.startSec + 0.15 && endSec > next.startSec - 0.02) {
+        endSec = next.startSec - 0.02;
+      }
+      deduped.push({
+        id: `cue-${deduped.length + 1}`,
+        startSec: cue.startSec,
+        endSec: Number(Math.max(cue.startSec + 0.2, endSec).toFixed(2)),
+        text: cue.text.slice(0, 480),
+      });
+      if (deduped.length >= 6000) break;
+    }
+    return deduped;
+  };
+
+  const parseYouTubeJson3Captions = (payload: unknown): ServerTranscriptCue[] => {
+    const events = (payload as { events?: Array<{ tStartMs?: number; dDurationMs?: number; segs?: Array<{ utf8?: string }> }> })?.events;
+    if (!Array.isArray(events)) return [];
+    const cues: ServerTranscriptCue[] = [];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!Array.isArray(ev?.segs) || typeof ev.tStartMs !== 'number') continue;
+      const joined = ev.segs
+        .map((seg) => (typeof seg?.utf8 === 'string' ? seg.utf8 : ''))
+        .join('');
+      const text = cleanCaptionText(joined);
+      if (!text) continue;
+      const startSec = ev.tStartMs / 1000;
+      const durationSec = typeof ev.dDurationMs === 'number' && ev.dDurationMs > 0 ? ev.dDurationMs / 1000 : 2.5;
+      cues.push({
+        id: `yt-${i}`,
+        startSec,
+        endSec: startSec + durationSec,
+        text,
+      });
+    }
+    return normalizeCueTimings(cues);
+  };
+
+  const parseYouTubeXmlCaptions = (xml: string): ServerTranscriptCue[] => {
+    const cues: ServerTranscriptCue[] = [];
+    const textTagRe = /<text\s+([^>]*?)>([\s\S]*?)<\/text>/gi;
+    let match: RegExpExecArray | null;
+    let idx = 0;
+    while ((match = textTagRe.exec(xml)) !== null) {
+      const attrs = match[1] || '';
+      const rawText = match[2] || '';
+      const startMatch = attrs.match(/\bstart="([0-9.]+)"/i);
+      if (!startMatch) continue;
+      const durMatch = attrs.match(/\bdur="([0-9.]+)"/i);
+      const startSec = Number(startMatch[1]);
+      const durSec = durMatch ? Number(durMatch[1]) : 2.5;
+      const text = cleanCaptionText(rawText);
+      if (!text || !Number.isFinite(startSec)) continue;
+      cues.push({
+        id: `ytx-${idx++}`,
+        startSec,
+        endSec: startSec + (Number.isFinite(durSec) && durSec > 0 ? durSec : 2.5),
+        text,
+      });
+    }
+    return normalizeCueTimings(cues);
+  };
+
+  const splitTextIntoTimedCues = (
+    text: string,
+    windowStart: number,
+    windowEnd: number,
+    seedIndex: number
+  ): ServerTranscriptCue[] => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return [];
+    const totalDur = Math.max(0.6, windowEnd - windowStart);
+    if (cleaned.length <= 135 || totalDur < 5) {
+      return [
+        {
+          id: `ai-${seedIndex}`,
+          startSec: Number(windowStart.toFixed(2)),
+          endSec: Number(windowEnd.toFixed(2)),
+          text: cleaned,
+        },
+      ];
+    }
+
+    const sentences = cleaned
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const groups: string[] = [];
+    let current = '';
+    const pieces = sentences.length > 1 ? sentences : cleaned.split(/\s+/);
+    const joiner = sentences.length > 1 ? ' ' : ' ';
+    const maxLen = 115;
+
+    for (const part of pieces) {
+      const candidate = current ? `${current}${joiner}${part}` : part;
+      if (current && candidate.length > maxLen) {
+        groups.push(current);
+        current = part;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) groups.push(current);
+
+    if (groups.length <= 1) {
+      return [
+        {
+          id: `ai-${seedIndex}`,
+          startSec: Number(windowStart.toFixed(2)),
+          endSec: Number(windowEnd.toFixed(2)),
+          text: cleaned,
+        },
+      ];
+    }
+
+    const totalChars = groups.reduce((acc, g) => acc + g.length, 0) || 1;
+    let cursor = windowStart;
+    return groups.map((group, idx) => {
+      const share = (group.length / totalChars) * totalDur;
+      const end = idx === groups.length - 1 ? windowEnd : Math.min(windowEnd, cursor + Math.max(0.8, share));
+      const cue: ServerTranscriptCue = {
+        id: `ai-${seedIndex}-${idx}`,
+        startSec: Number(cursor.toFixed(2)),
+        endSec: Number(Math.max(cursor + 0.4, end).toFixed(2)),
+        text: group,
+      };
+      cursor = end;
+      return cue;
+    });
+  };
+
+  const buildSilenceAwareChunks = (
+    totalDurationSec: number,
+    silenceMidpoints: number[]
+  ): Array<{ startSec: number; endSec: number }> => {
+    const safeTotal = Math.max(0.5, totalDurationSec);
+    if (safeTotal <= TRANSCRIPT_CHUNK_MAX_SEC) {
+      return [{ startSec: 0, endSec: safeTotal }];
+    }
+
+    const sortedPauses = silenceMidpoints
+      .filter((t) => Number.isFinite(t) && t > 1 && t < safeTotal - 1)
+      .sort((a, b) => a - b);
+
+    const chunks: Array<{ startSec: number; endSec: number }> = [];
+    let start = 0;
+
+    while (start < safeTotal - 0.5) {
+      const remaining = safeTotal - start;
+      if (remaining <= TRANSCRIPT_CHUNK_MAX_SEC) {
+        chunks.push({ startSec: start, endSec: safeTotal });
+        break;
+      }
+      const minCut = start + TRANSCRIPT_CHUNK_MIN_SEC;
+      const targetCut = start + TRANSCRIPT_CHUNK_TARGET_SEC;
+      const maxCut = start + TRANSCRIPT_CHUNK_MAX_SEC;
+      const candidates = sortedPauses.filter((p) => p >= minCut && p <= maxCut);
+      let cut = targetCut;
+      if (candidates.length > 0) {
+        cut = candidates.reduce((best, p) =>
+          Math.abs(p - targetCut) < Math.abs(best - targetCut) ? p : best
+        );
+      }
+      chunks.push({ startSec: start, endSec: cut });
+      start = cut;
+    }
+
+    return chunks;
+  };
+
+  app.get('/api/transcript/youtube', apiHeavyLimiter, async (req, res) => {
+    const parsedQuery = ApiYouTubeTranscriptQuerySchema.safeParse({
+      videoId: typeof req.query.videoId === 'string' ? req.query.videoId : '',
+      lang: typeof req.query.lang === 'string' && req.query.lang.trim() ? req.query.lang : undefined,
+    });
+    if (!parsedQuery.success) {
+      res.status(400).json({ error: 'Invalid YouTube video ID or language code.' });
+      return;
+    }
+
+    const { videoId, lang } = parsedQuery.data;
+    try {
+      const { response: watchRes } = await safePublicFetch(
+        `https://www.youtube.com/watch?v=${videoId}&hl=en`,
+        {
+          timeoutMs: 9000,
+          maxRedirects: 2,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        }
+      );
+
+      if (!watchRes.ok) {
+        await watchRes.body?.cancel().catch(() => {});
+        res.status(502).json({ error: 'Unable to load YouTube video page for captions.' });
+        return;
+      }
+
+      const html = await readResponseTextWithLimit(watchRes, 4_500_000);
+      const playerResp = extractBalancedJsonObject(html, 'ytInitialPlayerResponse =') as {
+        videoDetails?: { title?: string; lengthSeconds?: string };
+        captions?: {
+          playerCaptionsTracklistRenderer?: {
+            captionTracks?: YouTubeRawCaptionTrack[];
+          };
+        };
+      } | null;
+
+      const rawTracks = playerResp?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+      if (!Array.isArray(rawTracks) || rawTracks.length === 0) {
+        res.json({
+          available: false,
+          videoId,
+          title: playerResp?.videoDetails?.title || '',
+          durationSec: Number(playerResp?.videoDetails?.lengthSeconds || 0) || 0,
+          availableTracks: [],
+          cues: [],
+          message: 'No captions are available for this YouTube video.',
+        });
+        return;
+      }
+
+      const usableTracks = rawTracks
+        .filter((t) => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'))
+        .map((t) => {
+          const code = String(t.languageCode || 'und').trim();
+          const label =
+            t.name?.simpleText ||
+            t.name?.runs?.map((r) => r.text || '').join('') ||
+            code.toUpperCase();
+          const isAuto = t.kind === 'asr';
+          return {
+            baseUrl: t.baseUrl as string,
+            languageCode: code,
+            name: isAuto && !label.toLowerCase().includes('auto') ? `${label} (auto-generated)` : label,
+            isAutoGenerated: isAuto,
+          };
+        });
+
+      if (usableTracks.length === 0) {
+        res.json({
+          available: false,
+          videoId,
+          availableTracks: [],
+          cues: [],
+          message: 'No downloadable caption tracks were found for this video.',
+        });
+        return;
+      }
+
+      const pickTrack = () => {
+        if (lang) {
+          const normalized = lang.toLowerCase();
+          const exactManual = usableTracks.find(
+            (t) => t.languageCode.toLowerCase() === normalized && !t.isAutoGenerated
+          );
+          if (exactManual) return exactManual;
+          const exactAny = usableTracks.find((t) => t.languageCode.toLowerCase() === normalized);
+          if (exactAny) return exactAny;
+        }
+        const enManual = usableTracks.find(
+          (t) => t.languageCode.toLowerCase().startsWith('en') && !t.isAutoGenerated
+        );
+        if (enManual) return enManual;
+        const enAuto = usableTracks.find((t) => t.languageCode.toLowerCase().startsWith('en'));
+        if (enAuto) return enAuto;
+        const anyManual = usableTracks.find((t) => !t.isAutoGenerated);
+        return anyManual || usableTracks[0];
+      };
+
+      const selected = pickTrack();
+      let captionUrl: URL;
+      try {
+        captionUrl = new URL(selected.baseUrl);
+      } catch {
+        res.status(502).json({ error: 'YouTube returned an invalid caption track URL.' });
+        return;
+      }
+      if (
+        captionUrl.protocol !== 'https:' ||
+        !isDomainOrSubdomain(captionUrl.hostname, ['youtube.com'])
+      ) {
+        res.status(502).json({ error: 'Unexpected caption host from YouTube.' });
+        return;
+      }
+      captionUrl.searchParams.set('fmt', 'json3');
+
+      const { response: trackRes } = await safePublicFetch(captionUrl.toString(), {
+        timeoutMs: 9000,
+        maxRedirects: 2,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+
+      if (!trackRes.ok) {
+        await trackRes.body?.cancel().catch(() => {});
+        res.status(502).json({ error: 'Unable to download the selected YouTube caption track.' });
+        return;
+      }
+
+      const bodyText = await readResponseTextWithLimit(trackRes, 3_500_000);
+      let cues: ServerTranscriptCue[] = [];
+      const trimmed = bodyText.trim();
+      if (trimmed.startsWith('{')) {
+        try {
+          cues = parseYouTubeJson3Captions(JSON.parse(trimmed));
+        } catch {
+          cues = [];
+        }
+      } else if (trimmed.startsWith('<')) {
+        cues = parseYouTubeXmlCaptions(trimmed);
+      }
+
+      if (cues.length === 0) {
+        res.json({
+          available: false,
+          videoId,
+          availableTracks: usableTracks.map(({ languageCode, name, isAutoGenerated }) => ({
+            languageCode,
+            name,
+            isAutoGenerated,
+          })),
+          cues: [],
+          message: 'The selected caption track was empty or could not be parsed.',
+        });
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.json({
+        available: true,
+        videoId,
+        title: playerResp?.videoDetails?.title || '',
+        durationSec:
+          Number(playerResp?.videoDetails?.lengthSeconds || 0) ||
+          cues[cues.length - 1]?.endSec ||
+          0,
+        languageCode: selected.languageCode,
+        languageLabel: selected.name,
+        isAutoGenerated: selected.isAutoGenerated,
+        availableTracks: usableTracks.map(({ languageCode, name, isAutoGenerated }) => ({
+          languageCode,
+          name,
+          isAutoGenerated,
+        })),
+        cues,
+      });
+    } catch {
+      res.status(502).json({ error: 'Failed to fetch YouTube captions right now.' });
+    }
+  });
+
+  app.post(
+    '/api/transcript/ai-stream',
+    apiHeavyLimiter,
+    async (_req, res, next) => {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'AI transcription requires GEMINI_API_KEY to be configured on the server.',
+        });
+        return;
+      }
+      const caps = await detectMediaCapabilities();
+      if (!caps.ffmpegAvailable) {
+        res.status(503).json({
+          error: 'Server audio extractor (ffmpeg) is unavailable for AI transcription.',
+        });
+        return;
+      }
+      if (activeMediaJobs >= MAX_CONCURRENT_MEDIA_JOBS) {
+        res.status(429).json({
+          error: 'Media processor is busy. Wait a moment and try again.',
+        });
+        return;
+      }
+      next();
+    },
+    express.raw({
+      type: ['video/*', 'audio/*', 'application/octet-stream'],
+      limit: `${Math.floor(MAX_TRANSCRIPT_MEDIA_BYTES / (1024 * 1024))}mb`,
+    }),
+    async (req, res) => {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'AI transcription requires GEMINI_API_KEY to be configured on the server.',
+        });
+        return;
+      }
+
+      const caps = await detectMediaCapabilities();
+      if (!caps.ffmpegAvailable) {
+        res.status(503).json({
+          error: 'Server audio extractor (ffmpeg) is unavailable for AI transcription.',
+        });
+        return;
+      }
+
+      if (activeMediaJobs >= MAX_CONCURRENT_MEDIA_JOBS) {
+        res.status(429).json({
+          error: 'Media processor is busy. Wait a moment and try again.',
+        });
+        return;
+      }
+
+      const isRawMedia = Buffer.isBuffer(req.body) && req.body.byteLength >= 64;
+      let targetUrl = '';
+      if (!isRawMedia) {
+        const parsedBody = ApiAiTranscriptUrlSchema.safeParse(req.body);
+        if (!parsedBody.success) {
+          res.status(400).json({
+            error: 'Upload a local audio/video file or provide a valid HTTP/HTTPS media URL.',
+          });
+          return;
+        }
+        targetUrl = parsedBody.data.url;
+      }
+
+      let clientAborted = false;
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          clientAborted = true;
+        }
+      });
+
+      const emitEvent = (event: Record<string, unknown>) => {
+        if (clientAborted || res.writableEnded) return;
+        res.write(`${JSON.stringify(event)}\n`);
+      };
+
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      activeMediaJobs += 1;
+      const job = startTrackedMediaJob('encode', isRawMedia ? 'ai-transcript-upload' : 'ai-transcript-url');
+      let jobOk = false;
+      let tempDir = '';
+
+      try {
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'velox-tx-'));
+        const inputPath = path.join(tempDir, 'input.media');
+        const audioPath = path.join(tempDir, 'speech.mp3');
+
+        if (isRawMedia) {
+          emitEvent({ type: 'progress', phase: 'preparing', completed: 0, total: 1 });
+          await fs.writeFile(inputPath, req.body);
+        } else {
+          emitEvent({ type: 'progress', phase: 'downloading', completed: 0, total: 1 });
+          const { response: upstream } = await safePublicFetch(targetUrl, {
+            timeoutMs: 25_000,
+            maxRedirects: 3,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; VeloxTranscriptEngine/1.0)',
+            },
+          });
+
+          if (!upstream.ok || !upstream.body) {
+            await upstream.body?.cancel().catch(() => {});
+            emitEvent({ type: 'error', error: 'Unable to download the remote media stream for transcription.' });
+            return;
+          }
+
+          const rawMime = (upstream.headers.get('content-type') || 'application/octet-stream')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+          if (!ALLOWED_PROXY_MIME_PREFIXES.some((p) => rawMime.startsWith(p))) {
+            await upstream.body.cancel().catch(() => {});
+            emitEvent({ type: 'error', error: 'URL did not return a playable audio or video file.' });
+            return;
+          }
+
+          const reader = upstream.body.getReader();
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          let txReadTimedOut = false;
+          const txReadTimer = setTimeout(() => {
+            txReadTimedOut = true;
+            reader.cancel().catch(() => {});
+          }, 25_000);
+          try {
+            while (true) {
+              if (clientAborted) return;
+              const { done, value } = await reader.read();
+              if (txReadTimedOut) {
+                emitEvent({
+                  type: 'error',
+                  error: 'Downloading the remote media stream timed out.',
+                });
+                return;
+              }
+              if (done || !value) break;
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_TRANSCRIPT_MEDIA_BYTES) {
+                await reader.cancel().catch(() => {});
+                emitEvent({
+                  type: 'error',
+                  error: 'Media file exceeds the 60 MB limit for direct AI transcription.',
+                });
+                return;
+              }
+              chunks.push(Buffer.from(value));
+            }
+          } finally {
+            clearTimeout(txReadTimer);
+            reader.releaseLock();
+          }
+
+          if (totalBytes < 64) {
+            emitEvent({ type: 'error', error: 'Downloaded media was empty or too small.' });
+            return;
+          }
+          await fs.writeFile(inputPath, Buffer.concat(chunks));
+        }
+
+        if (clientAborted) return;
+
+        emitEvent({ type: 'progress', phase: 'extracting', completed: 0, total: 1 });
+        const extractRes = await runProcess(
+          'ffmpeg',
+          [
+            '-y',
+            '-hide_banner',
+            '-i',
+            inputPath,
+            '-vn',
+            '-ac',
+            '1',
+            '-ar',
+            '16000',
+            '-b:a',
+            '48k',
+            '-t',
+            String(MAX_TRANSCRIPT_DURATION_SEC),
+            audioPath,
+          ],
+          90_000
+        );
+
+        if (extractRes.code !== 0) {
+          const stderrLower = extractRes.stderr.toLowerCase();
+          const noAudio = stderrLower.includes('does not contain any stream') || stderrLower.includes('output file #0 does not contain');
+          emitEvent({
+            type: 'error',
+            error: noAudio
+              ? 'This media file does not contain an audio track to transcribe.'
+              : 'Could not extract audio from this media file.',
+          });
+          return;
+        }
+
+        const audioStat = await fs.stat(audioPath).catch(() => null);
+        if (!audioStat || audioStat.size < 256) {
+          emitEvent({ type: 'error', error: 'Extracted audio track was empty.' });
+          return;
+        }
+
+        // Measure duration accurately via ffprobe when available, else estimate from 48kbps MP3 bitrate
+        let durationSec = Math.max(1, audioStat.size / 6000);
+        if (caps.ffprobeAvailable) {
+          try {
+            const probe = await probeLocalFileWithFfprobe(audioPath);
+            if (typeof probe.durationSec === 'number' && Number.isFinite(probe.durationSec) && probe.durationSec > 0) {
+              durationSec = probe.durationSec;
+            }
+          } catch {
+            // Fallback duration computed from bitrate above
+          }
+        }
+
+        if (clientAborted) return;
+
+        // Detect natural speech pauses for accurate cue boundaries
+        let silenceMidpoints: number[] = [];
+        try {
+          const silenceRes = await runProcess(
+            'ffmpeg',
+            [
+              '-hide_banner',
+              '-i',
+              audioPath,
+              '-af',
+              'silencedetect=noise=-32dB:d=0.45',
+              '-f',
+              'null',
+              '-',
+            ],
+            45_000
+          );
+          const silenceStarts: number[] = [];
+          let lastStart: number | null = null;
+          for (const line of silenceRes.stderr.split(/\r?\n/)) {
+            const startMatch = line.match(/silence_start:\s*([0-9.]+)/);
+            if (startMatch) {
+              lastStart = Number(startMatch[1]);
+              if (Number.isFinite(lastStart)) silenceStarts.push(lastStart);
+              continue;
+            }
+            const endMatch = line.match(/silence_end:\s*([0-9.]+)/);
+            if (endMatch && lastStart !== null) {
+              const endVal = Number(endMatch[1]);
+              if (Number.isFinite(endVal) && endVal > lastStart) {
+                silenceMidpoints.push((lastStart + endVal) / 2);
+              }
+              lastStart = null;
+            }
+          }
+          if (silenceMidpoints.length === 0 && silenceStarts.length > 0) {
+            silenceMidpoints = silenceStarts;
+          }
+        } catch {
+          silenceMidpoints = [];
+        }
+
+        const windows = buildSilenceAwareChunks(durationSec, silenceMidpoints);
+        const allCues: ServerTranscriptCue[] = [];
+        emitEvent({ type: 'progress', phase: 'transcribing', completed: 0, total: windows.length });
+
+        for (let i = 0; i < windows.length; i++) {
+          if (clientAborted) return;
+          const win = windows[i];
+          const winDur = Math.max(0.5, win.endSec - win.startSec);
+          const chunkPath = path.join(tempDir, `chunk-${i}.mp3`);
+
+          const sliceRes = await runProcess(
+            'ffmpeg',
+            [
+              '-y',
+              '-hide_banner',
+              '-ss',
+              win.startSec.toFixed(2),
+              '-t',
+              winDur.toFixed(2),
+              '-i',
+              audioPath,
+              '-ac',
+              '1',
+              '-ar',
+              '16000',
+              '-b:a',
+              '48k',
+              chunkPath,
+            ],
+            30_000
+          );
+
+          if (sliceRes.code !== 0) {
+            emitEvent({
+              type: 'progress',
+              phase: 'transcribing',
+              completed: i + 1,
+              total: windows.length,
+            });
+            continue;
+          }
+
+          const chunkBuf = await fs.readFile(chunkPath).catch(() => null);
+          await fs.rm(chunkPath, { force: true }).catch(() => {});
+          if (!chunkBuf || chunkBuf.byteLength < 128) {
+            emitEvent({
+              type: 'progress',
+              phase: 'transcribing',
+              completed: i + 1,
+              total: windows.length,
+            });
+            continue;
+          }
+
+          const interaction = await audioAi.interactions.create({
+            model: 'gemini-3.5-transcribe',
+            input: [
+              {
+                type: 'audio',
+                data: chunkBuf.toString('base64'),
+                mime_type: 'audio/mp3',
+              },
+              {
+                type: 'text',
+                text: 'Transcribe the spoken words accurately with proper punctuation. Output only the spoken text with no timestamps, labels, or commentary. If there is no speech, output nothing.',
+              },
+            ],
+            store: false,
+          });
+
+          const rawText = (interaction.output_text || '').trim();
+          if (rawText) {
+            const subCues = splitTextIntoTimedCues(rawText, win.startSec, win.endSec, i);
+            for (const cue of subCues) {
+              allCues.push(cue);
+              emitEvent({ type: 'cue', cue });
+            }
+          }
+
+          emitEvent({
+            type: 'progress',
+            phase: 'transcribing',
+            completed: i + 1,
+            total: windows.length,
+          });
+        }
+
+        const finalCues = normalizeCueTimings(allCues);
+        jobOk = true;
+        emitEvent({
+          type: 'done',
+          cues: finalCues,
+          durationSec: Number(durationSec.toFixed(2)),
+          languageCode: 'auto',
+          languageLabel: 'Gemini AI',
+        });
+      } catch {
+        emitEvent({
+          type: 'error',
+          error: 'AI transcription failed due to an unexpected error.',
+        });
+      } finally {
+        finishTrackedMediaJob(job, jobOk ? 'completed' : 'failed');
+        activeMediaJobs = Math.max(0, activeMediaJobs - 1);
+        if (tempDir) {
+          await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
+    }
+  );
+
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
@@ -4255,18 +6597,24 @@ async function startServer() {
   // Global error sanitizer (prevents stack trace or malformed-JSON HTML leaks)
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     if (res.headersSent) return;
-    const status =
-      typeof (err as { status?: number })?.status === 'number'
-        ? (err as { status: number }).status
-        : 400;
+    const rawStatus = (err as { status?: unknown })?.status;
     const isBodyTooLarge = (err as { type?: string })?.type === 'entity.too.large';
+    const status = isBodyTooLarge
+      ? 413
+      : typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599
+        ? rawStatus
+        : 500;
     if (req.path.startsWith('/api')) {
-      res.status(isBodyTooLarge ? 413 : status).json({
-        error: isBodyTooLarge ? 'Request payload too large.' : 'Invalid request payload.',
+      res.status(status).json({
+        error: isBodyTooLarge
+          ? 'Request payload too large.'
+          : status >= 500
+            ? 'Internal server error.'
+            : 'Invalid request payload.',
       });
       return;
     }
-    res.status(status).send('Bad Request');
+    res.status(status).send(status >= 500 ? 'Internal Server Error' : 'Bad Request');
   });
 
   if (!isProduction) {

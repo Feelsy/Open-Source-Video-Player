@@ -35,6 +35,12 @@ export interface TempOverlayImage {
   fileName?: string;
 }
 
+export interface DrawStencilImage {
+  url: string;
+  opacity: number;
+  fileName?: string;
+}
+
 export const MAX_OVERLAY_WIDTH_PCT = 92;
 export const MIN_OVERLAY_WIDTH_PCT = 8;
 export const MAX_OVERLAY_HEIGHT_PCT = 82;
@@ -43,6 +49,9 @@ interface FullscreenAnnotationOverlayProps {
   isFullscreen: boolean;
   drawMode: boolean;
   onCloseDrawMode: () => void;
+  drawStencil?: DrawStencilImage | null;
+  onChangeDrawStencil?: React.Dispatch<React.SetStateAction<DrawStencilImage | null>>;
+  onRemoveDrawStencil?: () => void;
   overlayImage: TempOverlayImage | null;
   onChangeOverlayImage: React.Dispatch<React.SetStateAction<TempOverlayImage | null>>;
   onRemoveOverlayImage: () => void;
@@ -73,6 +82,9 @@ export const FullscreenAnnotationOverlay: React.FC<FullscreenAnnotationOverlayPr
   isFullscreen,
   drawMode,
   onCloseDrawMode,
+  drawStencil,
+  onChangeDrawStencil,
+  onRemoveDrawStencil,
   overlayImage,
   onChangeOverlayImage,
   onRemoveOverlayImage,
@@ -261,6 +273,22 @@ export const FullscreenAnnotationOverlay: React.FC<FullscreenAnnotationOverlayPr
         </div>
       )}
 
+      {/* Draw Stencil Reference Background (strictly underneath strokes) */}
+      {drawStencil && (
+        <div
+          style={{ opacity: drawStencil.opacity }}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
+        >
+          <img
+            src={drawStencil.url}
+            alt={drawStencil.fileName || 'Draw stencil reference background'}
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-full object-contain select-none"
+          />
+        </div>
+      )}
+
       {/* Temporary Drawing Canvas */}
       <canvas
         ref={canvasRef}
@@ -393,6 +421,47 @@ export const FullscreenAnnotationOverlay: React.FC<FullscreenAnnotationOverlayPr
                   Clear
                 </button>
               </div>
+
+              {drawStencil && (
+                <div className="pt-1.5 border-t border-[#1E2A42] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="text-[#8A9BB8] truncate">
+                      Stencil: {drawStencil.fileName || 'Reference'}
+                    </span>
+                    {onRemoveDrawStencil && (
+                      <button
+                        type="button"
+                        onClick={onRemoveDrawStencil}
+                        className="text-[#FF6B9A] hover:underline shrink-0"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {onChangeDrawStencil && (
+                    <div className="flex items-center gap-2 text-[10px]">
+                      <span className="text-[#8A9BB8] shrink-0">Opacity</span>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={Math.round(drawStencil.opacity * 100)}
+                        onChange={(e) =>
+                          onChangeDrawStencil((prev) =>
+                            prev ? { ...prev, opacity: parseInt(e.target.value, 10) / 100 } : null
+                          )
+                        }
+                        aria-label="Stencil opacity"
+                        className="flex-1 accent-[#00F0FF]"
+                      />
+                      <span className="font-mono-tabular w-8 text-right">
+                        {Math.round(drawStencil.opacity * 100)}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {(onTriggerInsertImage || onTriggerInsertGif) && (
                 <div className="flex items-center gap-1.5 pt-1">

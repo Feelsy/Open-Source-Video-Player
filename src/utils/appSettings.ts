@@ -2,9 +2,14 @@ import {
   BackgroundTabThrottleMode,
   BufferingPresetId,
   ExtensionStoreKind,
+  LandingTabId,
   PipControlId,
   PipCornerSnap,
   TrustedExtensionEntry,
+  UiBackdropStyleId,
+  UiCornerStyleId,
+  UiDensityId,
+  UiFontScaleId,
   VeloxAppSettings,
   VideoAspectCropId,
   VideoClarityPreset,
@@ -99,6 +104,20 @@ const VALID_PIP_CORNERS = new Set<PipCornerSnap>([
   'top-left',
 ]);
 
+const VALID_FONT_SCALES = new Set<UiFontScaleId>(['compact', 'default', 'large', 'xl']);
+const VALID_UI_DENSITIES = new Set<UiDensityId>(['compact', 'comfortable', 'spacious']);
+const VALID_CORNER_STYLES = new Set<UiCornerStyleId>(['chamfered', 'rounded', 'sharp']);
+const VALID_BACKDROP_STYLES = new Set<UiBackdropStyleId>(['full', 'subtle', 'minimal']);
+const VALID_LANDING_TABS = new Set<LandingTabId>([
+  'studio',
+  'multisync',
+  'history',
+  'bridge',
+  'sites',
+  'guide',
+  'settings',
+]);
+
 export const DEFAULT_PIP_CONTROLS: PipControlId[] = [
   'rewind-10',
   'play-pause',
@@ -159,6 +178,14 @@ export const DEFAULT_VELOX_SETTINGS: VeloxAppSettings = {
   lowLatencyTargetSec: 2,
   dynamicThreadScalingEnabled: true,
   maxWorkerThreadsCap: 0,
+  uiFontScale: 'default',
+  uiDensity: 'comfortable',
+  uiCornerStyle: 'chamfered',
+  uiBackdropStyle: 'full',
+  uiReducedMotion: false,
+  defaultLandingTab: 'studio',
+  showMobileNavLabels: true,
+  compactHeaderEnabled: false,
 };
 
 export function loadVeloxSettings(): VeloxAppSettings {
@@ -397,6 +424,38 @@ export function loadVeloxSettings(): VeloxAppSettings {
         typeof parsed.maxWorkerThreadsCap === 'number' && Number.isFinite(parsed.maxWorkerThreadsCap)
           ? Math.max(0, Math.min(16, Math.round(parsed.maxWorkerThreadsCap)))
           : DEFAULT_VELOX_SETTINGS.maxWorkerThreadsCap,
+      uiFontScale:
+        parsed.uiFontScale && VALID_FONT_SCALES.has(parsed.uiFontScale)
+          ? parsed.uiFontScale
+          : DEFAULT_VELOX_SETTINGS.uiFontScale,
+      uiDensity:
+        parsed.uiDensity && VALID_UI_DENSITIES.has(parsed.uiDensity)
+          ? parsed.uiDensity
+          : DEFAULT_VELOX_SETTINGS.uiDensity,
+      uiCornerStyle:
+        parsed.uiCornerStyle && VALID_CORNER_STYLES.has(parsed.uiCornerStyle)
+          ? parsed.uiCornerStyle
+          : DEFAULT_VELOX_SETTINGS.uiCornerStyle,
+      uiBackdropStyle:
+        parsed.uiBackdropStyle && VALID_BACKDROP_STYLES.has(parsed.uiBackdropStyle)
+          ? parsed.uiBackdropStyle
+          : DEFAULT_VELOX_SETTINGS.uiBackdropStyle,
+      uiReducedMotion:
+        typeof parsed.uiReducedMotion === 'boolean'
+          ? parsed.uiReducedMotion
+          : DEFAULT_VELOX_SETTINGS.uiReducedMotion,
+      defaultLandingTab:
+        parsed.defaultLandingTab && VALID_LANDING_TABS.has(parsed.defaultLandingTab)
+          ? parsed.defaultLandingTab
+          : DEFAULT_VELOX_SETTINGS.defaultLandingTab,
+      showMobileNavLabels:
+        typeof parsed.showMobileNavLabels === 'boolean'
+          ? parsed.showMobileNavLabels
+          : DEFAULT_VELOX_SETTINGS.showMobileNavLabels,
+      compactHeaderEnabled:
+        typeof parsed.compactHeaderEnabled === 'boolean'
+          ? parsed.compactHeaderEnabled
+          : DEFAULT_VELOX_SETTINGS.compactHeaderEnabled,
     };
   } catch {
     return DEFAULT_VELOX_SETTINGS;

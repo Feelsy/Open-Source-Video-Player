@@ -7,6 +7,7 @@ import {
   buildUserscriptFile,
   resolveEffectiveBridgeConfig,
 } from '../utils/crossBrowserPayloads';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface CrossBrowserBridgeProps {
   config: InjectorConfig;
@@ -542,31 +543,28 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
       </section>
 
       {/* 3 Deployment Targets */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Target 1: Universal Mobile Bookmarklet */}
-        <article className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 flex flex-col justify-between">
-          <div>
-            <p className="text-xs text-[#8A9BB8]">
-              {targetLabel} · Launch {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </p>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] mt-1">
-              01. Universal Floating Bookmarklet
-            </h2>
-            <p className="text-xs text-[#C7D4EA] leading-relaxed mt-2">
-              Save as a browser bookmark named <strong className="text-[#00F0FF]">Velox</strong> in
-              Brave, DuckDuckGo, Safari, or Chrome. Starts at{' '}
-              <strong className="text-[#00F0FF]">
-                {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-              </strong>{' '}
-              and lets you jump up to {config.maxSpeed}x on tap.
-            </p>
-          </div>
+      <div className="space-y-3">
+        <CollapsibleSection
+          id="vx-bridge-bookmarklet"
+          title="01. Universal Floating Bookmarklet"
+          summary={`${targetLabel} · Launch ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          defaultOpen={true}
+          storageKey="velox_bridge_bookmarklet_open_v1"
+        >
+          <p className="text-xs text-[#C7D4EA] leading-relaxed">
+            Save as a browser bookmark named <strong className="text-[#00F0FF]">Velox</strong> in
+            Brave, DuckDuckGo, Safari, or Chrome. Starts at{' '}
+            <strong className="text-[#00F0FF]">
+              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
+            </strong>{' '}
+            and lets you jump up to {config.maxSpeed}x on tap.
+          </p>
 
-          <div className="mt-5 space-y-2.5">
+          <div className="mt-4 flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={() => copyPayload('bookmarklet', bookmarkletUri)}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition shadow-[0_0_14px_rgba(0,240,255,0.2)]"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition shadow-[0_0_14px_rgba(0,240,255,0.2)]"
             >
               {copiedKey === 'bookmarklet' ? (
                 <>
@@ -587,40 +585,37 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                 e.preventDefault();
                 copyPayload('bookmarklet', bookmarkletUri);
               }}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#00F0FF]" />
               Drag to Desktop Bar: Velox ({effectiveSpeed}x)
             </a>
           </div>
-        </article>
+        </CollapsibleSection>
 
-        {/* Target 2: Auto-Injecting Mobile Userscript */}
-        <article className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 flex flex-col justify-between">
-          <div>
-            <p className="text-xs text-[#8A9BB8]">
-              {targetLabel} · Launch {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </p>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] mt-1">
-              02. Auto-Attach Mobile Userscript
-            </h2>
-            <p className="text-xs text-[#C7D4EA] leading-relaxed mt-2">
-              Automatically attaches on your enabled domains ({rules.filter((r) => r.enabled).length}{' '}
-              sites, including DuckDuckGo Videos) at{' '}
-              <strong className="text-[#00F0FF]">
-                {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-              </strong>
-              . Compatible with <strong className="text-[#00F0FF]">Brave</strong>, Safari{' '}
-              <strong className="text-[#00F0FF]">Userscripts / Stay</strong>, and{' '}
-              <strong className="text-[#00F0FF]">Kiwi / Firefox</strong>.
-            </p>
-          </div>
+        <CollapsibleSection
+          id="vx-bridge-userscript"
+          title="02. Auto-Attach Mobile Userscript"
+          summary={`${rules.filter((r) => r.enabled).length} enabled sites · ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          defaultOpen={false}
+          storageKey="velox_bridge_userscript_open_v1"
+        >
+          <p className="text-xs text-[#C7D4EA] leading-relaxed">
+            Automatically attaches on your enabled domains ({rules.filter((r) => r.enabled).length}{' '}
+            sites, including DuckDuckGo Videos) at{' '}
+            <strong className="text-[#00F0FF]">
+              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
+            </strong>
+            . Compatible with <strong className="text-[#00F0FF]">Brave</strong>, Safari{' '}
+            <strong className="text-[#00F0FF]">Userscripts / Stay</strong>, and{' '}
+            <strong className="text-[#00F0FF]">Kiwi / Firefox</strong>.
+          </p>
 
-          <div className="mt-5 space-y-2.5">
+          <div className="mt-4 flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={downloadUserscript}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
             >
               <Download className="w-4 h-4 text-[#00F0FF]" />
               Download velox-bridge.user.js
@@ -629,7 +624,7 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
             <button
               type="button"
               onClick={() => copyPayload('userscript', userscriptText)}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#070910] border border-[#23304C] px-4 py-2 text-xs font-medium text-[#C7D4EA] hover:text-white transition"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#070910] border border-[#23304C] px-4 py-2 text-xs font-medium text-[#C7D4EA] hover:text-white transition"
             >
               {copiedKey === 'userscript' ? (
                 <>
@@ -644,32 +639,29 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
               )}
             </button>
           </div>
-        </article>
+        </CollapsibleSection>
 
-        {/* Target 3: Apple Shortcuts Share Sheet */}
-        <article className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 flex flex-col justify-between">
-          <div>
-            <p className="text-xs text-[#8A9BB8]">
-              {targetLabel} · Launch {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </p>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] mt-1">
-              03. iOS Share-Sheet Shortcut
-            </h2>
-            <p className="text-xs text-[#C7D4EA] leading-relaxed mt-2">
-              Create a Shortcut with <strong className="text-[#00F0FF]">Run JavaScript on Webpage</strong>{' '}
-              enabled in the Share Sheet. Launches at{' '}
-              <strong className="text-[#00F0FF]">
-                {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-              </strong>{' '}
-              when crossing over from Safari or in-app web players.
-            </p>
-          </div>
+        <CollapsibleSection
+          id="vx-bridge-shortcut"
+          title="03. iOS Share-Sheet Shortcut"
+          summary={`Safari & in-app players · ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          defaultOpen={false}
+          storageKey="velox_bridge_shortcut_open_v1"
+        >
+          <p className="text-xs text-[#C7D4EA] leading-relaxed">
+            Create a Shortcut with <strong className="text-[#00F0FF]">Run JavaScript on Webpage</strong>{' '}
+            enabled in the Share Sheet. Launches at{' '}
+            <strong className="text-[#00F0FF]">
+              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
+            </strong>{' '}
+            when crossing over from Safari or in-app web players.
+          </p>
 
-          <div className="mt-5 space-y-2.5">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => copyPayload('shortcut', iosShortcutText)}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#FF2A6D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#ff4781] transition shadow-[0_0_14px_rgba(255,42,109,0.22)]"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#FF2A6D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#ff4781] transition shadow-[0_0_14px_rgba(255,42,109,0.22)]"
             >
               {copiedKey === 'shortcut' ? (
                 <>
@@ -683,11 +675,11 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                 </>
               )}
             </button>
-            <p className="text-[11px] text-[#8A9BB8] text-center">
+            <p className="text-[11px] text-[#8A9BB8]">
               Includes required <code className="font-mono-tabular">completion(true)</code> callback
             </p>
           </div>
-        </article>
+        </CollapsibleSection>
       </div>
     </div>
   );

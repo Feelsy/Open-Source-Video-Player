@@ -189,6 +189,25 @@ export const ApiYouTubeChaptersQuerySchema = z.object({
   videoId: YouTubeId11Schema,
 });
 
+export const ApiYouTubeTranscriptQuerySchema = z.object({
+  videoId: YouTubeId11Schema,
+  lang: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{2,20}$/, 'Invalid language code.')
+    .optional(),
+});
+
+export const ApiAiTranscriptUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, 'Provide a valid HTTP or HTTPS media link.')
+    .max(2048, 'URL exceeds maximum length.')
+    .refine((val) => !hasControlChars(val), 'URL contains invalid control characters.'),
+  title: z.string().trim().max(200).optional(),
+});
+
 export const ApiVideoDetailsQuerySchema = z.object({
   videoId: YouTubeId11Schema.optional(),
   url: z
@@ -323,6 +342,9 @@ export const LocalShareBundleFileSchema = z.object({
     .optional(),
   embeddedMimeType: z.string().max(100).optional(),
   note: z.string().max(320).optional(),
+  senderName: z.string().max(120).optional(),
+  fileName: z.string().max(160).optional(),
+  approvalStatus: z.enum(['pending', 'accepted']).optional(),
   createdAt: z.number().finite().nonnegative(),
 });
 
@@ -397,7 +419,31 @@ export const QueueItemSchema: z.ZodType<QueueItem> = z.object({
   url: SafeHttpUrlStringSchema,
   title: z.string().max(200),
   hostname: z.string().max(160),
-  sourceKind: z.enum(['YouTube', 'Vimeo', 'HLS', 'Direct', 'Webpage']),
+  sourceKind: z.enum([
+    'YouTube',
+    'Vimeo',
+    'Twitch',
+    'X',
+    'TikTok',
+    'Telegram',
+    'Reddit',
+    'Bluesky',
+    'Dailymotion',
+    'Streamable',
+    'Instagram',
+    'Facebook',
+    'Archive',
+    'Kick',
+    'Bilibili',
+    'Rumble',
+    'Odysee',
+    'Loom',
+    'Imgur',
+    'Drive',
+    'HLS',
+    'Direct',
+    'Webpage',
+  ]),
   addedAt: z.number().finite().nonnegative(),
   thumbnailUrl: z
     .string()
@@ -591,6 +637,30 @@ export const VeloxSettingsSchema = z.object({
   lowLatencyTargetSec: z.number().finite().min(1).max(3).optional(),
   dynamicThreadScalingEnabled: z.boolean().optional(),
   maxWorkerThreadsCap: z.number().finite().min(0).max(16).optional(),
+  uiFontScale: z.enum(['compact', 'default', 'large', 'xl']).optional(),
+  uiDensity: z.enum(['compact', 'comfortable', 'spacious']).optional(),
+  uiCornerStyle: z.enum(['chamfered', 'rounded', 'sharp']).optional(),
+  uiBackdropStyle: z.enum(['full', 'subtle', 'minimal']).optional(),
+  uiReducedMotion: z.boolean().optional(),
+  defaultLandingTab: z
+    .enum(['studio', 'multisync', 'history', 'bridge', 'sites', 'guide', 'settings'])
+    .optional(),
+  showMobileNavLabels: z.boolean().optional(),
+  compactHeaderEnabled: z.boolean().optional(),
+});
+
+export const VeloxCustomizationBackupSchema = z.object({
+  app: z.literal('velox').optional(),
+  version: z.literal(1),
+  exportedAt: z.number().finite().nonnegative().optional(),
+  themeId: z
+    .enum(['cyber-dark', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night'])
+    .optional(),
+  eyeComfortDim: z.boolean().optional(),
+  accentColor: z.string().max(16).optional(),
+  defaultSpeed: z.number().finite().min(0.25).max(20).optional(),
+  settings: VeloxSettingsSchema.optional(),
+  presets: SpeedPresetsArraySchema.optional(),
 });
 
 export const VideoTimestampNoteSchema = z.object({

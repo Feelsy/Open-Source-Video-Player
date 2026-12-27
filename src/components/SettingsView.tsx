@@ -37,6 +37,7 @@ import {
   AppTab,
   InjectorConfig,
   ShortcutActionId,
+  SpeedPreset,
   VeloxAppSettings,
   VeloxThemeId,
 } from '../types';
@@ -53,8 +54,14 @@ import {
   SHORTCUT_ACTION_LIST,
 } from '../utils/keyboardShortcuts';
 import { VELOX_THEMES } from '../utils/themes';
+import { CollapsibleSection } from './CollapsibleSection';
 import { PerformanceAndPipSettingsSection } from './PerformanceAndPipSettingsSection';
 import { PluginEcosystemSettingsSection } from './PluginEcosystemSettingsSection';
+import {
+  CustomizationBackupPayload,
+  CustomizationStudioSection,
+} from './CustomizationStudioSection';
+import { SubtitleCustomizationSection } from './SubtitleCustomizationSection';
 
 interface SettingsViewProps {
   settings: VeloxAppSettings;
@@ -73,6 +80,15 @@ interface SettingsViewProps {
   offlineTotalBytes: number;
   onClearOfflineDownloads: () => void;
   onNavigateTab: (tab: AppTab) => void;
+  accentColor: string;
+  defaultSpeed: number;
+  onChangeAccentColor: (hex: string) => void;
+  onChangeDefaultSpeed: (speed: number) => void;
+  presets: SpeedPreset[];
+  onUpdatePresets: (next: SpeedPreset[]) => void;
+  onRestoreDefaultPresets: () => void;
+  onImportBackup: (payload: CustomizationBackupPayload) => void;
+  onResetAllCustomization: () => void;
   accountSlot?: React.ReactNode;
 }
 
@@ -138,12 +154,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   offlineTotalBytes,
   onClearOfflineDownloads,
   onNavigateTab,
+  accentColor,
+  defaultSpeed,
+  onChangeAccentColor,
+  onChangeDefaultSpeed,
+  presets,
+  onUpdatePresets,
+  onRestoreDefaultPresets,
+  onImportBackup,
+  onResetAllCustomization,
   accountSlot,
 }) => {
+  const [settingsSection, setSettingsSection] = useState<'all' | 'appearance' | 'subtitles' | 'playback' | 'shortcuts' | 'advanced'>('all');
   const [confirmClearOffline, setConfirmClearOffline] = useState(false);
   const [channelInput, setChannelInput] = useState('');
   const [recordingAction, setRecordingAction] = useState<ShortcutActionId | null>(null);
   const [shortcutNotice, setShortcutNotice] = useState('');
+
+  const showAppearance = settingsSection === 'all' || settingsSection === 'appearance';
+  const showSubtitles = settingsSection === 'all' || settingsSection === 'subtitles';
+  const showPlayback = settingsSection === 'all' || settingsSection === 'playback';
+  const showShortcuts = settingsSection === 'all' || settingsSection === 'shortcuts';
+  const showAdvanced = settingsSection === 'all' || settingsSection === 'advanced';
 
   const toggleSetting = (
     key:
@@ -246,15 +278,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Header Banner */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF] tracking-wide flex items-center gap-2">
               <Settings className="w-5 h-5 text-[#00F0FF]" />
-              Velox Settings
+              Velox Settings &amp; Customization
             </h1>
             <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1">
-              Organize link previews, keyboard shortcuts, AI content filters, data saver, buffering presets, chapters, themes, and offline storage.
+              Personalize themes, accent color, layout, text size, speed presets, shortcuts, playback, and backups.
             </p>
           </div>
           <button
@@ -266,10 +298,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Back to Player
           </button>
         </div>
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="Filter settings sections"
+        >
+          {(
+            [
+              { id: 'all', label: 'All Settings' },
+              { id: 'appearance', label: 'Customize & Themes' },
+              { id: 'subtitles', label: 'Subtitles & Transcript' },
+              { id: 'playback', label: 'Playback & Filters' },
+              { id: 'shortcuts', label: 'Shortcuts' },
+              { id: 'advanced', label: 'Advanced & Security' },
+            ] as const
+          ).map((tab) => {
+            const active = settingsSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSettingsSection(tab.id)}
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#00F0FF]/14 border-[#00F0FF] text-[#E6F1FF]'
+                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {accountSlot}
 
+      {showAppearance && (
+        <CollapsibleSection
+          key={`studio-${settingsSection}`}
+          id="vx-settings-studio"
+          title="Customization Studio"
+          summary="Accent colors, presets & backups"
+          icon={<Sparkles className="w-4 h-4" />}
+          defaultOpen={settingsSection !== 'all'}
+          storageKey={settingsSection === 'all' ? 'velox_settings_studio_open_v1' : undefined}
+          contentClassName="p-0"
+        >
+          <CustomizationStudioSection
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            themeId={themeId}
+            eyeComfortDim={eyeComfortDim}
+            accentColor={accentColor}
+            defaultSpeed={defaultSpeed}
+            onChangeAccentColor={onChangeAccentColor}
+            onChangeDefaultSpeed={onChangeDefaultSpeed}
+            presets={presets}
+            onUpdatePresets={onUpdatePresets}
+            onRestoreDefaultPresets={onRestoreDefaultPresets}
+            onImportBackup={onImportBackup}
+            onResetAllCustomization={onResetAllCustomization}
+          />
+        </CollapsibleSection>
+      )}
+
+      {showSubtitles && (
+        <CollapsibleSection
+          key={`subtitles-${settingsSection}`}
+          id="vx-settings-subtitles"
+          title="Subtitles & Transcript"
+          summary="Presets, font, position, timing & local cache"
+          icon={<ListTree className="w-4 h-4" />}
+          defaultOpen={settingsSection !== 'all'}
+          storageKey={settingsSection === 'all' ? 'velox_settings_subtitles_open_v1' : undefined}
+          contentClassName="p-0"
+        >
+          <SubtitleCustomizationSection />
+        </CollapsibleSection>
+      )}
+
+      {showPlayback && (
+      <CollapsibleSection
+        key={`playback-${settingsSection}`}
+        id="vx-settings-playback"
+        title="Playback, Audio & Previews"
+        summary="Thumbnails, buffering, chapters, audio & data saver"
+        icon={<Sliders className="w-4 h-4" />}
+        defaultOpen={settingsSection !== 'all'}
+        storageKey={settingsSection === 'all' ? 'velox_settings_playback_open_v1' : undefined}
+      >
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* 1. Thumbnails & Previews */}
         <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
@@ -754,9 +874,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </div>
+      </CollapsibleSection>
+      )}
 
       {/* 7. Customizable Keyboard Shortcuts */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
+      {showShortcuts && (
+      <CollapsibleSection
+        key={`shortcuts-${settingsSection}`}
+        id="vx-settings-shortcuts"
+        title="Customizable Keyboard Shortcuts"
+        summary={`${SHORTCUT_ACTION_LIST.length} bindings`}
+        icon={<Keyboard className="w-4 h-4" />}
+        defaultOpen={settingsSection !== 'all'}
+        storageKey={settingsSection === 'all' ? 'velox_settings_shortcuts_open_v1' : undefined}
+      >
+      <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
@@ -858,10 +990,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             );
           })}
         </div>
-      </section>
+      </div>
+      </CollapsibleSection>
+      )}
 
       {/* 8. Appearance & Eye-Care Dark Themes */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
+      {showAppearance && (
+      <CollapsibleSection
+        key={`themes-${settingsSection}`}
+        id="vx-settings-themes"
+        title="Dark Mode & Eye-Comfort Themes"
+        summary={`${VELOX_THEMES.length} themes`}
+        icon={<Palette className="w-4 h-4" />}
+        defaultOpen={settingsSection !== 'all'}
+        storageKey={settingsSection === 'all' ? 'velox_settings_themes_open_v1' : undefined}
+      >
+      <div>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
@@ -929,10 +1073,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             );
           })}
         </div>
-      </section>
+      </div>
+      </CollapsibleSection>
+      )}
 
       {/* 9. Security & Runtime Input Protection */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
+      {showAdvanced && (
+      <CollapsibleSection
+        key={`security-${settingsSection}`}
+        id="vx-settings-security"
+        title="Security & Runtime Protection"
+        summary={settings.strictHttpsOnly ? 'Strict HTTPS ON' : 'Input & API guards'}
+        icon={<ShieldCheck className="w-4 h-4" />}
+        defaultOpen={settingsSection !== 'all'}
+        storageKey={settingsSection === 'all' ? 'velox_settings_security_open_v1' : undefined}
+      >
+      <div className="space-y-4">
         <div>
           <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[#00F0FF]" />
@@ -973,25 +1129,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
         </div>
-      </section>
+      </div>
+      </CollapsibleSection>
+      )}
 
       {/* 10. Performance, Ambilight, Customizable PiP, LL-HLS & Thread Scaling */}
-      <PerformanceAndPipSettingsSection
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-      />
+      {showAdvanced && (
+        <CollapsibleSection
+          key={`perf-${settingsSection}`}
+          id="vx-settings-perf"
+          title="Performance, Ambilight & PiP"
+          summary="Low-latency HLS, shaders & floating player"
+          icon={<Gauge className="w-4 h-4" />}
+          defaultOpen={settingsSection === 'advanced'}
+          storageKey={settingsSection === 'all' ? 'velox_settings_perf_open_v1' : undefined}
+          contentClassName="p-0"
+        >
+          <PerformanceAndPipSettingsSection
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+          />
+        </CollapsibleSection>
+      )}
 
       {/* 11. Plugin & Script Ecosystems (Chromium, Chrome Web Store, Firefox AMO, Userscripts) */}
-      <PluginEcosystemSettingsSection
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-      />
+      {showAdvanced && (
+        <CollapsibleSection
+          key={`plugins-${settingsSection}`}
+          id="vx-settings-plugins"
+          title="Plugin & Script Ecosystems"
+          summary="Browser extensions & userscript bridges"
+          icon={<Layers className="w-4 h-4" />}
+          defaultOpen={settingsSection === 'advanced'}
+          storageKey={settingsSection === 'all' ? 'velox_settings_plugins_open_v1' : undefined}
+          contentClassName="p-0"
+        >
+          <PluginEcosystemSettingsSection
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+          />
+        </CollapsibleSection>
+      )}
 
       {/* 12. Related Tools Shortcuts */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-        <h2 className="font-display text-base font-bold text-[#E6F1FF] mb-3">
-          More Configuration &amp; Guides
-        </h2>
+      <CollapsibleSection
+        id="vx-settings-more"
+        title="More Configuration & Guides"
+        summary="Bridge, Site Rules & Setup Guide"
+        icon={<BookOpen className="w-4 h-4" />}
+        defaultOpen={false}
+        storageKey="velox_settings_more_open_v1"
+      >
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
             type="button"
@@ -1027,7 +1215,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </button>
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 };

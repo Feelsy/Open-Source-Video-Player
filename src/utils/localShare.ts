@@ -124,3 +124,138 @@ export function buildInAppShareLink(shareCode: string): string {
   url.searchParams.set('vxshare', shareCode.trim().toUpperCase());
   return url.toString();
 }
+
+export function downloadUrlShortcutFile(title: string, targetUrl: string): void {
+  const cleaned = targetUrl.trim();
+  if (!/^https?:\/\//i.test(cleaned)) {
+    throw new Error('Only HTTP or HTTPS links can be exported as a .url file.');
+  }
+  const safeName = sanitizeFileName(title, 'velox-link');
+  const content = `[InternetShortcut]\r\nURL=${cleaned}\r\n`;
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.url`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function mapParsedKindToShareKind(url: string): LocalShareBundle['sourceKind'] {
+  const lower = url.toLowerCase();
+  if (lower.includes('youtube.com/') || lower.includes('youtu.be/')) return 'youtube';
+  if (lower.includes('vimeo.com/')) return 'vimeo';
+  if (lower.includes('.m3u8')) return 'hls';
+  return 'url';
+}
+
+function extractUrlFromInternetShortcut(text: string): { url: string; title?: string } | null {
+  const urlMatch = text.match(/^\s*URL\s*=\s*(.+)$/im);
+  if (!urlMatch) return null;
+  const candidate = urlMatch[1].trim().replace(/^["']|["']$/g, '');
+  if (!/^https?:\/\//i.test(candidate)) return null;
+  return { url: candidate };
+}
+
+function extractUrlFromWeblocPlist(text: string): { url: string } | null {
+  // Parse XML plist safely without executing scripts
+  const xmlMatch = text.match(/<key>\s*URL\s*<\/key>\s*<string>\s*([^<]+?)\s*<\/string>/i);
+  if (xmlMatch) {
+    const decoded = xmlMatch[1]
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .trim();
+    if (/^https?:\/\//i.test(decoded)) {
+      return { url: decoded };
+    }
+  }
+  return null;
+}
+
+function extractFirstLinkFromHtml(html: string): { url: string; title?: string } | null {
+  if (typeof DOMParser === 'undefined') {
+    const match = html.match(/href\s*=\s*["'](https?:\/\/[^"']+)["']/i);
+    return match ? { url: match[1] } : null;
+  }
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const anchor = doc.querySelector('a[href^="http://"], a[href^="https://"]');
+    if (!anchor) return null;
+    const href = anchor.getAttribute('href')?.trim() || '';
+    const title = anchor.textContent?.trim().slice(0, 200) || undefined;
+    return /^https?:\/\//i.test(href) ? { url: href, title } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function parseAnyLinkOrShareFile(file: File): Promise<LocalShareBundle> {
+  if (file.size > 22 * 1024 * 1024) {
+    throw new Error('Link file is too large (max 22 MB).');
+  }
+  const lowerName = file.name.toLowerCase();
+
+  if (lowerName.endsWith('.veloxshare.json') || lowerName.endsWith('.json')) {
+    const bundle = await parseShareBundleFile(file);
+    return {
+      ...bundle,
+      fileName: file.name.slice(0, 160),
+      approvalStatus: 'pending',
+    };
+  }
+
+  const text = await file.text();
+  if (!text.trim()) {
+    throw new Error('The selected link file is empty.');
+  }
+
+  let extractedUrl = '';
+  let extractedTitle = file.name.replace(/\.(url|webloc|txt|html?|md)$/i, '').trim() || 'Shared Link File';
+
+  if (lowerName.endsWith('.url')) {
+    const parsed = extractUrlFromInternetShortcut(text);
+    if (parsed) extractedUrl = parsed.url;
+  } else if (lowerName.endsWith('.webloc')) {
+    const parsed = extractUrlFromWeblocPlist(text);
+    if (parsed) extractedUrl = parsed.url;
+  } else if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
+    const parsed = extractFirstLinkFromHtml(text);
+    if (parsed) {
+      extractedUrl = parsed.url;
+      if (parsed.title) extractedTitle = parsed.title;
+    }
+  } else {
+    // Plain text / markdown / unknown extension: pull the first HTTP/HTTPS URL
+    const match = text.match(/https?:\/\/[^\s<>"'`)\]]+/i);
+    if (match) extractedUrl = match[0].replace(/[.,;:]+$/, '');
+  }
+
+  if (!extractedUrl) {
+    throw new Error(
+      'No valid HTTP or HTTPS link found in that file. Supported files: .veloxshare.json, .url, .webloc, .txt, and .html.'
+    );
+  }
+
+  if (extractedUrl.length > 2048) {
+    throw new Error('The link inside this file is too long.');
+  }
+
+  return {
+    version: 1,
+    id: `incoming-file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: extractedTitle.slice(0, 200),
+    sourceKind: mapParsedKindToShareKind(extractedUrl),
+    sourceUrl: extractedUrl,
+    resumeSec: 0,
+    playbackSpeed: 1,
+    includeHostLink: true,
+    hostWebsiteUrl: extractedUrl,
+    fileName: file.name.slice(0, 160),
+    approvalStatus: 'pending',
+    createdAt: Date.now(),
+  };
+}

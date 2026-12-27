@@ -2,22 +2,33 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   Activity,
+  AlertTriangle,
   AudioWaveform,
   Camera,
+  Captions,
   Cast,
   Check,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   Copy,
   Download,
+  Eye,
   EyeOff,
+  FileText,
   Film,
   FolderOpen,
+  Gauge,
   HardDriveDownload,
   Headphones,
   ImagePlus,
+  Inbox,
+  Layers,
   Link2,
+  ListMusic,
+  ListPlus,
   ListTree,
   Loader2,
   Lock,
@@ -45,18 +56,23 @@ import {
   Sliders,
   SlidersHorizontal,
   Sparkles,
+  StickyNote,
   Tv,
   Unlock,
   Video,
   Volume2,
   VolumeX,
+  Wrench,
   X,
+  XCircle,
+  Youtube,
 } from 'lucide-react';
 import {
   AdBlockConfig,
   AdBlockStats,
   BookmarkCollection,
   LinkPreviewData,
+  LinkShareRequest,
   LocalShareBundle,
   OfflineVideoRecord,
   PitchMode,
@@ -141,6 +157,12 @@ import {
   isLikelySearchQuery,
   parseVideoLink,
 } from '../utils/videoLinkParser';
+import {
+  checkRemoteLinkCompatibility,
+  CompatibilityReport,
+  evaluateLinkCompatibilityLocal,
+  mergeCompatibilityReports,
+} from '../utils/fileCompatibility';
 import { parseBookmarkOrLinkBatch } from '../utils/queueParser';
 import {
   DEFAULT_ADBLOCK_CONFIG,
@@ -165,6 +187,12 @@ import {
   loadLocalShareInbox,
   saveLocalShareInbox,
 } from '../utils/localShare';
+import {
+  deleteLinkShare,
+  respondToLinkShare,
+  subscribeIncomingLinkShares,
+  subscribeSentLinkShares,
+} from '../utils/linkShareService';
 import {
   SAMPLE_REFERENCE_CHAPTERS,
   fetchYouTubeVideoChapters,
@@ -210,7 +238,9 @@ import { AmbilightBackdrop } from './AmbilightBackdrop';
 import { CastToTvModal } from './CastToTvModal';
 import { EmbedPlayer } from './EmbedPlayer';
 import { FloatingMiniPlayer } from './FloatingMiniPlayer';
+import { CollapsibleSection } from './CollapsibleSection';
 import {
+  DrawStencilImage,
   FullscreenAnnotationOverlay,
   TempOverlayImage,
 } from './FullscreenAnnotationOverlay';
@@ -218,6 +248,10 @@ import { LinkPreviewCard } from './LinkPreviewCard';
 import { LinkQueueSpot } from './LinkQueueSpot';
 import { LiveChatPanel } from './LiveChatPanel';
 import { OfflineLibraryPanel } from './OfflineLibraryPanel';
+import { SubtitleOverlay } from './SubtitleOverlay';
+import { TranscriptDrawer } from './TranscriptDrawer';
+import { useTranscriptEngine } from '../hooks/useTranscriptEngine';
+import { findActiveCueIndex } from '../utils/transcriptFormats';
 import {
   AutoplayCountdownOverlay,
   EndedRecommendationsOverlay,
@@ -227,6 +261,7 @@ import {
 import { CyberAudioVisualizerDeck } from './player/CyberAudioVisualizerDeck';
 import { AudioClipSheet } from './player/AudioClipSheet';
 import { ChaptersDrawer } from './player/ChaptersDrawer';
+import { FullscreenToolsSheet, FullscreenToolTab } from './player/FullscreenToolsSheet';
 import { YouTubeRecoveryOverlay } from './player/YouTubeRecoveryOverlay';
 import {
   ReactiveVideoTitle,
@@ -285,9 +320,27 @@ interface SpeedLabProps {
   defaultUserSpeed?: number;
   onQueueChange?: (items: QueueItem[]) => void;
   cloudQueuePayload?: { items: QueueItem[]; nonce: number } | null;
+  authUser?: {
+    uid: string;
+    email?: string | null;
+    emailVerified?: boolean;
+    displayName?: string | null;
+  } | null;
+  senderDisplayName?: string;
+  onSignIn?: () => void;
 }
 
-type MediaSourceType = 'sample' | 'file' | 'url' | 'hls' | 'youtube' | 'vimeo' | 'twitch';
+type MediaSourceType =
+  | 'sample'
+  | 'file'
+  | 'url'
+  | 'hls'
+  | 'youtube'
+  | 'vimeo'
+  | 'twitch'
+  | 'tiktok'
+  | 'telegram'
+  | 'embed';
 
 interface RecentLink {
   url: string;
@@ -331,6 +384,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   defaultUserSpeed = 1,
   onQueueChange,
   cloudQueuePayload,
+  authUser = null,
+  senderDisplayName,
+  onSignIn,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const samplePipVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -347,6 +403,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [customUrlInput, setCustomUrlInput] = useState<string>('');
   const [activeMediaUrl, setActiveMediaUrl] = useState<string>('');
   const [embedVideoId, setEmbedVideoId] = useState<string>('');
+  const [embedUrl, setEmbedUrl] = useState<string>('');
+  const [embedProvider, setEmbedProvider] = useState<string>('');
+  const [showSupportedSites, setShowSupportedSites] = useState<boolean>(false);
   const [sourceLabel, setSourceLabel] = useState<string>('Reference Speech Cadence');
   const [urlError, setUrlError] = useState<string>('');
   const [ytEmbedError, setYtEmbedError] = useState<YouTubeEmbedErrorInfo | null>(null);
@@ -362,6 +421,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const applyingCloudQueueRef = useRef<boolean>(false);
   const lastCloudQueueNonceRef = useRef<number>(0);
   const [isResolvingLink, setIsResolvingLink] = useState<boolean>(false);
+  const [linkCompat, setLinkCompat] = useState<CompatibilityReport | null>(null);
+  const [isCheckingCompat, setIsCheckingCompat] = useState<boolean>(false);
   const [recentLinks, setRecentLinks] = useState<RecentLink[]>(() =>
     loadValidatedStorage('velox_recent_links', RecentLinksArraySchema, [])
   );
@@ -379,7 +440,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [castModalOpen, setCastModalOpen] = useState<boolean>(false);
   const [tvModeActive, setTvModeActive] = useState<boolean>(false);
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [shareModalTab, setShareModalTab] = useState<'share' | 'receive'>('share');
   const [shareInbox, setShareInbox] = useState<LocalShareBundle[]>(() => loadLocalShareInbox());
+  const [cloudIncomingShares, setCloudIncomingShares] = useState<LinkShareRequest[]>([]);
+  const [cloudSentShares, setCloudSentShares] = useState<LinkShareRequest[]>([]);
+  const [busyBannerShareId, setBusyBannerShareId] = useState<string | null>(null);
   const [proxyAudioEnabled, setProxyAudioEnabled] = useState<boolean>(false);
   const [videoDetails, setVideoDetails] = useState<VideoDetailsMetadata | null>(null);
   const [videoDetailsLoading, setVideoDetailsLoading] = useState<boolean>(false);
@@ -417,6 +482,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   } | null>(null);
   const [drawMode, setDrawMode] = useState<boolean>(false);
   const [overlayImage, setOverlayImage] = useState<TempOverlayImage | null>(null);
+  const [drawStencil, setDrawStencil] = useState<DrawStencilImage | null>(null);
+  const [fullscreenToolsMenuOpen, setFullscreenToolsMenuOpen] = useState<boolean>(false);
+  const [fullscreenToolsTab, setFullscreenToolsTab] = useState<FullscreenToolTab | null>(null);
+  const fullscreenToolsMenuRef = useRef<HTMLDivElement | null>(null);
   const overlayImageInputRef = useRef<HTMLInputElement | null>(null);
   const overlayGifInputRef = useRef<HTMLInputElement | null>(null);
   const [showStatsOverlay, setShowStatsOverlay] = useState<boolean>(false);
@@ -438,6 +507,119 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [scrubPreviewTime, setScrubPreviewTime] = useState<number | null>(null);
   const [dvrRange, setDvrRange] = useState<DvrRangeState>(DEFAULT_DVR_RANGE);
   const [showLiveChat, setShowLiveChat] = useState<boolean>(false);
+  const [showTranscriptDrawer, setShowTranscriptDrawer] = useState<boolean>(false);
+  const [playerPanelsOpen, setPlayerPanelsOpen] = useState<{
+    speed: boolean;
+    audio: boolean;
+    chapters: boolean;
+  }>(() => {
+    const defaults = { speed: false, audio: false, chapters: false };
+    try {
+      const raw = localStorage.getItem('velox_speedlab_player_panels_v2');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<typeof defaults>;
+      return {
+        speed: parsed.speed === true,
+        audio: parsed.audio === true,
+        chapters: parsed.chapters === true,
+      };
+    } catch {
+      return defaults;
+    }
+  });
+  const togglePlayerPanel = (key: 'speed' | 'audio' | 'chapters') => {
+    setPlayerPanelsOpen((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('velox_speedlab_player_panels_v2', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [libraryPanelsOpen, setLibraryPanelsOpen] = useState<{
+    queue: boolean;
+    offline: boolean;
+  }>(() => {
+    const defaults = { queue: false, offline: false };
+    try {
+      const raw = localStorage.getItem('velox_speedlab_library_panels_v1');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<typeof defaults>;
+      return {
+        queue: parsed.queue === true,
+        offline: parsed.offline === true,
+      };
+    } catch {
+      return defaults;
+    }
+  });
+  const toggleLibraryPanel = (key: 'queue' | 'offline') => {
+    setLibraryPanelsOpen((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('velox_speedlab_library_panels_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<'library' | 'controls' | 'share' | 'view' | null>(null);
+  const toolbarMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!openToolbarMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (toolbarMenuRef.current && !toolbarMenuRef.current.contains(event.target as Node)) {
+        setOpenToolbarMenu(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenToolbarMenu(null);
+      }
+    };
+    const handleWindowBlur = () => {
+      setOpenToolbarMenu(null);
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [openToolbarMenu]);
+  useEffect(() => {
+    if (!fullscreenToolsMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        fullscreenToolsMenuRef.current &&
+        !fullscreenToolsMenuRef.current.contains(event.target as Node)
+      ) {
+        setFullscreenToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFullscreenToolsMenuOpen(false);
+      }
+    };
+    const handleWindowBlur = () => {
+      setFullscreenToolsMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [fullscreenToolsMenuOpen]);
+  const [activeLocalFile, setActiveLocalFile] = useState<File | null>(null);
   const [liveViewerText, setLiveViewerText] = useState<string>('');
   const [liveChatDetectedLive, setLiveChatDetectedLive] = useState<boolean>(false);
   const [liveChatHasData, setLiveChatHasData] = useState<boolean>(false);
@@ -620,6 +802,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [isCapturingTabFrame, setIsCapturingTabFrame] = useState<boolean>(false);
   const [screenshotCopied, setScreenshotCopied] = useState<boolean>(false);
   const [savedClips, setSavedClips] = useState<SavedVideoClip[]>([]);
+  const [clipperOpen, setClipperOpen] = useState<boolean>(false);
   const clipperSectionRef = useRef<HTMLDivElement | null>(null);
   const refreshSavedClips = useCallback(async () => {
     const list = await listSavedClips();
@@ -685,6 +868,15 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const loadNonceRef = useRef<number>(0);
   const resolveAbortRef = useRef<AbortController | null>(null);
   const autoPlayTimerRef = useRef<number | null>(null);
+  const proxyAutoTriedForRef = useRef<string>('');
+  const pendingFallbackEmbedRef = useRef<{
+    kind: 'tiktok' | 'telegram' | 'embed';
+    videoId?: string;
+    embedUrl?: string;
+    provider?: string;
+    originalUrl: string;
+    title: string;
+  } | null>(null);
 
   const cancelPendingLoadEffects = useCallback(() => {
     resolveAbortRef.current?.abort();
@@ -827,6 +1019,25 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   useEffect(() => {
     saveLocalShareInbox(shareInbox);
   }, [shareInbox]);
+
+  // Subscribe to real-time incoming & sent direct link requests when signed in with verified email
+  useEffect(() => {
+    if (!authUser?.uid || !authUser.email || !authUser.emailVerified) {
+      setCloudIncomingShares([]);
+      setCloudSentShares([]);
+      return;
+    }
+    const unsubIncoming = subscribeIncomingLinkShares(authUser.email, (items) => {
+      setCloudIncomingShares(items);
+    });
+    const unsubSent = subscribeSentLinkShares(authUser.uid, (items) => {
+      setCloudSentShares(items);
+    });
+    return () => {
+      unsubIncoming();
+      unsubSent();
+    };
+  }, [authUser?.uid, authUser?.email, authUser?.emailVerified]);
 
   const lookupAutoResumeSec = (
     sourceKind: WatchHistorySourceKind,
@@ -1355,7 +1566,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   useHlsStream({
     videoRef,
     hlsRef,
-    sourceType,
+    sourceType:
+      sourceType === 'tiktok' || sourceType === 'telegram' || sourceType === 'embed'
+        ? 'url'
+        : sourceType,
     activeMediaUrl,
     proxyAudioEnabled,
     bufferingPreset: appSettings.bufferingPreset,
@@ -1891,7 +2105,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
-    const isEmbed = sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+    const isEmbed =
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed';
 
     const handleAutoEnterPiP = async () => {
       if (!autoPipRef.current) return;
@@ -1972,7 +2192,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   }, []);
 
   const togglePlay = async () => {
-    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+    if (
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed'
+    ) {
       if (
         sourceType !== 'twitch' &&
         (hasEndedRef.current ||
@@ -2215,6 +2442,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setActiveQueueId(null);
     setActiveOfflineId(options?.offlineRecordId ?? null);
     setActiveOriginalUrl('');
+    setActiveLocalFile(file);
     setSourceType('file');
     setActiveMediaUrl(objectUrl);
     setEmbedVideoId('');
@@ -2277,6 +2505,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
     setIgnoredSponsorUuids([]);
     setLastSkippedNotice(null);
+    setActiveLocalFile(null);
 
     if (options && 'queueItemId' in options) {
       setActiveQueueId(options.queueItemId ?? null);
@@ -2301,6 +2530,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setForceEndScreenPreview(false);
     setUpNextDismissedFor('');
     setProxyAudioEnabled(false);
+    proxyAutoTriedForRef.current = '';
+    pendingFallbackEmbedRef.current = null;
 
     const autoSec =
       options?.resumeSec === undefined && !isPrivateLoad
@@ -2444,11 +2675,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
       const data = (await res.json()) as {
         streamUrl?: string;
+        embedUrl?: string;
+        provider?: string;
         videoId?: string;
         channel?: string;
         originalUrl?: string;
-        kind?: 'youtube' | 'vimeo' | 'twitch' | 'hls' | 'direct';
+        kind?: 'youtube' | 'vimeo' | 'twitch' | 'tiktok' | 'telegram' | 'embed' | 'hls' | 'direct';
         title?: string;
+        proxyRecommended?: boolean;
+        fallbackEmbed?: {
+          kind: 'tiktok' | 'telegram' | 'embed';
+          videoId?: string;
+          embedUrl?: string;
+          provider?: string;
+          originalUrl: string;
+          title: string;
+        };
         error?: string;
       };
       if (loadNonceRef.current !== nonce) return;
@@ -2539,6 +2781,62 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         return;
       }
 
+      if ((data.kind === 'tiktok' || data.kind === 'telegram') && data.videoId) {
+        setActiveOriginalUrl(resolvedOriginUrl);
+        setCustomUrlInput(resolvedOriginUrl);
+        setEmbedInitialSeekSec(undefined);
+        setSourceType(data.kind);
+        setEmbedVideoId(data.videoId);
+        setEmbedUrl('');
+        setEmbedProvider(data.kind === 'tiktok' ? 'TikTok' : 'Telegram');
+        setActiveMediaUrl('');
+        setSourceLabel(resolvedLabel);
+        setIsPlaying(true);
+        setCurrentTime(0);
+        setDuration(0);
+        setDspActive(false);
+        setLiveChatDetectedLive(false);
+        setLiveChatHasData(false);
+        setShowLiveChat(false);
+        recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
+        recordAppHistoryStart({
+          sourceKind: 'url',
+          title: resolvedLabel,
+          url: resolvedOriginUrl,
+          initialPositionSec: 0,
+          skipForPrivate: isPrivateLoad,
+        });
+        return;
+      }
+
+      if (data.kind === 'embed' && data.embedUrl) {
+        setActiveOriginalUrl(resolvedOriginUrl);
+        setCustomUrlInput(resolvedOriginUrl);
+        setEmbedInitialSeekSec(undefined);
+        setSourceType('embed');
+        setEmbedVideoId(data.embedUrl);
+        setEmbedUrl(data.embedUrl);
+        setEmbedProvider(data.provider || 'Embedded Video');
+        setActiveMediaUrl('');
+        setSourceLabel(resolvedLabel);
+        setIsPlaying(true);
+        setCurrentTime(0);
+        setDuration(0);
+        setDspActive(false);
+        setLiveChatDetectedLive(false);
+        setLiveChatHasData(false);
+        setShowLiveChat(false);
+        recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
+        recordAppHistoryStart({
+          sourceKind: 'url',
+          title: resolvedLabel,
+          url: resolvedOriginUrl,
+          initialPositionSec: 0,
+          skipForPrivate: isPrivateLoad,
+        });
+        return;
+      }
+
       if (!data.streamUrl) {
         setUrlError(
           data.error ||
@@ -2547,6 +2845,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         return;
       }
 
+      pendingFallbackEmbedRef.current = data.fallbackEmbed || null;
+      if (data.proxyRecommended) {
+        proxyAutoTriedForRef.current = data.streamUrl;
+        setProxyAudioEnabled(true);
+      }
       setEmbedInitialSeekSec(undefined);
       setSourceType(data.kind === 'hls' ? 'hls' : 'url');
       setActiveMediaUrl(data.streamUrl);
@@ -2554,7 +2857,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       setSourceLabel(resolvedLabel);
       setIsPlaying(false);
       setCurrentTime(resumeAt);
-      recordRecentLink(parsed.originalUrl, resolvedLabel, isPrivateLoad);
+      recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
       recordAppHistoryStart({
         sourceKind: data.kind === 'hls' ? 'hls' : 'url',
         title: resolvedLabel,
@@ -2586,9 +2889,89 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
+  const checkCompatibilityBeforeLoad = async (
+    rawInput: string,
+    opts?: { allowWarning?: boolean; skipRemote?: boolean }
+  ): Promise<boolean> => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return false;
+
+    const currentMatches =
+      linkCompat &&
+      trimmed === customUrlInput.trim() &&
+      linkCompat.status !== 'idle' &&
+      linkCompat.status !== 'checking' &&
+      !isCheckingCompat;
+
+    const local = currentMatches
+      ? linkCompat
+      : evaluateLinkCompatibilityLocal(trimmed, {
+          strictHttpsOnly: Boolean(appSettings.strictHttpsOnly),
+        });
+
+    if (local.status === 'idle') {
+      return true;
+    }
+
+    setLinkCompat(local);
+
+    if (local.status === 'incompatible') {
+      setUrlError(
+        local.recommendation ? `${local.message} ${local.recommendation}` : local.message
+      );
+      return false;
+    }
+
+    if (local.status === 'warning' && !opts?.allowWarning) {
+      return false;
+    }
+
+    if (!opts?.skipRemote && local.shouldRemoteProbe && local.normalizedUrl && !currentMatches) {
+      setIsCheckingCompat(true);
+      try {
+        const remote = await checkRemoteLinkCompatibility(local.normalizedUrl);
+        const merged = mergeCompatibilityReports(local, remote);
+        setLinkCompat(merged);
+        if (merged.status === 'incompatible') {
+          setUrlError(
+            merged.recommendation ? `${merged.message} ${merged.recommendation}` : merged.message
+          );
+          return false;
+        }
+        if (merged.status === 'warning' && !opts?.allowWarning) {
+          return false;
+        }
+      } finally {
+        setIsCheckingCompat(false);
+      }
+    }
+
+    return true;
+  };
+
   const handleLoadUrlSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadVideoUrl(customUrlInput);
+    const trimmed = customUrlInput.trim();
+    if (!trimmed) return;
+    if (linkCompat && linkCompat.status === 'incompatible') {
+      setUrlError(
+        linkCompat.recommendation
+          ? `${linkCompat.message} ${linkCompat.recommendation}`
+          : linkCompat.message
+      );
+      return;
+    }
+    const local = evaluateLinkCompatibilityLocal(trimmed, {
+      strictHttpsOnly: Boolean(appSettings.strictHttpsOnly),
+    });
+    if (local.status === 'incompatible') {
+      setLinkCompat(local);
+      setUrlError(
+        local.recommendation ? `${local.message} ${local.recommendation}` : local.message
+      );
+      return;
+    }
+    void loadVideoUrl(trimmed);
   };
 
   const handleOneTapPaste = async () => {
@@ -2599,12 +2982,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         return;
       }
       const text = await navigator.clipboard.readText();
-      if (!text.trim()) {
+      const trimmed = text.trim();
+      if (!trimmed) {
         setUrlError('Your clipboard is empty. Copy a video link first.');
         return;
       }
-      setCustomUrlInput(text.trim());
-      await loadVideoUrl(text.trim());
+      setCustomUrlInput(trimmed);
+      const canAutoPlay = await checkCompatibilityBeforeLoad(trimmed, { allowWarning: false });
+      if (canAutoPlay) {
+        await loadVideoUrl(trimmed);
+      }
     } catch {
       setUrlError('Allow clipboard access or paste the link directly into the box.');
     }
@@ -2635,6 +3022,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     loopResetPendingRef.current = true;
     setActiveQueueId(null);
     setActiveOriginalUrl('');
+    setActiveLocalFile(null);
     setSourceType('sample');
     setEmbedVideoId('');
     setActiveMediaUrl('');
@@ -2697,8 +3085,15 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     if (shareCodeParam) {
       void fetchServerShareCode(shareCodeParam)
         .then((bundle) => {
-          setShareInbox((prev) => [bundle, ...prev.filter((i) => i.id !== bundle.id)].slice(0, 40));
-          return handlePlaySharedBundle(bundle);
+          const pendingBundle: LocalShareBundle = {
+            ...bundle,
+            approvalStatus: 'pending',
+          };
+          setShareInbox((prev) =>
+            [pendingBundle, ...prev.filter((i) => i.id !== pendingBundle.id)].slice(0, 40)
+          );
+          setShareModalTab('receive');
+          setShareModalOpen(true);
         })
         .catch(() => {
           setUrlError('Shared video code was not found or has expired.');
@@ -2815,6 +3210,53 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     previewDismissedFor,
   ]);
 
+  // Pre-processing file & link compatibility check when typing or pasting in the link bar
+  useEffect(() => {
+    const trimmed = customUrlInput.trim();
+    if (!trimmed || trimmed === activeOriginalUrl) {
+      setLinkCompat(null);
+      setIsCheckingCompat(false);
+      return;
+    }
+
+    const local = evaluateLinkCompatibilityLocal(trimmed, {
+      strictHttpsOnly: Boolean(appSettings.strictHttpsOnly),
+    });
+
+    if (local.status === 'idle') {
+      setLinkCompat(null);
+      setIsCheckingCompat(false);
+      return;
+    }
+
+    setLinkCompat(local);
+
+    if (!local.shouldRemoteProbe || !local.normalizedUrl) {
+      setIsCheckingCompat(false);
+      return;
+    }
+
+    setIsCheckingCompat(true);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void checkRemoteLinkCompatibility(local.normalizedUrl!, controller.signal)
+        .then((remote) => {
+          if (controller.signal.aborted) return;
+          setLinkCompat(mergeCompatibilityReports(local, remote));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsCheckingCompat(false);
+          }
+        });
+    }, 350);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [customUrlInput, activeOriginalUrl, appSettings.strictHttpsOnly]);
+
   const handleHideChannel = useCallback(
     (channelName: string) => {
       const cleaned = channelName.trim();
@@ -2866,6 +3308,79 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         });
     }
   };
+
+  const enqueueAcceptedLink = (url: string, title?: string) => {
+    const parsedBatch = parseBookmarkOrLinkBatch(url);
+    const baseItem = parsedBatch.items[0];
+    if (!baseItem) {
+      setUrlError('Could not add this link to the queue because the URL is invalid.');
+      return;
+    }
+    handleInsertLinks(
+      [
+        {
+          ...baseItem,
+          id: `shared-q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: (title || baseItem.title || 'Shared Link').slice(0, 160),
+          addedAt: Date.now(),
+        },
+      ],
+      false
+    );
+  };
+
+  const handleAcceptCloudShare = async (item: LinkShareRequest, action: 'play' | 'queue') => {
+    try {
+      await respondToLinkShare(item.id, 'accepted');
+      if (action === 'play') {
+        setCustomUrlInput(item.url);
+        setSpeed(Math.max(0.25, Math.min(20, item.playbackSpeed || 1)));
+        await loadVideoUrl(item.url, {
+          titleOverride: item.title,
+          resumeSec: item.resumeSec || 0,
+        });
+      } else {
+        enqueueAcceptedLink(item.url, item.title);
+      }
+    } catch {
+      setUrlError('Could not update this shared link request right now.');
+    }
+  };
+
+  const handleDeclineCloudShare = async (item: LinkShareRequest) => {
+    try {
+      await respondToLinkShare(item.id, 'declined');
+    } catch {
+      setUrlError('Could not decline this shared link request right now.');
+    }
+  };
+
+  const handleDeleteCloudShare = async (item: LinkShareRequest) => {
+    try {
+      await deleteLinkShare(item.id);
+    } catch {
+      setUrlError('Could not remove this shared link request.');
+    }
+  };
+
+  const handleAcceptLocalPending = (bundle: LocalShareBundle, action: 'play' | 'queue') => {
+    setShareInbox((prev) =>
+      prev.map((i) => (i.id === bundle.id ? { ...i, approvalStatus: 'accepted' } : i))
+    );
+    if (action === 'play') {
+      void handlePlaySharedBundle({ ...bundle, approvalStatus: 'accepted' });
+    } else if (bundle.sourceUrl) {
+      enqueueAcceptedLink(bundle.sourceUrl, bundle.title);
+    }
+  };
+
+  const handleDeclineLocalPending = (id: string) => {
+    setShareInbox((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  const pendingCloudShares = cloudIncomingShares.filter((i) => i.status === 'pending');
+  const pendingLocalShares = shareInbox.filter((i) => i.approvalStatus === 'pending');
+  const totalPendingShareCount = pendingCloudShares.length + pendingLocalShares.length;
 
   const handleAddPreviewToQueue = (preview: LinkPreviewData) => {
     const parsed = parseBookmarkOrLinkBatch(preview.url);
@@ -3065,7 +3580,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         // Unsupported MediaSessionAction in this browser
       }
     };
-    const isEmbed = sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+    const isEmbed =
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed';
     const pipSet = new Set(appSettings.pipControlIds);
 
     if (!isEmbed && pipSet.has('play-pause')) {
@@ -3215,7 +3736,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
   const handleSaveActiveOffline = async () => {
     setDownloadError('');
-    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+    if (
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed'
+    ) {
       setDownloadError(
         'Embedded YouTube, Vimeo, and Twitch streams cannot be extracted for offline storage. Load a direct .mp4/.webm video link or add a local video file.'
       );
@@ -3267,6 +3795,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       sourceType === 'youtube' ||
       sourceType === 'vimeo' ||
       sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed' ||
       sourceType === 'hls'
     ) {
       setDownloadError(
@@ -3419,6 +3950,26 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     embedVideoId,
     detailsUrl: videoDetails?.url,
   });
+
+  const transcript = useTranscriptEngine({
+    sourceType:
+      sourceType === 'tiktok' || sourceType === 'telegram' || sourceType === 'embed'
+        ? 'url'
+        : sourceType,
+    videoId: embedVideoId || undefined,
+    originalUrl: activeOriginalUrl || undefined,
+    sampleUrl: sampleUrl || undefined,
+    localFile: activeLocalFile,
+    title: videoDetails?.title || sourceLabel,
+    durationSec: duration,
+    drawerOpen: showTranscriptDrawer,
+  });
+  const activeTranscriptCueIndex = findActiveCueIndex(
+    transcript.cues,
+    Math.max(0, currentTime - transcript.prefs.syncTimingOffsetSec)
+  );
+  const activeTranscriptCue =
+    activeTranscriptCueIndex >= 0 ? transcript.cues[activeTranscriptCueIndex] : null;
 
   const handlePlayRecommendation = (item: RecommendedVideoItem) => {
     setHasEnded(false);
@@ -3717,7 +4268,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       return;
     }
 
-    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+    if (
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed'
+    ) {
       setPipNotice(
         'Embedded players isolate PiP control inside their frame. For Auto-PiP on YouTube/Vimeo/Twitch, use the Cross-Browser HUD directly on the site, or load a direct video file or stream.'
       );
@@ -3863,7 +4421,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setScreenshotNeedsTabCapture(false);
     setScreenshotCopied(false);
 
-    if (sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') {
+    if (
+      sourceType === 'youtube' ||
+      sourceType === 'vimeo' ||
+      sourceType === 'twitch' ||
+      sourceType === 'tiktok' ||
+      sourceType === 'telegram' ||
+      sourceType === 'embed'
+    ) {
       setScreenshotError(
         'Embedded players isolate frames from direct export. Capture the current tab frame in full quality below.'
       );
@@ -3937,7 +4502,23 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   };
 
   const isEmbedSource =
-    sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch';
+    sourceType === 'youtube' ||
+    sourceType === 'vimeo' ||
+    sourceType === 'twitch' ||
+    sourceType === 'tiktok' ||
+    sourceType === 'telegram' ||
+    sourceType === 'embed';
+  const childSourceType: 'sample' | 'file' | 'url' | 'hls' | 'youtube' | 'vimeo' | 'twitch' =
+    sourceType === 'tiktok' || sourceType === 'telegram' || sourceType === 'embed'
+      ? 'url'
+      : sourceType;
+  const castSourceType: 'sample' | 'file' | 'url' | 'hls' | 'youtube' | 'vimeo' =
+    sourceType === 'twitch' ||
+    sourceType === 'tiktok' ||
+    sourceType === 'telegram' ||
+    sourceType === 'embed'
+      ? 'url'
+      : sourceType;
   const frameBridgeActive = isEmbedSource ? speed > 2 : speed > browserMaxRate;
   const isLiveStream =
     sourceType === 'twitch' ||
@@ -4100,12 +4681,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     clearControlsHideTimer,
   ]);
 
-  // Clear temporary drawing & image overlays automatically whenever exiting fullscreen
+  // Clear temporary drawing, stencil & image overlays automatically whenever exiting fullscreen
   useEffect(() => {
     if (!isFullscreen) {
       setDrawMode(false);
+      setFullscreenToolsMenuOpen(false);
+      setFullscreenToolsTab(null);
       setOverlayImage((prev) => {
-        if (prev?.url) {
+        if (prev?.url && prev.url.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(prev.url);
+          } catch {
+            // Ignore
+          }
+        }
+        return null;
+      });
+      setDrawStencil((prev) => {
+        if (prev?.url && prev.url.startsWith('blob:')) {
           try {
             URL.revokeObjectURL(prev.url);
           } catch {
@@ -4116,6 +4709,65 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       });
     }
   }, [isFullscreen]);
+
+  const handleInsertDrawStencilFile = (file: File | null | undefined) => {
+    if (!file) return;
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    if (!allowedTypes.has(file.type)) {
+      setUrlError('Only PNG, JPEG, WebP, or GIF images can be used as a draw stencil.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUrlError('Draw stencil image must be 10 MB or smaller.');
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    setDrawStencil((prev) => {
+      if (prev?.url && prev.url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev.url);
+        } catch {
+          // Ignore
+        }
+      }
+      return { url: nextUrl, opacity: 0.45, fileName: file.name };
+    });
+  };
+
+  const handleApplyDrawStencilUrl = (url: string, fileName: string) => {
+    setDrawStencil((prev) => {
+      if (prev?.url && prev.url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev.url);
+        } catch {
+          // Ignore
+        }
+      }
+      return { url, opacity: 0.45, fileName };
+    });
+  };
+
+  const handleApplyOverlayUrl = (url: string, fileName: string, isGif: boolean) => {
+    setOverlayImage((prev) => {
+      if (prev?.url && prev.url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev.url);
+        } catch {
+          // Ignore
+        }
+      }
+      return {
+        url,
+        xPct: isGif ? 32 : 35,
+        yPct: isGif ? 22 : 24,
+        widthPct: isGif ? 32 : 28,
+        opacity: 0.95,
+        isGif,
+        fileName,
+      };
+    });
+    setDrawMode(false);
+  };
 
   const handleInsertOverlayImage = (file: File | null, expectGif = false) => {
     if (!file) return;
@@ -4140,7 +4792,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           }
           const nextUrl = URL.createObjectURL(file);
           setOverlayImage((prev) => {
-            if (prev?.url) {
+            if (prev?.url && prev.url.startsWith('blob:')) {
               try {
                 URL.revokeObjectURL(prev.url);
               } catch {
@@ -4176,7 +4828,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
     const nextUrl = URL.createObjectURL(file);
     setOverlayImage((prev) => {
-      if (prev?.url) {
+      if (prev?.url && prev.url.startsWith('blob:')) {
         try {
           URL.revokeObjectURL(prev.url);
         } catch {
@@ -4379,6 +5031,17 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         void toggleFullscreen();
         return;
       }
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 't'
+      ) {
+        e.preventDefault();
+        revealControls();
+        setShowTranscriptDrawer((prev) => !prev);
+        return;
+      }
       if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ',' || e.key === '.')) {
         e.preventDefault();
         stepFrame(e.key === ',' ? -1 : 1);
@@ -4422,6 +5085,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     hudInteracting ||
     isScrubbing ||
     audioClipSheetOpen ||
+    fullscreenToolsMenuOpen ||
+    fullscreenToolsTab !== null ||
     chaptersDrawerOpen ||
     skipIndicator !== null ||
     drawMode ||
@@ -4554,6 +5219,33 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => {
+                setShareModalTab(totalPendingShareCount > 0 ? 'receive' : 'share');
+                setShareModalOpen(true);
+              }}
+              aria-label={
+                totalPendingShareCount > 0
+                  ? `Review ${totalPendingShareCount} incoming shared links`
+                  : 'Send or receive shared links'
+              }
+              className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium active:scale-[0.98] transition whitespace-nowrap shrink-0 ${
+                totalPendingShareCount > 0
+                  ? 'bg-[#081A22] border-[#00F0FF]/60 text-[#00F0FF] hover:border-[#00F0FF]'
+                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Inbox className="w-4 h-4 text-[#00F0FF]" />
+              <span className="hidden sm:inline">
+                {totalPendingShareCount > 0 ? 'Incoming' : 'Send / Receive'}
+              </span>
+              {totalPendingShareCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-[#00F0FF] px-1 text-[10px] font-bold font-mono-tabular text-[#07080D]">
+                  {totalPendingShareCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={onOpenSettings}
               aria-label="Open Velox Settings"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.98] transition whitespace-nowrap shrink-0"
@@ -4579,6 +5271,124 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           </div>
         </div>
 
+        {/* Incoming Pending Link / File Request Banner */}
+        {totalPendingShareCount > 0 && (() => {
+          const topCloud = pendingCloudShares[0];
+          const topLocal = !topCloud ? pendingLocalShares[0] : null;
+          const title = topCloud ? topCloud.title : topLocal?.title || 'Shared Link';
+          const sender = topCloud
+            ? `From ${topCloud.senderName}`
+            : topLocal?.shareCode
+              ? `Code ${topLocal.shareCode}`
+              : topLocal?.fileName
+                ? `File: ${topLocal.fileName}`
+                : 'Shared Link';
+          const previewUrl = topCloud ? topCloud.url : topLocal?.sourceUrl;
+          const noteText = topCloud ? topCloud.note : topLocal?.note;
+          const busyId = topCloud ? topCloud.id : topLocal?.id || '';
+          return (
+            <div
+              role="region"
+              aria-label="Incoming shared link awaiting acceptance"
+              className="mb-3 rounded-lg bg-[#081A22]/85 border border-[#00F0FF]/45 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-[#E6F1FF] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="inline-flex items-center gap-1 text-[#00F0FF]">
+                    <Inbox className="w-3.5 h-3.5 shrink-0" />
+                    Incoming link
+                  </span>
+                  <span className="truncate">{title}</span>
+                  <span className="text-[11px] font-normal text-[#8A9BB8]">· {sender}</span>
+                </p>
+                {previewUrl && (
+                  <p className="text-[11px] text-[#8A9BB8] truncate mt-0.5">{previewUrl}</p>
+                )}
+                {noteText && (
+                  <p className="text-[11px] text-[#C7D4EA] italic truncate mt-0.5">
+                    &ldquo;{noteText}&rdquo;
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyBannerShareId === busyId}
+                  onClick={async () => {
+                    if (topCloud) {
+                      setBusyBannerShareId(topCloud.id);
+                      try {
+                        await handleAcceptCloudShare(topCloud, 'play');
+                      } finally {
+                        setBusyBannerShareId(null);
+                      }
+                    } else if (topLocal) {
+                      handleAcceptLocalPending(topLocal, 'play');
+                    }
+                  }}
+                  className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[#00F0FF] px-3 text-[11px] font-bold text-[#07080D] hover:bg-[#4DF5FF] disabled:opacity-50"
+                >
+                  <Play className="w-3 h-3" />
+                  Accept &amp; Play
+                </button>
+                {(topCloud || topLocal?.sourceUrl) && (
+                  <button
+                    type="button"
+                    disabled={busyBannerShareId === busyId}
+                    onClick={async () => {
+                      if (topCloud) {
+                        setBusyBannerShareId(topCloud.id);
+                        try {
+                          await handleAcceptCloudShare(topCloud, 'queue');
+                        } finally {
+                          setBusyBannerShareId(null);
+                        }
+                      } else if (topLocal) {
+                        handleAcceptLocalPending(topLocal, 'queue');
+                      }
+                    }}
+                    className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[#151B2B] border border-[#293858] px-2.5 text-[11px] font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 disabled:opacity-50"
+                  >
+                    <ListPlus className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    Queue
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busyBannerShareId === busyId}
+                  onClick={async () => {
+                    if (topCloud) {
+                      setBusyBannerShareId(topCloud.id);
+                      try {
+                        await handleDeclineCloudShare(topCloud);
+                      } finally {
+                        setBusyBannerShareId(null);
+                      }
+                    } else if (topLocal) {
+                      handleDeclineLocalPending(topLocal.id);
+                    }
+                  }}
+                  className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[#151B2B] border border-[#293858] px-2.5 text-[11px] font-medium text-[#FF6B9A] hover:border-[#FF2A6D]/50 disabled:opacity-50"
+                >
+                  Decline
+                </button>
+                {totalPendingShareCount > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareModalTab('receive');
+                      setShareModalOpen(true);
+                    }}
+                    className="min-h-[34px] rounded-md px-2 text-[11px] font-semibold text-[#00F0FF] hover:underline"
+                  >
+                    View all ({totalPendingShareCount})
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Copy & Paste Video Link Bar */}
         <form onSubmit={handleLoadUrlSubmit} className="mb-4 space-y-2.5">
           <div className="flex flex-col sm:flex-row gap-2">
@@ -4589,7 +5399,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 inputMode="url"
                 value={customUrlInput}
                 onChange={(e) => setCustomUrlInput(e.target.value)}
-                placeholder="Paste YouTube, Twitch, Vimeo, DuckDuckGo, .mp4, or .m3u8 link..."
+                placeholder="Paste YouTube, X, TikTok, Telegram, Twitch, Vimeo, or .mp4 link..."
                 aria-label="Paste video or livestream link"
                 className="w-full min-h-[44px] rounded-lg bg-[#070910] border border-[#23304C] pl-10 pr-10 text-sm text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
@@ -4618,8 +5428,27 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
               <button
                 type="button"
-                disabled={isResolvingLink || !customUrlInput.trim()}
-                onClick={() => void loadVideoUrl(customUrlInput, { privateOverride: true })}
+                disabled={isResolvingLink || isCheckingCompat || !customUrlInput.trim()}
+                onClick={() => {
+                  const trimmed = customUrlInput.trim();
+                  if (!trimmed) return;
+                  const local =
+                    linkCompat && linkCompat.status !== 'idle'
+                      ? linkCompat
+                      : evaluateLinkCompatibilityLocal(trimmed, {
+                          strictHttpsOnly: Boolean(appSettings.strictHttpsOnly),
+                        });
+                  if (local.status === 'incompatible') {
+                    setLinkCompat(local);
+                    setUrlError(
+                      local.recommendation
+                        ? `${local.message} ${local.recommendation}`
+                        : local.message
+                    );
+                    return;
+                  }
+                  void loadVideoUrl(trimmed, { privateOverride: true });
+                }}
                 data-tip="Open Private"
                 title="Open in Private / Incognito Mode (no watch history or embed cookies)"
                 aria-label="Open link in private mode"
@@ -4630,20 +5459,64 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={isResolvingLink || !customUrlInput.trim()}
-                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-60 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
+                disabled={
+                  isResolvingLink ||
+                  !customUrlInput.trim() ||
+                  linkCompat?.status === 'incompatible'
+                }
+                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-50 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
               >
                 {isResolvingLink ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Loading...
                   </>
+                ) : linkCompat?.status === 'warning' ? (
+                  'Try Anyway'
                 ) : (
                   'Play Link'
                 )}
               </button>
             </div>
           </div>
+          {linkCompat && linkCompat.status !== 'idle' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] leading-snug ${
+                linkCompat.status === 'incompatible'
+                  ? 'bg-[#2A1019]/70 border-[#FF2A6D]/45 text-[#FFD6E2]'
+                  : linkCompat.status === 'warning'
+                    ? 'bg-[#261D0C]/75 border-[#F59E0B]/45 text-[#FDE68A]'
+                    : linkCompat.status === 'compatible'
+                      ? 'bg-[#081A22]/80 border-[#00F0FF]/35 text-[#CCF9FF]'
+                      : 'bg-[#0D111C] border-[#23304C] text-[#C7D4EA]'
+              }`}
+            >
+              {isCheckingCompat ? (
+                <Loader2 className="w-3.5 h-3.5 mt-0.5 shrink-0 animate-spin text-[#00F0FF]" />
+              ) : linkCompat.status === 'incompatible' ? (
+                <XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FF6B9A]" />
+              ) : linkCompat.status === 'warning' ? (
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#FBBF24]" />
+              ) : linkCompat.status === 'compatible' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#00F0FF]" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#8A9BB8]" />
+              )}
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold">
+                  {isCheckingCompat ? 'Checking compatibility…' : linkCompat.label}
+                </span>
+                {linkCompat.message && (
+                  <span className="text-[#C7D4EA]/90"> — {linkCompat.message}</span>
+                )}
+                {linkCompat.recommendation && (
+                  <p className="mt-0.5 text-[10px] opacity-85">{linkCompat.recommendation}</p>
+                )}
+              </div>
+            </div>
+          )}
           {isResolvingLink && (
             <div
               role="status"
@@ -4654,17 +5527,33 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <a
-              href={buildDuckDuckGoVideoSearchUrl(
-                isLikelySearchQuery(customUrlInput) ? customUrlInput : 'video'
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8A9BB8] hover:text-[#00F0FF] transition"
-            >
-              <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
-              Find videos on DuckDuckGo Search
-            </a>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href={buildDuckDuckGoVideoSearchUrl(
+                  isLikelySearchQuery(customUrlInput) ? customUrlInput : 'video'
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8A9BB8] hover:text-[#00F0FF] transition"
+              >
+                <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
+                Find videos on DuckDuckGo Search
+              </a>
+              <button
+                type="button"
+                aria-expanded={showSupportedSites}
+                onClick={() => setShowSupportedSites((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8A9BB8] hover:text-[#00F0FF] transition"
+              >
+                <Link2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+                Supported sites
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    showSupportedSites ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
 
             {recentLinks.length > 0 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -4687,6 +5576,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               </div>
             )}
           </div>
+          {showSupportedSites && (
+            <div className="rounded-lg bg-[#070910] border border-[#23304C] px-3.5 py-2.5 text-[11px] text-[#C7D4EA] leading-relaxed">
+              <p className="font-semibold text-[#E6F1FF] mb-1">
+                Paste a link from any of these sites (plus most web pages with embedded video):
+              </p>
+              <p className="text-[#8A9BB8]">
+                YouTube · Vimeo · Twitch (live, clips &amp; VODs) · X / Twitter · TikTok · Telegram · Reddit · Bluesky · Instagram · Threads · Facebook · Dailymotion · Streamable · Internet Archive · Rumble · Bilibili · Kick · Odysee · Loom · Imgur · Google Drive · Direct .mp4 / .webm / .m3u8 links
+              </p>
+            </div>
+          )}
           {appSettings.linkPreviewsEnabled && (
             <LinkPreviewCard
               preview={urlPreview}
@@ -4743,10 +5642,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           </div>
         )}
 
-        {/* Player Viewport + Optional Docked Live Chat Split */}
+        {/* Player Viewport + Optional Docked Live Chat / Transcript Drawer */}
         <div
           className={`flex flex-col ${
-            showLiveChat ? 'lg:flex-row gap-3 items-stretch' : ''
+            showLiveChat || showTranscriptDrawer ? 'lg:flex-row gap-3 items-stretch' : ''
           }`}
         >
         <div
@@ -5039,7 +5938,39 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             onEnded={handleMediaEnded}
             onError={() => {
               setIsBuffering(false);
-              if (sourceType === 'url') {
+              if (sourceType === 'url' && activeMediaUrl) {
+                if (!proxyAudioEnabled && proxyAutoTriedForRef.current !== activeMediaUrl) {
+                  proxyAutoTriedForRef.current = activeMediaUrl;
+                  setUrlError('');
+                  setProxyAudioEnabled(true);
+                  window.setTimeout(() => {
+                    videoRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
+                  }, 150);
+                  return;
+                }
+                const fallback = pendingFallbackEmbedRef.current;
+                if (fallback) {
+                  pendingFallbackEmbedRef.current = null;
+                  setUrlError('');
+                  setProxyAudioEnabled(false);
+                  if (fallback.kind === 'embed' && fallback.embedUrl) {
+                    setSourceType('embed');
+                    setEmbedVideoId(fallback.embedUrl);
+                    setEmbedUrl(fallback.embedUrl);
+                    setEmbedProvider(fallback.provider || 'Embedded Video');
+                  } else if (fallback.videoId) {
+                    setSourceType(fallback.kind);
+                    setEmbedVideoId(fallback.videoId);
+                    setEmbedUrl('');
+                    setEmbedProvider(fallback.kind === 'tiktok' ? 'TikTok' : 'Telegram');
+                  }
+                  setActiveMediaUrl('');
+                  setSourceLabel(fallback.title || sourceLabel);
+                  setIsPlaying(true);
+                  setCurrentTime(0);
+                  setDuration(0);
+                  return;
+                }
                 setUrlError(
                   'Unable to decode that link directly. If the host blocks external embeds, open it in your browser and tap the Velox Floating HUD.'
                 );
@@ -5047,11 +5978,18 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             }}
           />
 
-          {(sourceType === 'youtube' || sourceType === 'vimeo' || sourceType === 'twitch') &&
+          {(sourceType === 'youtube' ||
+            sourceType === 'vimeo' ||
+            sourceType === 'twitch' ||
+            sourceType === 'tiktok' ||
+            sourceType === 'telegram' ||
+            sourceType === 'embed') &&
             embedVideoId && (
               <EmbedPlayer
                 kind={sourceType}
                 videoId={embedVideoId}
+                embedUrl={embedUrl}
+                providerLabel={embedProvider}
                 speed={speed}
                 quality={effectiveVideoQuality}
                 isPlaying={isPlaying}
@@ -5125,11 +6063,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             isFullscreen={isFullscreen}
             drawMode={drawMode}
             onCloseDrawMode={() => setDrawMode(false)}
-            overlayImage={overlayImage}
-            onChangeOverlayImage={setOverlayImage}
-            onRemoveOverlayImage={() => {
-              setOverlayImage((prev) => {
-                if (prev?.url) {
+            drawStencil={drawStencil}
+            onChangeDrawStencil={setDrawStencil}
+            onRemoveDrawStencil={() => {
+              setDrawStencil((prev) => {
+                if (prev?.url && prev.url.startsWith('blob:')) {
                   try {
                     URL.revokeObjectURL(prev.url);
                   } catch {
@@ -5139,8 +6077,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 return null;
               });
             }}
-            onTriggerInsertImage={() => overlayImageInputRef.current?.click()}
-            onTriggerInsertGif={() => overlayGifInputRef.current?.click()}
+            overlayImage={overlayImage}
+            onChangeOverlayImage={setOverlayImage}
+            onRemoveOverlayImage={() => {
+              setOverlayImage((prev) => {
+                if (prev?.url && prev.url.startsWith('blob:')) {
+                  try {
+                    URL.revokeObjectURL(prev.url);
+                  } catch {
+                    // Ignore
+                  }
+                }
+                return null;
+              });
+            }}
+            onTriggerInsertImage={() => setFullscreenToolsTab('image')}
+            onTriggerInsertGif={() => setFullscreenToolsTab('gif')}
             controlsVisible={effectiveControlsVisible}
           />
           <input
@@ -5170,7 +6122,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           <StatsForNerdsOverlay
             open={showStatsOverlay}
             onClose={() => setShowStatsOverlay(false)}
-            sourceType={sourceType}
+            sourceType={childSourceType}
             activeMediaUrl={activeMediaUrl}
             videoRef={videoRef}
             audioRef={audioRef}
@@ -5349,71 +6301,123 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                <button
-                  type="button"
-                  onClick={() => setDrawMode((prev) => !prev)}
-                  aria-pressed={drawMode}
-                  data-tip={drawMode ? 'Stop Drawing' : 'Draw'}
-                  title={drawMode ? 'Exit drawing mode' : 'Temporarily draw on video'}
-                  aria-label="Toggle temporary drawing"
-                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
-                    drawMode
-                      ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
-                  }`}
-                >
-                  <PenTool className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => overlayImageInputRef.current?.click()}
-                  data-tip="Add Image"
-                  title="Overlay a temporary image on video"
-                  aria-label="Add temporary overlay image"
-                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
-                    overlayImage && !overlayImage.isGif
-                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
-                  }`}
-                >
-                  <ImagePlus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => overlayGifInputRef.current?.click()}
-                  data-tip="Add GIF"
-                  title="Upload a temporary animated GIF overlay"
-                  aria-label="Add temporary GIF overlay"
-                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
-                    overlayImage?.isGif
-                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
-                  }`}
-                >
-                  <Film className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAudioClipSheetOpen((prev) => {
-                      const next = !prev;
-                      if (next) setChaptersDrawerOpen(false);
-                      return next;
-                    });
-                  }}
-                  aria-expanded={audioClipSheetOpen}
-                  aria-pressed={appSettings.audioOnlyMode || audioClip.hasClip}
-                  data-tip={audioClip.hasClip ? 'Audio Clip' : 'Add Audio'}
-                  title="Audio-Only mode & upload local audio clip"
-                  aria-label="Audio-only mode and audio clip"
-                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
-                    audioClipSheetOpen || appSettings.audioOnlyMode || audioClip.hasClip
-                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
-                  }`}
-                >
-                  <AudioWaveform className="w-4 h-4" />
-                </button>
+                <div ref={fullscreenToolsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFullscreenToolsMenuOpen((prev) => !prev);
+                      setFullscreenToolsTab(null);
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={fullscreenToolsMenuOpen}
+                    aria-controls="vx-fullscreen-tools-menu"
+                    aria-label="Overlays and audio tools"
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
+                      fullscreenToolsMenuOpen
+                        ? 'bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                    }`}
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Tools</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        fullscreenToolsMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {fullscreenToolsMenuOpen && (
+                    <div
+                      id="vx-fullscreen-tools-menu"
+                      role="menu"
+                      aria-label="Fullscreen overlays and audio"
+                      className="absolute right-0 top-[calc(100%+8px)] z-[60] w-[228px] rounded-xl bg-[#0D111C]/96 backdrop-blur-md border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.75)] p-1.5 space-y-0.5 text-[#E6F1FF]"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenToolsMenuOpen(false);
+                          setAudioClipSheetOpen(false);
+                          setChaptersDrawerOpen(false);
+                          setFullscreenToolsTab('draw');
+                        }}
+                        className="w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <PenTool className="w-4 h-4 text-[#00F0FF]" />
+                          Draw &amp; Stencil
+                        </span>
+                        {drawMode && (
+                          <span className="font-mono-tabular text-[10px] text-[#00F0FF]">ON</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenToolsMenuOpen(false);
+                          setAudioClipSheetOpen(false);
+                          setChaptersDrawerOpen(false);
+                          setFullscreenToolsTab('image');
+                        }}
+                        className="w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <ImagePlus className="w-4 h-4 text-[#00F0FF]" />
+                          Add Image
+                        </span>
+                        {overlayImage && !overlayImage.isGif && (
+                          <span className="font-mono-tabular text-[10px] text-[#00F0FF]">ON</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenToolsMenuOpen(false);
+                          setAudioClipSheetOpen(false);
+                          setChaptersDrawerOpen(false);
+                          setFullscreenToolsTab('gif');
+                        }}
+                        className="w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <Film className="w-4 h-4 text-[#00F0FF]" />
+                          Add GIF
+                        </span>
+                        {overlayImage?.isGif && (
+                          <span className="font-mono-tabular text-[10px] text-[#00F0FF]">ON</span>
+                        )}
+                      </button>
+
+                      <div className="my-1 border-t border-[#1E2A42]" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenToolsMenuOpen(false);
+                          setAudioClipSheetOpen(false);
+                          setChaptersDrawerOpen(false);
+                          setFullscreenToolsTab('audio');
+                        }}
+                        className="w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <AudioWaveform className="w-4 h-4 text-[#00F0FF]" />
+                          Add Audio
+                        </span>
+                        {(appSettings.audioOnlyMode || audioClip.hasClip) && (
+                          <span className="font-mono-tabular text-[10px] text-[#00F0FF]">ON</span>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowStatsOverlay((prev) => !prev)}
@@ -5505,6 +6509,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   type="button"
                   onClick={() => {
                     void exitAnyFullscreen(videoRef.current).finally(() => {
+                      setClipperOpen(true);
                       window.setTimeout(() => {
                         clipperSectionRef.current?.scrollIntoView({
                           behavior: 'smooth',
@@ -5645,7 +6650,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             />
           )}
 
-          {/* Fullscreen-compatible Audio-Only & Local Audio Clip Control Sheet */}
+          {/* Fullscreen-compatible Audio-Only & Local/Link Audio Clip Control Sheet */}
           <AudioClipSheet
             open={audioClipSheetOpen}
             audioOnlyMode={appSettings.audioOnlyMode}
@@ -5655,12 +6660,70 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: enabled }))
             }
             onUploadFile={(file) => audioClip.loadAudioFile(file)}
+            onLoadUrl={(rawUrl) => audioClip.loadAudioUrl(rawUrl)}
             onChangeMode={audioClip.setClipMode}
             onChangeVolume={audioClip.setClipVolume}
             onChangeOffset={audioClip.setClipOffset}
             onToggleLoop={audioClip.setClipLoop}
             onClearClip={audioClip.clearAudioClip}
             onDismissError={audioClip.dismissClipError}
+          />
+
+          {/* Fullscreen Tabbed Upload/Link Overlay & Draw Stencil Sheet */}
+          <FullscreenToolsSheet
+            open={isFullscreen && fullscreenToolsTab !== null}
+            activeTab={fullscreenToolsTab || 'draw'}
+            onSelectTab={(tab) => setFullscreenToolsTab(tab)}
+            onClose={() => setFullscreenToolsTab(null)}
+            drawMode={drawMode}
+            onToggleDrawMode={() => setDrawMode((prev) => !prev)}
+            drawStencil={drawStencil}
+            onUploadStencilFile={handleInsertDrawStencilFile}
+            onApplyStencilUrl={handleApplyDrawStencilUrl}
+            onChangeStencilOpacity={(opacity) =>
+              setDrawStencil((prev) => (prev ? { ...prev, opacity } : null))
+            }
+            onRemoveStencil={() => {
+              setDrawStencil((prev) => {
+                if (prev?.url && prev.url.startsWith('blob:')) {
+                  try {
+                    URL.revokeObjectURL(prev.url);
+                  } catch {
+                    // Ignore
+                  }
+                }
+                return null;
+              });
+            }}
+            overlayImage={overlayImage}
+            onTriggerUploadImage={() => overlayImageInputRef.current?.click()}
+            onTriggerUploadGif={() => overlayGifInputRef.current?.click()}
+            onApplyOverlayUrl={handleApplyOverlayUrl}
+            onRemoveOverlayImage={() => {
+              setOverlayImage((prev) => {
+                if (prev?.url && prev.url.startsWith('blob:')) {
+                  try {
+                    URL.revokeObjectURL(prev.url);
+                  } catch {
+                    // Ignore
+                  }
+                }
+                return null;
+              });
+            }}
+            audioOnlyMode={appSettings.audioOnlyMode}
+            clip={audioClip.clip}
+            onToggleAudioOnly={(enabled) =>
+              onUpdateAppSettings((prev) => ({ ...prev, audioOnlyMode: enabled }))
+            }
+            onUploadAudioFile={(file) => audioClip.loadAudioFile(file)}
+            onLoadAudioUrl={(rawUrl) => audioClip.loadAudioUrl(rawUrl)}
+            onChangeAudioMode={audioClip.setClipMode}
+            onChangeAudioVolume={audioClip.setClipVolume}
+            onChangeAudioOffset={audioClip.setClipOffset}
+            onToggleAudioLoop={audioClip.setClipLoop}
+            onClearAudioClip={audioClip.clearAudioClip}
+            onDismissAudioError={audioClip.dismissClipError}
           />
 
           {/* Right-Edge Slide-Over Video Chapters Drawer (windowed & fullscreen) */}
@@ -5747,6 +6810,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             />
           )}
 
+          {/* Synced AI / Caption Subtitle Overlay */}
+          {!appSettings.audioOnlyMode && !hasEnded && (
+            <SubtitleOverlay
+              cue={activeTranscriptCue}
+              prefs={transcript.prefs}
+              controlsVisible={effectiveControlsVisible}
+              isFullscreen={isFullscreen}
+            />
+          )}
+
           {/* Bottom In-Video Overlay Control Bar (stays persistently visible when video ends) */}
           <div
             onMouseEnter={() => {
@@ -5789,7 +6862,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   {appSettings.scrubberPreviewsEnabled && !isLiveStream && (
                     <ScrubberPreview
                       preview={scrubberPreview}
-                      sourceType={sourceType}
+                      sourceType={castSourceType}
                       activeMediaUrl={activeMediaUrl}
                       embedVideoId={embedVideoId}
                       duration={duration}
@@ -6367,10 +7440,43 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         </div>
         </div>
 
+        {/* Docked AI Transcript & Subtitles Drawer */}
+        {showTranscriptDrawer && (
+          <TranscriptDrawer
+            title={videoDetails?.title || sourceLabel}
+            sourceType={childSourceType}
+            status={transcript.status}
+            cues={transcript.cues}
+            activeCueIndex={activeTranscriptCueIndex}
+            sourceKind={transcript.sourceKind}
+            languageCode={transcript.languageCode}
+            languageLabel={transcript.languageLabel}
+            isAutoGenerated={transcript.isAutoGenerated}
+            availableTracks={transcript.availableTracks}
+            savedFromCache={transcript.savedFromCache}
+            message={transcript.message}
+            error={transcript.error}
+            progress={transcript.progress}
+            canAutoFetchYouTube={transcript.canAutoFetchYouTube}
+            canTranscribeAi={transcript.canTranscribeAi}
+            prefs={transcript.prefs}
+            onUpdatePrefs={transcript.updatePrefs}
+            onApplyPreset={transcript.applyPreset}
+            onResetPrefs={transcript.resetPrefs}
+            onToggleOverlay={transcript.toggleOverlayEnabled}
+            onSeek={handleSeek}
+            onFetchYouTube={(lang) => void transcript.fetchYouTubeCaptions(lang)}
+            onStartAi={() => void transcript.startAiTranscription()}
+            onCancel={transcript.stopTranscription}
+            onClear={() => void transcript.clearTranscript()}
+            onClose={() => setShowTranscriptDrawer(false)}
+          />
+        )}
+
         {/* Docked Livestream Chat Panel */}
         {showLiveChat && (
           <LiveChatPanel
-            sourceType={sourceType}
+            sourceType={childSourceType}
             videoId={embedVideoId}
             sourceUrl={activeOriginalUrl || activeMediaUrl}
             onLiveDetected={(info) => {
@@ -6450,158 +7556,1132 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             </button>
           </div>
 
-          {!isFullscreen && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                clipperSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-              data-tip="Clip Video"
-              title="Open Video Clipper"
-              aria-label="Clip video"
-              className="vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
-            >
-              <Scissors className="w-3.5 h-3.5 text-[#00F0FF]" />
-              <span className="hidden sm:inline">Clip</span>
-              {savedClips.length > 0 && (
-                <span className="font-mono-tabular text-[11px] text-[#00F0FF]">
-                  {savedClips.length}
-                </span>
-              )}
-            </button>
+          {!isFullscreen && (() => {
+            const canSaveOffline =
+              sourceType === 'url' || sourceType === 'file' || sourceType === 'sample';
+            const canShowLiveChat =
+              sourceType === 'youtube' || sourceType === 'twitch' || isLiveStream;
+            const endScreenCount =
+              sourceType === 'youtube' ? videoDetails?.endScreenElements?.length || 0 : 0;
+            const hasCustomTransform = !isDefaultVideoTransform(videoTransform);
 
-            <button
-              type="button"
-              onClick={() => setShareModalOpen(true)}
-              data-tip="Share Locally"
-              title="Share video locally through Velox"
-              aria-label="Share video"
-              className="vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
-            >
-              <Share2 className="w-3.5 h-3.5 text-[#00F0FF]" />
-              <span className="hidden sm:inline">Share</span>
-              {shareInbox.length > 0 && (
-                <span className="font-mono-tabular text-[11px] text-[#00F0FF]">
-                  {shareInbox.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCastModalOpen(true)}
-              data-tip="Cast to TV"
-              title="Cast to TV"
-              aria-label="Cast to TV"
-              className={`vx-tip min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border transition ${
-                tvModeActive
-                  ? 'bg-[#00F0FF]/15 border-[#00F0FF]/60 text-[#00F0FF]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
-              }`}
-            >
-              <Cast className="w-3.5 h-3.5 text-[#00F0FF]" />
-            </button>
-
-            {(sourceType === 'url' || sourceType === 'file' || sourceType === 'sample') && (
-              <button
-                type="button"
-                disabled={isDownloadingOffline}
-                onClick={() => void handleSaveActiveOffline()}
-                data-tip="Save Offline"
-                title="Save Video for Offline Playback"
-                aria-label="Save video offline"
-                className="vx-tip min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition disabled:opacity-50"
+            return (
+              <div
+                ref={toolbarMenuRef}
+                className="relative ml-auto flex flex-wrap items-center justify-end gap-1.5"
+                role="toolbar"
+                aria-label="Player tools"
               >
-                <HardDriveDownload className="w-3.5 h-3.5 text-[#00F0FF]" />
-              </button>
+                {/* Combined Library Dropdown (Queue & Bookmark Groups + Offline Library & Queue) */}
+                <div className="sm:relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'library' ? null : 'library'))
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={openToolbarMenu === 'library'}
+                    aria-controls="vx-toolbar-menu-library"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                      openToolbarMenu === 'library'
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>Library</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        openToolbarMenu === 'library' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'library' && (
+                    <div
+                      id="vx-toolbar-menu-library"
+                      role="menu"
+                      aria-label="Queue and offline library"
+                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(284px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={libraryPanelsOpen.queue}
+                        onClick={() => {
+                          toggleLibraryPanel('queue');
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          libraryPanelsOpen.queue
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <ListMusic className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Queue &amp; Bookmark Groups</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                          {queue.length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={libraryPanelsOpen.offline}
+                        onClick={() => {
+                          toggleLibraryPanel('offline');
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          libraryPanelsOpen.offline
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <HardDriveDownload className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Offline Library &amp; Queue</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                          {offlineRecords.length}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Dedicated Video Clipper Dropdown Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenToolbarMenu(null);
+                    setClipperOpen((prev) => !prev);
+                  }}
+                  aria-expanded={clipperOpen}
+                  aria-controls="velox-video-clipper"
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                    clipperOpen
+                      ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                      : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                  }`}
+                >
+                  <Scissors className="w-3.5 h-3.5 text-[#00F0FF]" />
+                  <span>Clipper</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                      clipperOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {/* Section 1: Playback, Audio, Chapters & Transcript Controls */}
+                <div className="sm:relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'controls' ? null : 'controls'))
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={openToolbarMenu === 'controls'}
+                    aria-controls="vx-toolbar-menu-controls"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                      openToolbarMenu === 'controls'
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>Controls</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        openToolbarMenu === 'controls' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'controls' && (
+                    <div
+                      id="vx-toolbar-menu-controls"
+                      role="menu"
+                      aria-label="Playback and media controls"
+                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(272px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={playerPanelsOpen.speed}
+                        onClick={() => {
+                          togglePlayerPanel('speed');
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          playerPanelsOpen.speed
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Gauge className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Playback Velocity</span>
+                        </span>
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
+                            speed > 12 ? 'text-[#FF2A6D]' : 'text-[#00F0FF]'
+                          }`}
+                        >
+                          {speed.toFixed(2)}x
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={playerPanelsOpen.audio}
+                        onClick={() => {
+                          togglePlayerPanel('audio');
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          playerPanelsOpen.audio
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Volume2 className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Volume &amp; Pitch</span>
+                        </span>
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
+                            isEmbedSource
+                              ? 'text-[#8A9BB8]'
+                              : volumeBoost > 250
+                                ? 'text-[#FF2A6D]'
+                                : volumeBoost > 100
+                                  ? 'text-[#00F0FF]'
+                                  : 'text-[#C7D4EA]'
+                          }`}
+                        >
+                          {isEmbedSource ? 'Embed' : `${volumeBoost}%`}
+                        </span>
+                      </button>
+
+                      {appSettings.showChaptersPanel && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={playerPanelsOpen.chapters}
+                          onClick={() => {
+                            togglePlayerPanel('chapters');
+                            setOpenToolbarMenu(null);
+                          }}
+                          className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                            playerPanelsOpen.chapters
+                              ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                              : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                            <span className="truncate">Video Chapters</span>
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                            {chaptersLoading ? '…' : visibleChapters.length}
+                          </span>
+                        </button>
+                      )}
+
+                      <div className="my-1 border-t border-[#1E2A42]" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={showTranscriptDrawer}
+                        onClick={() => {
+                          setShowTranscriptDrawer((prev) => !prev);
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          showTranscriptDrawer
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Captions className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">AI Transcript</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[#8A9BB8] shrink-0">
+                          {showTranscriptDrawer ? 'Open' : 'T'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Clip, Share, Cast & Offline Save */}
+                <div className="sm:relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'share' ? null : 'share'))
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={openToolbarMenu === 'share'}
+                    aria-controls="vx-toolbar-menu-share"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                      openToolbarMenu === 'share'
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                    }`}
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span className="hidden sm:inline">Share &amp; Save</span>
+                    <span className="sm:hidden">Share</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        openToolbarMenu === 'share' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'share' && (
+                    <div
+                      id="vx-toolbar-menu-share"
+                      role="menu"
+                      aria-label="Share and save actions"
+                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(256px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenToolbarMenu(null);
+                          setShareModalTab(totalPendingShareCount > 0 ? 'receive' : 'share');
+                          setShareModalOpen(true);
+                        }}
+                        className="w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#E6F1FF] hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Share2 className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Send / Receive Links</span>
+                        </span>
+                        {totalPendingShareCount > 0 ? (
+                          <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-[#00F0FF] px-1 font-mono-tabular text-[10px] font-bold text-[#07080D] shrink-0">
+                            {totalPendingShareCount}
+                          </span>
+                        ) : (
+                          shareInbox.length > 0 && (
+                            <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                              {shareInbox.length}
+                            </span>
+                          )
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenToolbarMenu(null);
+                          setCastModalOpen(true);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          tvModeActive
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Cast className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Cast to TV</span>
+                        </span>
+                        {tvModeActive && (
+                          <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                            ON
+                          </span>
+                        )}
+                      </button>
+
+                      {canSaveOffline && (
+                        <>
+                          <div className="my-1 border-t border-[#1E2A42]" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isDownloadingOffline}
+                            onClick={() => {
+                              setOpenToolbarMenu(null);
+                              void handleSaveActiveOffline();
+                            }}
+                            className="w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#E6F1FF] hover:bg-[#151B2B] transition disabled:opacity-50"
+                          >
+                            <span className="inline-flex items-center gap-2.5 min-w-0">
+                              <HardDriveDownload className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                              <span className="truncate">Save Offline</span>
+                            </span>
+                            {isDownloadingOffline && (
+                              <span className="font-mono-tabular text-[11px] text-[#8A9BB8] shrink-0">
+                                Saving…
+                              </span>
+                            )}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 3: Privacy, Overlays & View Options */}
+                <div className="sm:relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'view' ? null : 'view'))
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={openToolbarMenu === 'view'}
+                    aria-controls="vx-toolbar-menu-view"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                      openToolbarMenu === 'view'
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                        : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#A78BFA]/60'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 text-[#A78BFA]" />
+                    <span>View</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        openToolbarMenu === 'view' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'view' && (
+                    <div
+                      id="vx-toolbar-menu-view"
+                      role="menu"
+                      aria-label="View and privacy options"
+                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(256px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-pressed={privateMode}
+                        onClick={() => {
+                          setPrivateMode((prev) => {
+                            const next = !prev;
+                            if (next) onSetActiveHistoryId(null);
+                            return next;
+                          });
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          privateMode
+                            ? 'bg-[#A78BFA]/20 text-[#EDE9FE]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <EyeOff className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                          <span className="truncate">Private Mode</span>
+                        </span>
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
+                            privateMode ? 'text-[#EDE9FE]' : 'text-[#8A9BB8]'
+                          }`}
+                        >
+                          {privateMode ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+
+                      {canShowLiveChat && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={showLiveChat}
+                          onClick={() => {
+                            setShowLiveChat((prev) => !prev);
+                            setOpenToolbarMenu(null);
+                          }}
+                          className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                            showLiveChat
+                              ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                              : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <MessageSquare className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                            <span className="truncate">Live Chat</span>
+                          </span>
+                          <span className="font-mono-tabular text-[11px] font-bold shrink-0">
+                            {showLiveChat ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      )}
+
+                      {endScreenCount > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={forceEndScreenPreview}
+                          onClick={() => {
+                            setForceEndScreenPreview((prev) => !prev);
+                            setOpenToolbarMenu(null);
+                          }}
+                          className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                            forceEndScreenPreview
+                              ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                              : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <Monitor className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                            <span className="truncate">
+                              {forceEndScreenPreview ? 'Hide End Screen' : 'Preview End Screen'}
+                            </span>
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                            {endScreenCount}
+                          </span>
+                        </button>
+                      )}
+
+                      {(hasCustomTransform || sourceType !== 'sample') && (
+                        <div className="my-1 border-t border-[#1E2A42]" />
+                      )}
+
+                      {hasCustomTransform && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setVideoTransform(DEFAULT_VIDEO_TRANSFORM);
+                            setOpenToolbarMenu(null);
+                          }}
+                          className="w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#00F0FF] bg-[#00F0FF]/10 hover:bg-[#00F0FF]/15 transition"
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <RotateCcw className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                            <span className="truncate">Reset Zoom/Rotate</span>
+                          </span>
+                          <span className="font-mono-tabular text-[11px] font-bold shrink-0">
+                            {videoTransform.zoom.toFixed(1)}x
+                          </span>
+                        </button>
+                      )}
+
+                      {sourceType !== 'sample' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenToolbarMenu(null);
+                            switchToSample();
+                          }}
+                          className="w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#C7D4EA] hover:bg-[#151B2B] hover:text-white transition"
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <Film className="w-4 h-4 text-[#8A9BB8] shrink-0" />
+                            <span className="truncate">Reference Clip</span>
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Inline Expandable Toolbar Panels (Library, Clipper, Speed, Audio + Pitch, Chapters) */}
+        {(libraryPanelsOpen.queue ||
+          libraryPanelsOpen.offline ||
+          clipperOpen ||
+          playerPanelsOpen.speed ||
+          playerPanelsOpen.audio ||
+          (appSettings.showChaptersPanel && playerPanelsOpen.chapters)) && (
+          <div className="mt-3 space-y-3">
+            {libraryPanelsOpen.queue && (
+              <LinkQueueSpot
+                queue={queue}
+                activeQueueId={activeQueueId}
+                autoAdvance={autoNext}
+                collections={collections}
+                canAddCurrentLink={canAddCurrentLink}
+                animatedThumbnails={effectiveAnimatedThumbnails}
+                dataSaverEnabled={appSettings.dataSaverEnabled}
+                linkPreviewsEnabled={appSettings.linkPreviewsEnabled}
+                hideAiContent={appSettings.hideAiContent}
+                aiHideThreshold={appSettings.aiHideThreshold}
+                hiddenAiChannels={appSettings.hiddenAiChannels}
+                onAddCurrentLinkToQueue={handleAddCurrentLinkToQueue}
+                onInsertLinks={handleInsertLinks}
+                onPlayQueueItem={handlePlayQueueItem}
+                onMoveQueueItem={handleMoveQueueItem}
+                onRemoveQueueItem={handleRemoveQueueItem}
+                onClearQueue={handleClearQueue}
+                onToggleAutoAdvance={onToggleAutoNext}
+                onToggleHideAiContent={() =>
+                  onUpdateAppSettings((prev) => ({
+                    ...prev,
+                    hideAiContent: !prev.hideAiContent,
+                  }))
+                }
+                onHideChannel={handleHideChannel}
+                onUpdateQueueItemMeta={handleUpdateQueueItemMeta}
+                onSaveCollection={handleSaveCollection}
+                onLoadCollection={handleLoadCollection}
+                onDeleteCollection={handleDeleteCollection}
+                onClose={() => toggleLibraryPanel('queue')}
+              />
+            )}
+            {libraryPanelsOpen.offline && (
+              <OfflineLibraryPanel
+                records={offlineRecords}
+                offlineQueue={offlineQueue}
+                activeOfflineId={activeOfflineId}
+                autoAdvanceOffline={offlineAutoAdvance}
+                animatedThumbnails={effectiveAnimatedThumbnails}
+                canSaveActiveSource={
+                  sourceType === 'url' || sourceType === 'file' || sourceType === 'sample'
+                }
+                isActiveEmbed={isEmbedSource}
+                isDownloading={isDownloadingOffline}
+                downloadProgressPct={downloadProgressPct}
+                downloadReceivedMb={downloadReceivedMb}
+                downloadError={downloadError}
+                onSaveActiveOffline={() => void handleSaveActiveOffline()}
+                onDownloadActiveToDevice={() => void handleDownloadActiveToDevice()}
+                onImportLocalToOffline={(file) => void handleImportLocalToOffline(file)}
+                onPlayOfflineVideo={(rec, resume) => void handlePlayOfflineVideo(rec, resume)}
+                onPlayOfflineQueue={handlePlayOfflineQueue}
+                onAddToOfflineQueue={(id) =>
+                  onSetOfflineQueue((prev) => (prev.includes(id) ? prev : [...prev, id]))
+                }
+                onMoveOfflineQueueItem={handleMoveOfflineQueueItem}
+                onRemoveFromOfflineQueue={handleRemoveFromOfflineQueue}
+                onToggleAutoAdvanceOffline={() => setOfflineAutoAdvance((prev) => !prev)}
+                onDeleteOfflineVideo={(id) => void handleDeleteOfflineVideo(id)}
+                onClose={() => toggleLibraryPanel('offline')}
+              />
+            )}
+            {clipperOpen && (
+              <div ref={clipperSectionRef}>
+                <VideoClipperPanel
+                  sourceType={childSourceType}
+                  sourceLabel={sourceLabel}
+                  activeMediaUrl={activeMediaUrl}
+                  activeOriginalUrl={activeOriginalUrl}
+                  currentTime={currentTime}
+                  duration={duration}
+                  playbackSpeed={speed}
+                  loopEnabled={loopEnabled}
+                  loopStart={loopStart}
+                  loopEnd={loopEnd}
+                  videoElement={videoRef.current}
+                  canvasElement={canvasRef.current}
+                  activeTransform={videoTransform}
+                  monoAudioEnabled={appSettings.monoAudioEnabled}
+                  loudnessNormalizeEnabled={appSettings.loudnessNormalizeEnabled}
+                  clips={savedClips}
+                  onRefreshClips={refreshSavedClips}
+                  onSeek={handleSeek}
+                  onClipRangeChange={setActiveClipRange}
+                  onStartPreviewPlayback={(startSec) => {
+                    handleSeek(startSec);
+                    if (sourceType === 'youtube' || sourceType === 'vimeo') {
+                      setIsPlaying(true);
+                    } else {
+                      const media = getActiveMedia();
+                      if (media) {
+                        ensureDSPConnected(media);
+                        media.play().then(() => setIsPlaying(true)).catch(() => {});
+                      }
+                    }
+                  }}
+                  onSaveClipToOfflineVault={async (clip, blob) => {
+                    const rec: OfflineVideoRecord = {
+                      id: `off-clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      title: clip.title,
+                      sourceUrl: clip.sourceUrl,
+                      sourceKind: 'file',
+                      mimeType: clip.mimeType,
+                      sizeBytes: blob.size,
+                      durationSec: clip.durationSec,
+                      thumbnailUrl: clip.thumbnailDataUrl,
+                      savedAt: Date.now(),
+                      lastPositionSec: 0,
+                    };
+                    await saveOfflineVideoBlob(rec, blob);
+                    await onRefreshOfflineRecords();
+                    onSetOfflineQueue((prev) => (prev.includes(rec.id) ? prev : [...prev, rec.id]));
+                  }}
+                  onClose={() => setClipperOpen(false)}
+                />
+              </div>
+            )}
+            {playerPanelsOpen.speed && (
+              <section
+                id="vx-toolbar-panel-speed"
+                aria-label="Playback Velocity"
+                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+              >
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Gauge className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm sm:text-base font-bold text-[#E6F1FF] truncate">
+                        Playback Velocity
+                      </h3>
+                      <p className="text-[11px] text-[#8A9BB8] truncate">
+                        0.25x–20.00x · Native cap {isEmbedSource ? '2x (Embed)' : `${browserMaxRate}x`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`font-display font-mono-tabular text-2xl font-bold ${
+                        speed > 12 ? 'vx-glow-magenta' : 'vx-glow-cyan'
+                      }`}
+                    >
+                      {speed.toFixed(2)}x
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => togglePlayerPanel('speed')}
+                      aria-label="Close Playback Velocity"
+                      className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => adjustSpeed(-0.25)}
+                    aria-label="Decrease speed by 0.25x"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={20}
+                    step={0.25}
+                    value={speed}
+                    onChange={(e) => setSpeed(parseFloat(e.target.value))}
+                    aria-label="Playback speed multiplier"
+                    className="studio-slider flex-1"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => adjustSpeed(0.25)}
+                    aria-label="Increase speed by 0.25x"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {presets.length === 0 ? (
+                  <div className="mt-4">
+                    <EmptyStateCard
+                      compact
+                      visual="presets"
+                      title="No speed presets saved yet"
+                      description="Save your active speed above or load a starter preset pack in one click."
+                      actions={[
+                        ...(onRestoreDefaultPresets
+                          ? [
+                              {
+                                label: 'Restore Defaults',
+                                onClick: onRestoreDefaultPresets,
+                                variant: 'primary' as const,
+                              },
+                            ]
+                          : []),
+                        ...(onApplyPresetBundle
+                          ? [
+                              {
+                                label: 'Study Set (1x–3x)',
+                                onClick: () =>
+                                  onApplyPresetBundle([
+                                    { id: 'ps-1', label: '1.0x', speed: 1 },
+                                    { id: 'ps-125', label: '1.25x', speed: 1.25 },
+                                    { id: 'ps-15', label: '1.5x', speed: 1.5 },
+                                    { id: 'ps-2', label: '2.0x', speed: 2 },
+                                    { id: 'ps-25', label: '2.5x', speed: 2.5 },
+                                    { id: 'ps-3', label: '3.0x', speed: 3 },
+                                  ]),
+                              },
+                            ]
+                          : []),
+                        {
+                          label: `Save ${speed.toFixed(1)}x`,
+                          onClick: () => onSavePreset(speed),
+                        },
+                      ]}
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-4 grid grid-cols-4 sm:grid-cols-6 gap-2">
+                    {presets.map((preset) => {
+                      const active = Math.abs(speed - preset.speed) < 0.05;
+                      const highSpeed = preset.speed > 12;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setSpeed(preset.speed)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            onDeletePreset(preset.id);
+                          }}
+                          title="Right-click to remove preset"
+                          className={`vx-chamfer-sm min-h-[42px] font-display font-mono-tabular text-xs font-bold transition active:scale-[0.97] whitespace-nowrap ${
+                            active
+                              ? highSpeed
+                                ? 'bg-[#FF2A6D] text-white shadow-[0_0_14px_rgba(255,42,109,0.4)]'
+                                : 'bg-[#00F0FF]/18 text-[#00F0FF] border border-[#00F0FF] shadow-[0_0_14px_rgba(0,240,255,0.28)]'
+                              : 'bg-[#121726] text-[#E6F1FF] border border-[#2A3A5C] hover:border-[#00F0FF]/65 hover:text-[#00F0FF]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onSavePreset(speed)}
+                    className="vx-btn-cyber vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+                  >
+                    + Save {speed.toFixed(2)}x
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpeed(resolvedDefaultSpeed)}
+                    className="vx-btn-dashed vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+                  >
+                    Reset {resolvedDefaultSpeed.toFixed(2)}x
+                  </button>
+                </div>
+              </section>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setPrivateMode((prev) => {
-                  const next = !prev;
-                  if (next) onSetActiveHistoryId(null);
-                  return next;
-                });
-              }}
-              aria-pressed={privateMode}
-              data-tip={privateMode ? 'Exit Private Mode' : 'Private Mode'}
-              title={privateMode ? 'Exit Private Mode' : 'Private / Incognito Mode'}
-              className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
-                privateMode
-                  ? 'bg-[#A78BFA]/20 border-[#A78BFA] text-[#EDE9FE]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#A78BFA]/60'
-              }`}
-            >
-              <EyeOff className="w-3.5 h-3.5 text-[#A78BFA]" />
-              <span className="hidden sm:inline">Private</span>
-            </button>
-
-            {(sourceType === 'youtube' || sourceType === 'twitch' || isLiveStream) && (
-              <button
-                type="button"
-                onClick={() => setShowLiveChat((prev) => !prev)}
-                aria-pressed={showLiveChat}
-                data-tip={showLiveChat ? 'Hide Live Chat' : 'Show Live Chat'}
-                title={showLiveChat ? 'Hide Live Chat' : 'Extract & Show Live Chat'}
-                className={`vx-tip min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
-                  showLiveChat
-                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                    : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                }`}
+            {playerPanelsOpen.audio && (
+              <section
+                id="vx-toolbar-panel-audio"
+                aria-label="Volume Booster and Smooth Pitch Correction"
+                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
               >
-                <MessageSquare className="w-3.5 h-3.5 text-[#00F0FF]" />
-                <span className="hidden sm:inline">Chat</span>
-              </button>
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Volume2 className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm sm:text-base font-bold text-[#E6F1FF] truncate">
+                        Volume Booster &amp; Smooth Pitch Correction
+                      </h3>
+                      <p className="text-[11px] text-[#8A9BB8] truncate">
+                        {isEmbedSource
+                          ? 'Embed uses player bar volume; pitch & clarity controls available for files & streams'
+                          : dspActive
+                            ? 'Web Audio 400% gain + brickwall anti-clipping limiter active'
+                            : '0%–100% direct volume; 101%–400% gain boost unlocks on local/CORS streams'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => togglePlayerPanel('audio')}
+                    aria-label="Close Audio and Pitch panel"
+                    className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Volume Booster Column */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6F1FF]">
+                        <Volume2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        Volume Booster
+                      </span>
+                      <span
+                        className={`font-mono-tabular text-lg font-bold ${
+                          isEmbedSource
+                            ? 'text-[#8A9BB8]'
+                            : volumeBoost > 250
+                              ? 'text-[#FF2A6D]'
+                              : volumeBoost > 100
+                                ? 'text-[#00F0FF]'
+                                : 'text-[#E6F1FF]'
+                        }`}
+                      >
+                        {isEmbedSource ? 'Embed' : `${volumeBoost}%`}
+                      </span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={400}
+                      step={10}
+                      value={volumeBoost}
+                      disabled={isEmbedSource}
+                      onChange={(e) => setVolumeBoost(parseInt(e.target.value, 10))}
+                      aria-label="Volume booster percentage"
+                      className="studio-slider disabled:opacity-40"
+                    />
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {[100, 150, 200, 300, 400].map((level) => {
+                        const selected = volumeBoost === level;
+                        const isHigh = level >= 300;
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            disabled={isEmbedSource}
+                            onClick={() => setVolumeBoost(level)}
+                            className={`min-h-[38px] rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap disabled:opacity-40 ${
+                              selected
+                                ? isHigh
+                                  ? 'bg-[#FF2A6D] text-white'
+                                  : 'bg-[#00F0FF] text-[#07080D]'
+                                : 'bg-[#151B2B] text-[#E6F1FF] border border-[#293858] hover:border-[#00F0FF]/50'
+                            }`}
+                          >
+                            {level}%
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isEmbedSource}
+                        onClick={() =>
+                          onUpdateAppSettings((prev) => ({
+                            ...prev,
+                            monoAudioEnabled: !prev.monoAudioEnabled,
+                          }))
+                        }
+                        aria-pressed={appSettings.monoAudioEnabled}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition disabled:opacity-40 ${
+                          appSettings.monoAudioEnabled
+                            ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                            : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        Mono: {appSettings.monoAudioEnabled ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isEmbedSource}
+                        onClick={() =>
+                          onUpdateAppSettings((prev) => ({
+                            ...prev,
+                            loudnessNormalizeEnabled: !prev.loudnessNormalizeEnabled,
+                          }))
+                        }
+                        aria-pressed={appSettings.loudnessNormalizeEnabled}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition disabled:opacity-40 ${
+                          appSettings.loudnessNormalizeEnabled
+                            ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                            : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                        }`}
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        Normalize: {appSettings.loudnessNormalizeEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+
+                    {sourceType === 'url' && !dspActive && (
+                      <div className="rounded-lg bg-[#070910] border border-[#23304C] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#8A9BB8]">
+                          {proxyAudioEnabled
+                            ? 'Proxy stream enabled — reloading unlocks Mono, Normalize, and 400% boost.'
+                            : 'External stream blocks direct audio processing. Route through Velox proxy?'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProxyAudioEnabled((prev) => !prev)}
+                          className="min-h-[34px] rounded-md bg-[#151B2B] border border-[#00F0FF]/50 px-2.5 font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/10 whitespace-nowrap"
+                        >
+                          {proxyAudioEnabled ? 'Use Direct Stream' : 'Enable Audio Processing'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Smooth Pitch Correction Column */}
+                  <div className="space-y-3 md:border-l md:border-[#1E2A44] md:pl-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6F1FF]">
+                        <AudioWaveform className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        Smooth Pitch Correction
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          pitchMode === 'raw-rate' ? 'text-[#8A9BB8]' : 'text-[#00F0FF]'
+                        }`}
+                      >
+                        {pitchMode === 'raw-rate'
+                          ? 'Off'
+                          : pitchMode === 'vocal-boost'
+                            ? `Vocal · ${clarityBoost}%`
+                            : 'Natural'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#070910] border border-[#23304C]">
+                      <button
+                        type="button"
+                        onClick={() => setPitchMode('vocal-boost')}
+                        className={`min-h-[40px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                          pitchMode === 'vocal-boost'
+                            ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
+                            : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                        }`}
+                      >
+                        Vocal Clarity
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPitchMode('natural')}
+                        className={`min-h-[40px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                          pitchMode === 'natural'
+                            ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
+                            : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                        }`}
+                      >
+                        Natural Lock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPitchMode('raw-rate')}
+                        className={`min-h-[40px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
+                          pitchMode === 'raw-rate'
+                            ? 'bg-[#151B2B] text-[#FF2A6D] border border-[#FF2A6D]/35'
+                            : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                        }`}
+                      >
+                        Raw Speed
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs text-[#8A9BB8]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-[#00F0FF]" />
+                          Speech Formant &amp; Limiter Boost
+                        </span>
+                        <span className="font-mono-tabular text-[#E6F1FF]">{clarityBoost}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={clarityBoost}
+                        disabled={pitchMode === 'raw-rate'}
+                        onChange={(e) => setClarityBoost(parseInt(e.target.value, 10))}
+                        aria-label="Speech formant clarity boost"
+                        className="studio-slider disabled:opacity-40"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={testFloatingHUD}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        Preview HUD
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenBridge}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center rounded-lg bg-[#FF2A6D] px-3 text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap shadow-[0_0_14px_rgba(255,42,109,0.25)]"
+                      >
+                        Use in Other Apps
+                      </button>
+                    </div>
+
+                    {hudNotice && <p className="text-xs text-[#C7D4EA]">{hudNotice}</p>}
+                  </div>
+                </div>
+              </section>
             )}
 
-            {sourceType === 'youtube' && (videoDetails?.endScreenElements?.length || 0) > 0 && (
-              <button
-                type="button"
-                onClick={() => setForceEndScreenPreview((prev) => !prev)}
-                data-tip={forceEndScreenPreview ? 'Hide End Screen' : 'Preview End Screen'}
-                title={forceEndScreenPreview ? 'Hide End Screen' : 'Preview End Screen Annotations'}
-                className={`vx-tip min-h-[38px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-medium border transition whitespace-nowrap ${
-                  forceEndScreenPreview
-                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                    : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                }`}
+            {appSettings.showChaptersPanel && playerPanelsOpen.chapters && (
+              <section
+                id="vx-toolbar-panel-chapters"
+                aria-label="Video Chapters"
+                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
               >
-                {forceEndScreenPreview
-                  ? 'Hide End'
-                  : `End (${videoDetails?.endScreenElements?.length || 0})`}
-              </button>
-            )}
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#E6F1FF] truncate">
+                      Video Chapters
+                      {visibleChapters.length > 0 && (
+                        <span className="ml-1.5 font-mono-tabular text-xs font-medium text-[#8A9BB8]">
+                          ({visibleChapters.length})
+                        </span>
+                      )}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => togglePlayerPanel('chapters')}
+                    aria-label="Close Video Chapters"
+                    className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-            {!isDefaultVideoTransform(videoTransform) && (
-              <button
-                type="button"
-                onClick={() => setVideoTransform(DEFAULT_VIDEO_TRANSFORM)}
-                data-tip="Reset Zoom/Rotate"
-                title="Reset zoom, rotation, and mirroring"
-                className="vx-tip min-h-[38px] px-2.5 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/50 text-[11px] font-mono-tabular font-semibold text-[#00F0FF]"
-              >
-                {videoTransform.zoom.toFixed(1)}x Reset
-              </button>
-            )}
-
-            {sourceType !== 'sample' && (
-              <button
-                type="button"
-                onClick={switchToSample}
-                data-tip="Reference Clip"
-                title="Return to Reference Speech Clip"
-                aria-label="Switch to reference clip"
-                className="vx-tip min-h-[38px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] px-2.5 text-xs font-semibold text-[#8A9BB8] hover:text-white transition whitespace-nowrap"
-              >
-                Ref
-              </button>
+                <VideoChaptersPanel
+                  embedded
+                  chapters={visibleChapters}
+                  isLoading={chaptersLoading}
+                  isAutoGenerated={visibleChaptersAutoGenerated}
+                  currentTime={currentTime}
+                  duration={duration}
+                  panelHeight={appSettings.chaptersPanelHeight}
+                  activeLoopChapterId={activeLoopChapterId}
+                  onChangePanelHeight={(height) =>
+                    onUpdateAppSettings((prev) => ({ ...prev, chaptersPanelHeight: height }))
+                  }
+                  onSeek={handleSeek}
+                  onToggleLoopChapter={handleToggleLoopChapter}
+                  onAddCustomChapters={handleAddCustomChapters}
+                  onAddCurrentTimeChapter={handleAddCurrentTimeChapter}
+                />
+              </section>
             )}
           </div>
-          )}
-        </div>
+        )}
 
         <FloatingMiniPlayer
           open={showMiniPlayer}
@@ -6625,8 +8705,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           onToggleMute={toggleMute}
           onToggleSubtitles={() => {
             const vid = videoRef.current;
-            const next = !subtitlesEnabled;
+            const next = !(subtitlesEnabled || transcript.overlayEnabled);
             setSubtitlesEnabled(next);
+            transcript.setOverlayEnabledValue(next);
             if (vid?.textTracks) {
               for (let i = 0; i < vid.textTracks.length; i++) {
                 const tr = vid.textTracks[i];
@@ -6641,7 +8722,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             const idx = stops.findIndex((s) => s > speed + 0.05);
             setSpeed(idx === -1 ? stops[0] : stops[idx]);
           }}
-          subtitlesActive={subtitlesEnabled}
+          subtitlesActive={subtitlesEnabled || (transcript.cues.length > 0 && transcript.overlayEnabled)}
         />
 
         {sourceType === 'youtube' && embedVideoId && (
@@ -6658,25 +8739,53 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           />
         )}
 
-        <VideoDetailsPanel
-          details={videoDetails}
-          isLoading={videoDetailsLoading}
-          error={videoDetailsError}
-          engagement={sourceType === 'youtube' ? ytEngagement : null}
-          fallbackTitle={sourceLabel}
-          originalUrl={originalVideoUrl}
-          duration={duration}
-          chapters={visibleChapters}
-          onSeek={handleSeek}
-        />
+        <CollapsibleSection
+          id="vx-speedlab-details"
+          title="Video Details"
+          icon={<FileText className="w-4 h-4" />}
+          summary={
+            visibleChapters.length > 0
+              ? `${visibleChapters.length} chapters`
+              : videoDetails?.channelName || undefined
+          }
+          defaultOpen={false}
+          storageKey="velox_speedlab_details_open_v1"
+          compact
+          className="mt-3"
+          contentClassName="p-0"
+        >
+          <VideoDetailsPanel
+            details={videoDetails}
+            isLoading={videoDetailsLoading}
+            error={videoDetailsError}
+            engagement={sourceType === 'youtube' ? ytEngagement : null}
+            fallbackTitle={sourceLabel}
+            originalUrl={originalVideoUrl}
+            duration={duration}
+            chapters={visibleChapters}
+            onSeek={handleSeek}
+          />
+        </CollapsibleSection>
 
-        <TimestampNotesPanel
-          videoKey={activeVideoKey}
-          videoTitle={videoDetails?.title || sourceLabel}
-          currentTime={currentTime}
-          duration={duration}
-          onSeek={handleSeek}
-        />
+        <CollapsibleSection
+          id="vx-speedlab-notes"
+          title="Timestamp Notes"
+          icon={<StickyNote className="w-4 h-4" />}
+          summary="Saved locally per video"
+          defaultOpen={false}
+          storageKey="velox_speedlab_notes_open_v1"
+          compact
+          className="mt-3"
+          contentClassName="p-0"
+        >
+          <TimestampNotesPanel
+            videoKey={activeVideoKey}
+            videoTitle={videoDetails?.title || sourceLabel}
+            currentTime={currentTime}
+            duration={duration}
+            onSeek={handleSeek}
+          />
+        </CollapsibleSection>
 
         {urlError && (
           <div className="mt-3">
@@ -6894,560 +9003,97 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           )}
         </div>
         </section>
-
-        <div ref={clipperSectionRef}>
-          <VideoClipperPanel
-            sourceType={sourceType}
-            sourceLabel={sourceLabel}
-            activeMediaUrl={activeMediaUrl}
-            activeOriginalUrl={activeOriginalUrl}
-            currentTime={currentTime}
-            duration={duration}
-            playbackSpeed={speed}
-            loopEnabled={loopEnabled}
-            loopStart={loopStart}
-            loopEnd={loopEnd}
-            videoElement={videoRef.current}
-            canvasElement={canvasRef.current}
-            activeTransform={videoTransform}
-            monoAudioEnabled={appSettings.monoAudioEnabled}
-            loudnessNormalizeEnabled={appSettings.loudnessNormalizeEnabled}
-            clips={savedClips}
-            onRefreshClips={refreshSavedClips}
-            onSeek={handleSeek}
-            onClipRangeChange={setActiveClipRange}
-            onStartPreviewPlayback={(startSec) => {
-              handleSeek(startSec);
-              if (sourceType === 'youtube' || sourceType === 'vimeo') {
-                setIsPlaying(true);
-              } else {
-                const media = getActiveMedia();
-                if (media) {
-                  ensureDSPConnected(media);
-                  media.play().then(() => setIsPlaying(true)).catch(() => {});
-                }
-              }
-            }}
-            onSaveClipToOfflineVault={async (clip, blob) => {
-              const rec: OfflineVideoRecord = {
-                id: `off-clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                title: clip.title,
-                sourceUrl: clip.sourceUrl,
-                sourceKind: 'file',
-                mimeType: clip.mimeType,
-                sizeBytes: blob.size,
-                durationSec: clip.durationSec,
-                thumbnailUrl: clip.thumbnailDataUrl,
-                savedAt: Date.now(),
-                lastPositionSec: 0,
-              };
-              await saveOfflineVideoBlob(rec, blob);
-              await onRefreshOfflineRecords();
-              onSetOfflineQueue((prev) => (prev.includes(rec.id) ? prev : [...prev, rec.id]));
-            }}
-          />
-        </div>
-
-        <LinkQueueSpot
-          queue={queue}
-          activeQueueId={activeQueueId}
-          autoAdvance={autoNext}
-          collections={collections}
-          canAddCurrentLink={canAddCurrentLink}
-          animatedThumbnails={effectiveAnimatedThumbnails}
-          dataSaverEnabled={appSettings.dataSaverEnabled}
-          linkPreviewsEnabled={appSettings.linkPreviewsEnabled}
-          hideAiContent={appSettings.hideAiContent}
-          aiHideThreshold={appSettings.aiHideThreshold}
-          hiddenAiChannels={appSettings.hiddenAiChannels}
-          onAddCurrentLinkToQueue={handleAddCurrentLinkToQueue}
-          onInsertLinks={handleInsertLinks}
-          onPlayQueueItem={handlePlayQueueItem}
-          onMoveQueueItem={handleMoveQueueItem}
-          onRemoveQueueItem={handleRemoveQueueItem}
-          onClearQueue={handleClearQueue}
-          onToggleAutoAdvance={onToggleAutoNext}
-          onToggleHideAiContent={() =>
-            onUpdateAppSettings((prev) => ({
-              ...prev,
-              hideAiContent: !prev.hideAiContent,
-            }))
-          }
-          onHideChannel={handleHideChannel}
-          onUpdateQueueItemMeta={handleUpdateQueueItemMeta}
-          onSaveCollection={handleSaveCollection}
-          onLoadCollection={handleLoadCollection}
-          onDeleteCollection={handleDeleteCollection}
-        />
-
-        <OfflineLibraryPanel
-          records={offlineRecords}
-          offlineQueue={offlineQueue}
-          activeOfflineId={activeOfflineId}
-          autoAdvanceOffline={offlineAutoAdvance}
-          animatedThumbnails={effectiveAnimatedThumbnails}
-          canSaveActiveSource={
-            sourceType === 'url' || sourceType === 'file' || sourceType === 'sample'
-          }
-          isActiveEmbed={isEmbedSource}
-          isDownloading={isDownloadingOffline}
-          downloadProgressPct={downloadProgressPct}
-          downloadReceivedMb={downloadReceivedMb}
-          downloadError={downloadError}
-          onSaveActiveOffline={() => void handleSaveActiveOffline()}
-          onDownloadActiveToDevice={() => void handleDownloadActiveToDevice()}
-          onImportLocalToOffline={(file) => void handleImportLocalToOffline(file)}
-          onPlayOfflineVideo={(rec, resume) => void handlePlayOfflineVideo(rec, resume)}
-          onPlayOfflineQueue={handlePlayOfflineQueue}
-          onAddToOfflineQueue={(id) =>
-            onSetOfflineQueue((prev) => (prev.includes(id) ? prev : [...prev, id]))
-          }
-          onMoveOfflineQueueItem={handleMoveOfflineQueueItem}
-          onRemoveFromOfflineQueue={handleRemoveFromOfflineQueue}
-          onToggleAutoAdvanceOffline={() => setOfflineAutoAdvance((prev) => !prev)}
-          onDeleteOfflineVideo={(id) => void handleDeleteOfflineVideo(id)}
-        />
       </div>
 
-      {/* Right / Thumb-First Speed, Chapters & Feed Rack */}
-      <section className={`${tvModeActive ? 'w-full' : 'lg:col-span-5'} space-y-6`}>
-        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#E6F1FF]">
-                Playback Velocity
-              </h2>
-              <p className="text-xs text-[#8A9BB8] mt-0.5">
-                0.25x to 20.00x · Native cap {isEmbedSource ? '2x (Embed)' : `${browserMaxRate}x`}
-              </p>
-            </div>
-            <div className="text-right">
-              <span
-                className={`font-display font-mono-tabular text-3xl sm:text-4xl font-bold ${
-                  speed > 12 ? 'vx-glow-magenta' : 'vx-glow-cyan'
-                }`}
-              >
-                {speed.toFixed(2)}x
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => adjustSpeed(-0.25)}
-              aria-label="Decrease speed by 0.25x"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
-            >
-              <Minus className="w-4 h-4" />
-            </button>
-
-            <input
-              type="range"
-              min={0.25}
-              max={20}
-              step={0.25}
-              value={speed}
-              onChange={(e) => setSpeed(parseFloat(e.target.value))}
-              aria-label="Playback speed multiplier"
-              className="studio-slider flex-1"
-            />
-
-            <button
-              type="button"
-              onClick={() => adjustSpeed(0.25)}
-              aria-label="Increase speed by 0.25x"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50 active:scale-[0.97] transition"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Preset Tap Grid */}
-          {presets.length === 0 ? (
-            <div className="mt-4">
-              <EmptyStateCard
-                compact
-                visual="presets"
-                title="No speed presets saved yet"
-                description="Save your active speed above or load a starter preset pack in one click."
-                actions={[
-                  ...(onRestoreDefaultPresets
-                    ? [
-                        {
-                          label: 'Restore Defaults',
-                          onClick: onRestoreDefaultPresets,
-                          variant: 'primary' as const,
-                        },
-                      ]
-                    : []),
-                  ...(onApplyPresetBundle
-                    ? [
-                        {
-                          label: 'Study Set (1x–3x)',
-                          onClick: () =>
-                            onApplyPresetBundle([
-                              { id: 'ps-1', label: '1.0x', speed: 1 },
-                              { id: 'ps-125', label: '1.25x', speed: 1.25 },
-                              { id: 'ps-15', label: '1.5x', speed: 1.5 },
-                              { id: 'ps-2', label: '2.0x', speed: 2 },
-                              { id: 'ps-25', label: '2.5x', speed: 2.5 },
-                              { id: 'ps-3', label: '3.0x', speed: 3 },
-                            ]),
-                        },
-                      ]
-                    : []),
-                  {
-                    label: `Save ${speed.toFixed(1)}x`,
-                    onClick: () => onSavePreset(speed),
-                  },
-                ]}
-              />
-            </div>
-          ) : (
-            <div className="mt-4 grid grid-cols-4 gap-2">
-              {presets.map((preset) => {
-                const active = Math.abs(speed - preset.speed) < 0.05;
-                const highSpeed = preset.speed > 12;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setSpeed(preset.speed)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      onDeletePreset(preset.id);
-                    }}
-                    title="Right-click to remove preset"
-                    className={`vx-chamfer-sm min-h-[44px] font-display font-mono-tabular text-xs font-bold transition active:scale-[0.97] whitespace-nowrap ${
-                      active
-                        ? highSpeed
-                          ? 'bg-[#FF2A6D] text-white shadow-[0_0_14px_rgba(255,42,109,0.4)]'
-                          : 'bg-[#00F0FF]/18 text-[#00F0FF] border border-[#00F0FF] shadow-[0_0_14px_rgba(0,240,255,0.28)]'
-                        : 'bg-[#121726] text-[#E6F1FF] border border-[#2A3A5C] hover:border-[#00F0FF]/65 hover:text-[#00F0FF]'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={() => onSavePreset(speed)}
-              className="vx-btn-cyber vx-chamfer-sm min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
-            >
-              + Save {speed.toFixed(2)}x
-            </button>
-            <button
-              type="button"
-              onClick={() => setSpeed(resolvedDefaultSpeed)}
-              className="vx-btn-dashed vx-chamfer-sm min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
-            >
-              Reset {resolvedDefaultSpeed.toFixed(2)}x
-            </button>
-          </div>
-        </div>
-
-        {/* Audio Pitch Correction & Clarity Card */}
-        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-2">
-              <AudioWaveform className="w-4 h-4 text-[#00F0FF]" />
-              <h2 className="font-display text-base font-bold text-[#E6F1FF]">
-                Smooth Pitch Correction
-              </h2>
-            </div>
-            <span className="text-xs text-[#8A9BB8]">
-              {pitchMode === 'raw-rate' ? 'Off' : 'Active'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#070910] border border-[#23304C]">
-            <button
-              type="button"
-              onClick={() => setPitchMode('vocal-boost')}
-              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
-                pitchMode === 'vocal-boost'
-                  ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
-                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
-              }`}
-            >
-              Vocal Clarity
-            </button>
-            <button
-              type="button"
-              onClick={() => setPitchMode('natural')}
-              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
-                pitchMode === 'natural'
-                  ? 'bg-[#151B2B] text-[#00F0FF] border border-[#00F0FF]/35'
-                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
-              }`}
-            >
-              Natural Lock
-            </button>
-            <button
-              type="button"
-              onClick={() => setPitchMode('raw-rate')}
-              className={`min-h-[44px] rounded-md text-xs font-medium px-2 transition whitespace-nowrap ${
-                pitchMode === 'raw-rate'
-                  ? 'bg-[#151B2B] text-[#FF2A6D] border border-[#FF2A6D]/35'
-                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
-              }`}
-            >
-              Raw Speed
-            </button>
-          </div>
-
-          <div className="mt-4">
-            <div className="flex items-center justify-between text-xs text-[#8A9BB8]">
-              <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#00F0FF]" />
-                Speech Formant &amp; Limiter Boost
-              </span>
-              <span className="font-mono-tabular text-[#E6F1FF]">{clarityBoost}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={clarityBoost}
-              disabled={pitchMode === 'raw-rate'}
-              onChange={(e) => setClarityBoost(parseInt(e.target.value, 10))}
-              aria-label="Speech formant clarity boost"
-              className="studio-slider disabled:opacity-40"
-            />
-          </div>
-
-          <div className="mt-3 pt-4 border-t border-[#23304C] flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={testFloatingHUD}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
-            >
-              <Maximize2 className="w-4 h-4 text-[#00F0FF]" />
-              Preview Floating HUD
-            </button>
-            <button
-              type="button"
-              onClick={onOpenBridge}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center rounded-lg bg-[#FF2A6D] px-4 py-2 text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap shadow-[0_0_14px_rgba(255,42,109,0.25)]"
-            >
-              Use in Other Apps
-            </button>
-          </div>
-
-          {hudNotice && <p className="mt-3 text-xs text-[#C7D4EA]">{hudNotice}</p>}
-        </div>
-
-        {/* Audio Volume Booster (0% - 400% with Anti-Clipping Limiter) */}
-        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
-          <div className="flex items-center justify-between gap-3 mb-2">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-                <Volume2 className="w-4 h-4 text-[#00F0FF]" />
-                Volume Booster
-              </h2>
-              <p className="text-xs text-[#8A9BB8] mt-0.5">
-                {isEmbedSource
-                  ? 'Use the YouTube/Vimeo player bar for embed audio; 400% boost active for files & streams'
-                  : dspActive
-                    ? 'Web Audio 400% gain + brickwall anti-clipping limiter active'
-                    : '0%–100% direct volume; 101%–400% gain boost unlocks on local/CORS streams'}
-              </p>
-            </div>
-            <span
-              className={`font-mono-tabular text-2xl font-bold shrink-0 ${
-                volumeBoost > 250
-                  ? 'text-[#FF2A6D]'
-                  : volumeBoost > 100
-                    ? 'text-[#00F0FF]'
-                    : 'text-[#E6F1FF]'
-              }`}
-            >
-              {volumeBoost}%
-            </span>
-          </div>
-
-          <input
-            type="range"
-            min={0}
-            max={400}
-            step={10}
-            value={volumeBoost}
-            disabled={isEmbedSource}
-            onChange={(e) => setVolumeBoost(parseInt(e.target.value, 10))}
-            aria-label="Volume booster percentage"
-            className="studio-slider disabled:opacity-40"
+      {/* Right / Up Next & Sync Feed Rack */}
+      <section className={`${tvModeActive ? 'w-full' : 'lg:col-span-5'} space-y-4`}>
+        <CollapsibleSection
+          id="vx-speedlab-upnext"
+          title="Up Next Feed"
+          icon={<Sparkles className="w-4 h-4" />}
+          summary={upNextVideos.length > 0 ? `${upNextVideos.length} videos` : 'Recommendations'}
+          defaultOpen={true}
+          storageKey="velox_speedlab_upnext_open_v1"
+          compact
+          contentClassName="p-0"
+        >
+          <UpNextFeedPanel
+            isCheckingAuth={ytCheckingAuth}
+            needsAuth={ytNeedsAuth}
+            isSigningIn={ytIsSigningIn}
+            authError={upNextError}
+            channelTitle={ytChannel?.title}
+            videos={upNextVideos}
+            isLoading={upNextLoading}
+            feedFilter={upNextFilter}
+            autoPlayUpNext={autoNext}
+            animatedThumbnails={effectiveAnimatedThumbnails}
+            hideAiContent={appSettings.hideAiContent}
+            aiHideThreshold={appSettings.aiHideThreshold}
+            hiddenAiChannels={appSettings.hiddenAiChannels}
+            activeVideoId={activeYouTubeVideoId}
+            onSignIn={handleYouTubeSignIn}
+            onRefresh={() => setUpNextRefreshNonce((n) => n + 1)}
+            onChangeFilter={setUpNextFilter}
+            onToggleAutoPlay={onToggleAutoNext}
+            onPlayVideo={handlePlayUpNextVideo}
+            onAddToQueue={handleAddUpNextToQueue}
+            onQueueAll={handleQueueAllUpNext}
+            onHideChannel={handleHideChannel}
           />
+        </CollapsibleSection>
 
-          <div className="mt-2 grid grid-cols-5 gap-1.5">
-            {[100, 150, 200, 300, 400].map((level) => {
-              const selected = volumeBoost === level;
-              const isHigh = level >= 300;
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  disabled={isEmbedSource}
-                  onClick={() => setVolumeBoost(level)}
-                  className={`min-h-[40px] rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap disabled:opacity-40 ${
-                    selected
-                      ? isHigh
-                        ? 'bg-[#FF2A6D] text-white'
-                        : 'bg-[#00F0FF] text-[#07080D]'
-                      : 'bg-[#151B2B] text-[#E6F1FF] border border-[#293858] hover:border-[#00F0FF]/50'
-                  }`}
-                >
-                  {level}%
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-3 pt-3 border-t border-[#23304C] grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={isEmbedSource}
-              onClick={() =>
-                onUpdateAppSettings((prev) => ({
-                  ...prev,
-                  monoAudioEnabled: !prev.monoAudioEnabled,
-                }))
+        <CollapsibleSection
+          id="vx-speedlab-ytsync"
+          title="YouTube Sync & Playlists"
+          icon={<Youtube className="w-4 h-4" />}
+          summary={
+            ytChannel?.title
+              ? `${ytChannel.title} · ${ytPlaylists.length} playlists`
+              : 'Account & imports'
+          }
+          defaultOpen={false}
+          storageKey="velox_speedlab_ytsync_open_v1"
+          compact
+          contentClassName="p-0"
+        >
+          <YouTubeSyncPanel
+            activeYouTubeId={activeYouTubeVideoId}
+            activeYouTubeTitle={sourceLabel}
+            registerWatchHistory={registerWatchHistory}
+            onToggleRegisterWatchHistory={() => setRegisterWatchHistory((prev) => !prev)}
+            onImportPlaylistToQueue={(items, mode, title) => {
+              if (items.length === 0) return;
+              if (mode === 'replace') {
+                setQueue(items);
+                handlePlayQueueItem(items[0]);
+              } else {
+                handleInsertLinks(items, sourceType === 'sample');
               }
-              aria-pressed={appSettings.monoAudioEnabled}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold border transition disabled:opacity-40 ${
-                appSettings.monoAudioEnabled
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5" />
-              Mono Audio: {appSettings.monoAudioEnabled ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              disabled={isEmbedSource}
-              onClick={() =>
-                onUpdateAppSettings((prev) => ({
-                  ...prev,
-                  loudnessNormalizeEnabled: !prev.loudnessNormalizeEnabled,
-                }))
-              }
-              aria-pressed={appSettings.loudnessNormalizeEnabled}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold border transition disabled:opacity-40 ${
-                appSettings.loudnessNormalizeEnabled
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              Normalize: {appSettings.loudnessNormalizeEnabled ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          {sourceType === 'url' && !dspActive && (
-            <div className="mt-2.5 rounded-lg bg-[#070910] border border-[#23304C] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="text-[#8A9BB8]">
-                {proxyAudioEnabled
-                  ? 'Proxy stream enabled — reloading unlocks Mono, Normalize, and 400% boost.'
-                  : 'External stream blocks direct audio processing. Route through Velox proxy?'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setProxyAudioEnabled((prev) => !prev)}
-                className="min-h-[34px] rounded-md bg-[#151B2B] border border-[#00F0FF]/50 px-2.5 font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/10 whitespace-nowrap"
-              >
-                {proxyAudioEnabled ? 'Use Direct Stream' : 'Enable Audio Processing'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {appSettings.showChaptersPanel && (
-          <VideoChaptersPanel
-            chapters={visibleChapters}
-            isLoading={chaptersLoading}
-            isAutoGenerated={visibleChaptersAutoGenerated}
-            currentTime={currentTime}
-            duration={duration}
-            panelHeight={appSettings.chaptersPanelHeight}
-            activeLoopChapterId={activeLoopChapterId}
-            onChangePanelHeight={(height) =>
-              onUpdateAppSettings((prev) => ({ ...prev, chaptersPanelHeight: height }))
-            }
-            onSeek={handleSeek}
-            onToggleLoopChapter={handleToggleLoopChapter}
-            onAddCustomChapters={handleAddCustomChapters}
-            onAddCurrentTimeChapter={handleAddCurrentTimeChapter}
+              handleSaveCollection(`YouTube · ${title}`, items);
+            }}
+            isCheckingAuth={ytCheckingAuth}
+            needsAuth={ytNeedsAuth}
+            accessToken={ytAccessToken}
+            isSigningIn={ytIsSigningIn}
+            channel={ytChannel}
+            playlists={ytPlaylists}
+            isLoadingAccount={ytLoadingAccount}
+            parentAuthError={ytAuthError}
+            onSignIn={handleYouTubeSignIn}
+            onSignOut={handleYouTubeSignOut}
+            onRefreshAccount={() => ytAccessToken && void loadYouTubeAccount(ytAccessToken)}
+            onSessionExpired={handleYouTubeSessionExpired}
+            onPlaylistCreated={handlePlaylistCreated}
           />
-        )}
-
-        <UpNextFeedPanel
-          isCheckingAuth={ytCheckingAuth}
-          needsAuth={ytNeedsAuth}
-          isSigningIn={ytIsSigningIn}
-          authError={upNextError}
-          channelTitle={ytChannel?.title}
-          videos={upNextVideos}
-          isLoading={upNextLoading}
-          feedFilter={upNextFilter}
-          autoPlayUpNext={autoNext}
-          animatedThumbnails={effectiveAnimatedThumbnails}
-          hideAiContent={appSettings.hideAiContent}
-          aiHideThreshold={appSettings.aiHideThreshold}
-          hiddenAiChannels={appSettings.hiddenAiChannels}
-          activeVideoId={activeYouTubeVideoId}
-          onSignIn={handleYouTubeSignIn}
-          onRefresh={() => setUpNextRefreshNonce((n) => n + 1)}
-          onChangeFilter={setUpNextFilter}
-          onToggleAutoPlay={onToggleAutoNext}
-          onPlayVideo={handlePlayUpNextVideo}
-          onAddToQueue={handleAddUpNextToQueue}
-          onQueueAll={handleQueueAllUpNext}
-          onHideChannel={handleHideChannel}
-        />
-
-        <YouTubeSyncPanel
-          activeYouTubeId={activeYouTubeVideoId}
-          activeYouTubeTitle={sourceLabel}
-          registerWatchHistory={registerWatchHistory}
-          onToggleRegisterWatchHistory={() => setRegisterWatchHistory((prev) => !prev)}
-          onImportPlaylistToQueue={(items, mode, title) => {
-            if (items.length === 0) return;
-            if (mode === 'replace') {
-              setQueue(items);
-              handlePlayQueueItem(items[0]);
-            } else {
-              handleInsertLinks(items, sourceType === 'sample');
-            }
-            handleSaveCollection(`YouTube · ${title}`, items);
-          }}
-          isCheckingAuth={ytCheckingAuth}
-          needsAuth={ytNeedsAuth}
-          accessToken={ytAccessToken}
-          isSigningIn={ytIsSigningIn}
-          channel={ytChannel}
-          playlists={ytPlaylists}
-          isLoadingAccount={ytLoadingAccount}
-          parentAuthError={ytAuthError}
-          onSignIn={handleYouTubeSignIn}
-          onSignOut={handleYouTubeSignOut}
-          onRefreshAccount={() => ytAccessToken && void loadYouTubeAccount(ytAccessToken)}
-          onSessionExpired={handleYouTubeSessionExpired}
-          onPlaylistCreated={handlePlaylistCreated}
-        />
+        </CollapsibleSection>
       </section>
       </div>
 
       <CastToTvModal
         isOpen={castModalOpen}
         onClose={() => setCastModalOpen(false)}
-        sourceType={sourceType === 'twitch' ? 'url' : sourceType}
+        sourceType={castSourceType}
         sourceLabel={sourceLabel}
         embedVideoId={embedVideoId}
         activeMediaUrl={activeMediaUrl}
@@ -7461,8 +9107,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
 
       <ShareVideoModal
         isOpen={shareModalOpen}
+        initialTab={shareModalTab}
         onClose={() => setShareModalOpen(false)}
-        sourceType={sourceType === 'twitch' ? 'url' : sourceType}
+        sourceType={castSourceType}
         sourceLabel={videoDetails?.title || sourceLabel}
         embedVideoId={embedVideoId}
         activeMediaUrl={activeMediaUrl}
@@ -7478,10 +9125,28 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         onSaveToInbox={(bundle) =>
           setShareInbox((prev) => [bundle, ...prev.filter((i) => i.id !== bundle.id)].slice(0, 40))
         }
+        onAddPendingLocal={(bundle) =>
+          setShareInbox((prev) =>
+            [
+              { ...bundle, approvalStatus: 'pending' as const },
+              ...prev.filter((i) => i.id !== bundle.id),
+            ].slice(0, 40)
+          )
+        }
+        onAcceptLocalPending={handleAcceptLocalPending}
+        onDeclineLocalPending={handleDeclineLocalPending}
         onDeleteFromInbox={(id) => setShareInbox((prev) => prev.filter((i) => i.id !== id))}
         onPlayBundle={(bundle) => {
           void handlePlaySharedBundle(bundle);
         }}
+        authUser={authUser}
+        senderDisplayName={senderDisplayName}
+        onSignIn={onSignIn}
+        cloudIncomingShares={cloudIncomingShares}
+        cloudSentShares={cloudSentShares}
+        onAcceptCloudShare={handleAcceptCloudShare}
+        onDeclineCloudShare={handleDeclineCloudShare}
+        onDeleteCloudShare={handleDeleteCloudShare}
       />
     </div>
   );

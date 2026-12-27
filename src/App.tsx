@@ -19,6 +19,7 @@ import {
 } from './utils/appWatchHistory';
 import { DEFAULT_VELOX_SETTINGS, loadVeloxSettings, saveVeloxSettings } from './utils/appSettings';
 import {
+  applyUiCustomizationToDocument,
   applyUserAccentColor,
   loadLocalUserCustomization,
   sanitizeAvatarPreset,
@@ -26,6 +27,7 @@ import {
   sanitizeHexColor,
   saveLocalUserCustomization,
 } from './utils/userCustomization';
+import type { CustomizationBackupPayload } from './components/CustomizationStudioSection';
 import {
   fetchUserSyncSnapshot,
   mergeHistoryLists,
@@ -232,9 +234,12 @@ function loadStored<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     try {
-      return window.location.hash.toLowerCase() === '#admin' ? 'admin' : 'studio';
+      if (window.location.hash.toLowerCase() === '#admin') return 'admin';
+      const initialSettings = loadVeloxSettings();
+      return initialSettings.defaultLandingTab || 'studio';
     } catch {
       return 'studio';
     }
@@ -344,7 +349,6 @@ export default function App() {
     }
   }, [themeId, eyeComfortDim]);
 
-  const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
   const [userCustomization, setUserCustomization] = useState<UserCustomization>(() =>
     loadLocalUserCustomization()
   );
@@ -378,6 +382,22 @@ export default function App() {
     applyUserAccentColor(userCustomization.accentColor);
     saveLocalUserCustomization(userCustomization);
   }, [userCustomization]);
+
+  useEffect(() => {
+    applyUiCustomizationToDocument({
+      uiFontScale: appSettings.uiFontScale,
+      uiDensity: appSettings.uiDensity,
+      uiCornerStyle: appSettings.uiCornerStyle,
+      uiBackdropStyle: appSettings.uiBackdropStyle,
+      uiReducedMotion: appSettings.uiReducedMotion,
+    });
+  }, [
+    appSettings.uiFontScale,
+    appSettings.uiDensity,
+    appSettings.uiCornerStyle,
+    appSettings.uiBackdropStyle,
+    appSettings.uiReducedMotion,
+  ]);
 
   const {
     authReady,
@@ -607,6 +627,114 @@ export default function App() {
     },
     [adminUser, setAdminProfile]
   );
+
+  const profileSyncTimerRef = useRef<number | null>(null);
+  const queueProfileCustomizationSync = useCallback(
+    (next: UserCustomization) => {
+      if (!adminUser || !adminUser.emailVerified) return;
+      if (profileSyncTimerRef.current) {
+        window.clearTimeout(profileSyncTimerRef.current);
+      }
+      profileSyncTimerRef.current = window.setTimeout(() => {
+        void handleSaveUserCustomization(next).catch(() => {
+          // Local copy is already persisted; ignore transient background errors
+        });
+      }, 1200);
+    },
+    [adminUser, handleSaveUserCustomization]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (profileSyncTimerRef.current) {
+        window.clearTimeout(profileSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleChangeAccentColor = useCallback(
+    (hex: string) => {
+      const clean = sanitizeHexColor(hex);
+      setUserCustomization((prev) => {
+        const next: UserCustomization = { ...prev, accentColor: clean };
+        queueProfileCustomizationSync(next);
+        return next;
+      });
+    },
+    [queueProfileCustomizationSync]
+  );
+
+  const handleChangeDefaultSpeed = useCallback(
+    (speed: number) => {
+      const clean = sanitizeDefaultSpeed(speed);
+      setUserCustomization((prev) => {
+        const next: UserCustomization = { ...prev, defaultSpeed: clean };
+        queueProfileCustomizationSync(next);
+        return next;
+      });
+    },
+    [queueProfileCustomizationSync]
+  );
+
+  const handleImportBackup = useCallback(
+    (payload: CustomizationBackupPayload) => {
+      if (payload.themeId && VELOX_THEMES.some((t) => t.id === payload.themeId)) {
+        setThemeId(payload.themeId);
+      }
+      if (typeof payload.eyeComfortDim === 'boolean') {
+        setEyeComfortDim(payload.eyeComfortDim);
+      }
+      if (payload.settings) {
+        setAppSettings((prev) => ({
+          ...DEFAULT_VELOX_SETTINGS,
+          ...prev,
+          ...payload.settings,
+        }));
+      }
+      if (Array.isArray(payload.presets) && payload.presets.length >= 2) {
+        setPresets(payload.presets);
+      }
+      if (payload.accentColor !== undefined || payload.defaultSpeed !== undefined) {
+        setUserCustomization((prev) => {
+          const next: UserCustomization = {
+            ...prev,
+            accentColor:
+              payload.accentColor !== undefined ? sanitizeHexColor(payload.accentColor) : prev.accentColor,
+            defaultSpeed:
+              payload.defaultSpeed !== undefined ? sanitizeDefaultSpeed(payload.defaultSpeed) : prev.defaultSpeed,
+          };
+          queueProfileCustomizationSync(next);
+          return next;
+        });
+      }
+    },
+    [queueProfileCustomizationSync]
+  );
+
+  const handleResetAllCustomization = useCallback(() => {
+    setThemeId('cyber-dark');
+    setEyeComfortDim(false);
+    setAppSettings((prev) => ({
+      ...prev,
+      uiFontScale: DEFAULT_VELOX_SETTINGS.uiFontScale,
+      uiDensity: DEFAULT_VELOX_SETTINGS.uiDensity,
+      uiCornerStyle: DEFAULT_VELOX_SETTINGS.uiCornerStyle,
+      uiBackdropStyle: DEFAULT_VELOX_SETTINGS.uiBackdropStyle,
+      uiReducedMotion: DEFAULT_VELOX_SETTINGS.uiReducedMotion,
+      defaultLandingTab: DEFAULT_VELOX_SETTINGS.defaultLandingTab,
+      showMobileNavLabels: DEFAULT_VELOX_SETTINGS.showMobileNavLabels,
+      compactHeaderEnabled: DEFAULT_VELOX_SETTINGS.compactHeaderEnabled,
+    }));
+    setUserCustomization((prev) => {
+      const next: UserCustomization = {
+        ...prev,
+        accentColor: '',
+        defaultSpeed: 1,
+      };
+      queueProfileCustomizationSync(next);
+      return next;
+    });
+  }, [queueProfileCustomizationSync]);
 
   const handleSyncNow = useCallback(async () => {
     if (!adminUser || !adminUser.emailVerified) return;
@@ -1064,7 +1192,11 @@ export default function App() {
   return (
     <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
       {/* Top Bar: Strictly 3 balanced zones */}
-      <header className="vx-header-glass sticky top-0 z-30 h-12 md:h-16 bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45]">
+      <header
+        className={`vx-header-glass sticky top-0 z-30 h-12 ${
+          appSettings.compactHeaderEnabled ? 'md:h-12' : 'md:h-16'
+        } bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45] transition-[height] duration-150`}
+      >
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#studio"
@@ -1109,6 +1241,8 @@ export default function App() {
               eyeComfortDim={eyeComfortDim}
               onSelectTheme={setThemeId}
               onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
+              accentColor={userCustomization.accentColor}
+              onChangeAccentColor={handleChangeAccentColor}
             />
             <button
               type="button"
@@ -1202,6 +1336,18 @@ export default function App() {
               defaultUserSpeed={userCustomization.defaultSpeed}
               onQueueChange={handleQueueSnapshotFromPlayer}
               cloudQueuePayload={cloudQueuePayload}
+              authUser={
+                adminUser
+                  ? {
+                      uid: adminUser.uid,
+                      email: adminUser.email,
+                      emailVerified: adminUser.emailVerified,
+                      displayName: adminUser.displayName,
+                    }
+                  : null
+              }
+              senderDisplayName={userCustomization.displayName}
+              onSignIn={() => void handleVeloxSignIn()}
             />
           </TabErrorBoundary>
         </div>
@@ -1339,6 +1485,15 @@ export default function App() {
                 offlineTotalBytes={offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0)}
                 onClearOfflineDownloads={() => void handleClearOfflineDownloads()}
                 onNavigateTab={setActiveTab}
+                accentColor={userCustomization.accentColor}
+                defaultSpeed={userCustomization.defaultSpeed}
+                onChangeAccentColor={handleChangeAccentColor}
+                onChangeDefaultSpeed={handleChangeDefaultSpeed}
+                presets={presets}
+                onUpdatePresets={setPresets}
+                onRestoreDefaultPresets={handleRestoreDefaultPresets}
+                onImportBackup={handleImportBackup}
+                onResetAllCustomization={handleResetAllCustomization}
                 accountSlot={
                   <AccountCloudCard
                     authReady={authReady}
@@ -1528,9 +1683,11 @@ export default function App() {
                 }`}
               >
                 {item.icon}
-                <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
-                  {item.mobileLabel}
-                </span>
+                {appSettings.showMobileNavLabels && (
+                  <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
+                    {item.mobileLabel}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1546,9 +1703,11 @@ export default function App() {
             }`}
           >
             <MoreHorizontal className="w-5 h-5" />
-            <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
-              More
-            </span>
+            {appSettings.showMobileNavLabels && (
+              <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
+                More
+              </span>
+            )}
           </button>
         </div>
       </nav>

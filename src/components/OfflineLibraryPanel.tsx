@@ -10,7 +10,8 @@ import {
   Plus,
   SkipForward,
   Trash2,
-  WifiOff
+  WifiOff,
+  X,
 } from 'lucide-react';
 import { OfflineVideoRecord } from '../types';
 import { formatClockSec } from '../utils/appWatchHistory';
@@ -40,6 +41,7 @@ interface OfflineLibraryPanelProps {
   onRemoveFromOfflineQueue: (id: string) => void;
   onToggleAutoAdvanceOffline: () => void;
   onDeleteOfflineVideo: (id: string) => void;
+  onClose?: () => void;
 }
 
 function formatSizeMb(bytes: number): string {
@@ -131,6 +133,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   onRemoveFromOfflineQueue,
   onToggleAutoAdvanceOffline,
   onDeleteOfflineVideo,
+  onClose,
 }) => {
   const [subTab, setSubTab] = useState<'queue' | 'library'>('queue');
   const [isOfflineNetwork, setIsOfflineNetwork] = useState<boolean>(
@@ -165,7 +168,9 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   return (
     <section
       aria-label="Offline Downloads and Offline Playback Queue"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4"
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4 ${
+        onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
+      }`}
     >
       <input
         ref={fileInputRef}
@@ -232,6 +237,16 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
             <Plus className="w-3.5 h-3.5 text-[#00F0FF]" />
             Add File
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Offline Library & Queue"
+              className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 

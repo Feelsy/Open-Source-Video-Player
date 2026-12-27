@@ -1,4 +1,12 @@
-import { UserAvatarPresetId, UserCustomization } from '../types';
+import {
+  SpeedPreset,
+  UiBackdropStyleId,
+  UiCornerStyleId,
+  UiDensityId,
+  UiFontScaleId,
+  UserAvatarPresetId,
+  UserCustomization,
+} from '../types';
 
 export const USER_CUSTOMIZATION_STORAGE_KEY = 'velox_user_customization';
 
@@ -183,3 +191,88 @@ export function saveLocalUserCustomization(value: UserCustomization): void {
     // Ignore storage quota errors
   }
 }
+
+export interface UiCustomizationConfig {
+  uiFontScale: UiFontScaleId;
+  uiDensity: UiDensityId;
+  uiCornerStyle: UiCornerStyleId;
+  uiBackdropStyle: UiBackdropStyleId;
+  uiReducedMotion: boolean;
+}
+
+export function applyUiCustomizationToDocument(config: UiCustomizationConfig): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-font-scale', config.uiFontScale || 'default');
+  root.setAttribute('data-density', config.uiDensity || 'comfortable');
+  root.setAttribute('data-corners', config.uiCornerStyle || 'chamfered');
+  root.setAttribute('data-backdrop', config.uiBackdropStyle || 'full');
+  root.setAttribute('data-reduced-motion', config.uiReducedMotion ? 'true' : 'false');
+}
+
+export interface SpeedPresetPack {
+  id: string;
+  name: string;
+  description: string;
+  presets: SpeedPreset[];
+}
+
+export const SPEED_PRESET_PACKS: SpeedPresetPack[] = [
+  {
+    id: 'everyday',
+    name: 'Everyday',
+    description: 'Balanced 0.5x to 4x picks for daily viewing',
+    presets: [
+      { id: 'pack-e-05', label: '0.5x', speed: 0.5 },
+      { id: 'pack-e-10', label: '1.0x', speed: 1 },
+      { id: 'pack-e-125', label: '1.25x', speed: 1.25 },
+      { id: 'pack-e-15', label: '1.5x', speed: 1.5 },
+      { id: 'pack-e-20', label: '2.0x', speed: 2 },
+      { id: 'pack-e-30', label: '3.0x', speed: 3 },
+      { id: 'pack-e-40', label: '4.0x', speed: 4 },
+    ],
+  },
+  {
+    id: 'study',
+    name: 'Study & Lectures',
+    description: 'Fine pitch-safe increments for note-taking',
+    presets: [
+      { id: 'pack-s-075', label: '0.75x', speed: 0.75 },
+      { id: 'pack-s-10', label: '1.0x', speed: 1 },
+      { id: 'pack-s-125', label: '1.25x', speed: 1.25 },
+      { id: 'pack-s-15', label: '1.5x', speed: 1.5 },
+      { id: 'pack-s-175', label: '1.75x', speed: 1.75 },
+      { id: 'pack-s-20', label: '2.0x', speed: 2 },
+      { id: 'pack-s-25', label: '2.5x', speed: 2.5 },
+      { id: 'pack-s-30', label: '3.0x', speed: 3 },
+    ],
+  },
+  {
+    id: 'marathon',
+    name: 'VOD Marathon',
+    description: 'High-speed range for long streams & replays',
+    presets: [
+      { id: 'pack-m-10', label: '1.0x', speed: 1 },
+      { id: 'pack-m-20', label: '2.0x', speed: 2 },
+      { id: 'pack-m-40', label: '4.0x', speed: 4 },
+      { id: 'pack-m-60', label: '6.0x', speed: 6 },
+      { id: 'pack-m-80', label: '8.0x', speed: 8 },
+      { id: 'pack-m-12', label: '12x', speed: 12 },
+      { id: 'pack-m-16', label: '16x', speed: 16 },
+      { id: 'pack-m-20', label: '20x', speed: 20 },
+    ],
+  },
+  {
+    id: 'precision',
+    name: 'Frame Analysis',
+    description: 'Ultra-slow breakdown speeds plus quick skim',
+    presets: [
+      { id: 'pack-p-025', label: '0.25x', speed: 0.25 },
+      { id: 'pack-p-05', label: '0.5x', speed: 0.5 },
+      { id: 'pack-p-075', label: '0.75x', speed: 0.75 },
+      { id: 'pack-p-10', label: '1.0x', speed: 1 },
+      { id: 'pack-p-20', label: '2.0x', speed: 2 },
+      { id: 'pack-p-40', label: '4.0x', speed: 4 },
+    ],
+  },
+];

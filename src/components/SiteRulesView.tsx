@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { SiteRule } from '../types';
+import { CollapsibleSection } from './CollapsibleSection';
 import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
 
 interface SiteRulesViewProps {
@@ -153,100 +154,92 @@ export const SiteRulesView: React.FC<SiteRulesViewProps> = ({
           ]}
         />
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {rules.map((rule, idx) => {
-          const bracketVariant =
-            ['vx-stat-cyan', 'vx-stat-magenta', 'vx-stat-yellow', 'vx-stat-green'][idx % 4];
+      <div className="space-y-3">
+        {rules.map((rule) => {
           return (
-          <article
-            key={rule.id}
-            className={`vx-stat-card ${bracketVariant} p-4 sm:p-5 flex flex-col justify-between gap-4`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-bold text-[#E6F1FF]">{rule.name}</h2>
-                <p className="text-xs text-[#00F0FF]/80 font-mono-tabular mt-0.5">
-                  {rule.domain}
-                </p>
-              </div>
+            <CollapsibleSection
+              key={rule.id}
+              id={`vx-rule-${rule.id}`}
+              title={rule.name}
+              summary={`${rule.domain} · ${rule.defaultSpeed}x · ${rule.enabled ? 'Active' : 'Paused'}`}
+              defaultOpen={false}
+              compact
+              headerActions={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onToggleRule(rule.id)}
+                    className={`vx-chamfer-sm min-h-[36px] px-3 text-xs font-bold uppercase transition whitespace-nowrap ${
+                      rule.enabled ? 'vx-btn-green' : 'vx-btn-dashed'
+                    }`}
+                  >
+                    {rule.enabled ? 'Active' : 'Paused'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRule(rule.id)}
+                    aria-label={`Remove ${rule.name}`}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#FF2A6D] transition"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </>
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[#8A9BB8]">Target Speed</span>
+                  <select
+                    value={rule.defaultSpeed}
+                    onChange={(e) => onUpdateRuleSpeed(rule.id, parseFloat(e.target.value))}
+                    aria-label={`Default speed for ${rule.name}`}
+                    className="min-h-[40px] rounded-md bg-[#070910] border border-[#23304C] px-2.5 text-xs font-mono-tabular text-[#E6F1FF]"
+                  >
+                    {[1.5, 2, 3, 4, 6, 8, 12, 16, 20].map((v) => (
+                      <option key={v} value={v}>
+                        {v}x
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onToggleRule(rule.id)}
-                  className={`vx-chamfer-sm min-h-[40px] px-3.5 text-xs font-bold uppercase transition whitespace-nowrap ${
-                    rule.enabled
-                      ? 'vx-btn-green'
-                      : 'vx-btn-dashed'
-                  }`}
-                >
-                  {rule.enabled ? 'Active' : 'Paused'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteRule(rule.id)}
-                  aria-label={`Remove ${rule.name}`}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#FF2A6D] transition"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleRuleOption(rule.id, 'antiResetGuard')}
+                    className={`min-h-[40px] px-3 rounded-md text-xs font-medium border transition ${
+                      rule.antiResetGuard
+                        ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#00F0FF]'
+                        : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
+                    }`}
+                  >
+                    Anti-Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleRuleOption(rule.id, 'preservePitch')}
+                    className={`min-h-[40px] px-3 rounded-md text-xs font-medium border transition ${
+                      rule.preservePitch
+                        ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#00F0FF]'
+                        : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
+                    }`}
+                  >
+                    Pitch Lock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleRuleOption(rule.id, 'hybridFrameBridge')}
+                    className={`min-h-[40px] px-3 rounded-md text-xs font-medium border transition ${
+                      rule.hybridFrameBridge
+                        ? 'bg-[#151B2B] border-[#FF2A6D]/55 text-[#FF6B9A]'
+                        : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
+                    }`}
+                  >
+                    20x Bridge
+                  </button>
+                </div>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#23304C]">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[#8A9BB8]">Target Speed</span>
-                <select
-                  value={rule.defaultSpeed}
-                  onChange={(e) => onUpdateRuleSpeed(rule.id, parseFloat(e.target.value))}
-                  aria-label={`Default speed for ${rule.name}`}
-                  className="min-h-[44px] rounded-md bg-[#070910] border border-[#23304C] px-2.5 text-xs font-mono-tabular text-[#E6F1FF]"
-                >
-                  {[1.5, 2, 3, 4, 6, 8, 12, 16, 20].map((v) => (
-                    <option key={v} value={v}>
-                      {v}x
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onToggleRuleOption(rule.id, 'antiResetGuard')}
-                  className={`min-h-[44px] px-3 rounded-md text-xs font-medium border transition ${
-                    rule.antiResetGuard
-                      ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#00F0FF]'
-                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                  }`}
-                >
-                  Anti-Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleRuleOption(rule.id, 'preservePitch')}
-                  className={`min-h-[44px] px-3 rounded-md text-xs font-medium border transition ${
-                    rule.preservePitch
-                      ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#00F0FF]'
-                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                  }`}
-                >
-                  Pitch Lock
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleRuleOption(rule.id, 'hybridFrameBridge')}
-                  className={`min-h-[44px] px-3 rounded-md text-xs font-medium border transition ${
-                    rule.hybridFrameBridge
-                      ? 'bg-[#151B2B] border-[#FF2A6D]/55 text-[#FF6B9A]'
-                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                  }`}
-                >
-                  20x Bridge
-                </button>
-              </div>
-            </div>
-          </article>
+            </CollapsibleSection>
           );
         })}
       </div>

@@ -60,6 +60,7 @@ interface VideoClipperPanelProps {
   onStartPreviewPlayback: (startSec: number) => void;
   onSaveClipToOfflineVault?: (clip: SavedVideoClip, blob: Blob) => Promise<void>;
   onClipRangeChange?: (range: { start: number; end: number; isClipping: boolean }) => void;
+  onClose?: () => void;
 }
 
 function formatSizeMb(bytes: number): string {
@@ -92,6 +93,7 @@ export const VideoClipperPanel: React.FC<VideoClipperPanelProps> = ({
   onStartPreviewPlayback,
   onSaveClipToOfflineVault,
   onClipRangeChange,
+  onClose,
 }) => {
   const maxDur = Math.max(1, duration || 24);
   const [clipStart, setClipStart] = useState<number>(0);
@@ -577,7 +579,9 @@ export const VideoClipperPanel: React.FC<VideoClipperPanelProps> = ({
     <section
       id="velox-video-clipper"
       aria-label="Video Clipper and Shareable Clip Exports"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4"
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4 ${
+        onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
+      }`}
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -618,6 +622,16 @@ export const VideoClipperPanel: React.FC<VideoClipperPanelProps> = ({
             <Play className="w-3.5 h-3.5 text-[#00F0FF]" />
             Preview Trim
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Video Clipper"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 

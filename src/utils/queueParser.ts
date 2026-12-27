@@ -5,7 +5,13 @@ import {
   safeJsonParse,
   sanitizePlainText,
 } from './runtimeValidation';
-import { parseVideoLink } from './videoLinkParser';
+import {
+  detectKnownVideoSite,
+  extractTelegramPostInfo,
+  extractTikTokUrlInfo,
+  extractTwitterTweetInfo,
+  parseVideoLink,
+} from './videoLinkParser';
 
 export interface ParsedBatchResult {
   items: QueueItem[];
@@ -58,6 +64,39 @@ function classifySource(rawUrl: string): {
         hostname,
         sourceKind: 'Direct',
         fallbackTitle: lastSeg ? sanitizePlainText(decodeURIComponent(lastSeg), 120) : parsed.label,
+      };
+    }
+    if (extractTwitterTweetInfo(u)) {
+      return {
+        cleanUrl: parsed.originalUrl,
+        hostname,
+        sourceKind: 'X',
+        fallbackTitle: parsed.label,
+      };
+    }
+    if (extractTelegramPostInfo(u)) {
+      return {
+        cleanUrl: parsed.originalUrl,
+        hostname,
+        sourceKind: 'Telegram',
+        fallbackTitle: parsed.label,
+      };
+    }
+    if (extractTikTokUrlInfo(u)) {
+      return {
+        cleanUrl: parsed.originalUrl,
+        hostname,
+        sourceKind: 'TikTok',
+        fallbackTitle: parsed.label,
+      };
+    }
+    const knownSite = detectKnownVideoSite(u);
+    if (knownSite) {
+      return {
+        cleanUrl: parsed.originalUrl,
+        hostname,
+        sourceKind: knownSite.badge,
+        fallbackTitle: parsed.label,
       };
     }
     return {

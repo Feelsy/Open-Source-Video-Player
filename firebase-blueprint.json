@@ -306,6 +306,99 @@
         "afterSnapshot",
         "createdAt"
       ]
+    },
+    "LinkShareRequest": {
+      "title": "LinkShareRequest",
+      "description": "Direct user-to-user link or link-file share request requiring recipient acceptance or decline.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the sender."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the sender."
+        },
+        "recipientEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Normalized lowercase email address of the intended recipient."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Title or label for the shared link or file."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Shared HTTP or HTTPS video/page URL."
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["link", "file-bundle"],
+          "description": "Whether the sender shared a direct link or extracted from a link file."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional original link filename (e.g. clip.url or video.veloxshare.json)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 320,
+          "description": "Optional message from the sender."
+        },
+        "playbackSpeed": {
+          "type": "number",
+          "description": "Suggested playback speed between 0.25 and 20."
+        },
+        "resumeSec": {
+          "type": "number",
+          "description": "Suggested starting timestamp in seconds (0 to 86400)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Approval state controlled solely by the recipient."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last status update timestamp."
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "recipientEmail",
+        "title",
+        "url",
+        "sourceKind",
+        "fileName",
+        "note",
+        "playbackSpeed",
+        "resumeSec",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -336,6 +429,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogEntry" },
       "description": "Append-only chronological audit trail for all administrative mutations."
+    },
+    "/linkShares/{shareId}": {
+      "schema": { "$ref": "#/entities/LinkShareRequest" },
+      "description": "User-to-user link and link-file share requests readable only by sender and intended recipient."
     }
   }
 }

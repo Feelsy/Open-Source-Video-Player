@@ -1,9 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Ban,
   BookmarkPlus,
+  CheckCircle2,
   ClipboardPaste,
   Download,
   Eye,
@@ -19,6 +21,7 @@ import {
   SkipForward,
   Trash2,
   X,
+  XCircle,
   Youtube,
 } from 'lucide-react';
 import { BookmarkCollection, LinkPreviewData, QueueItem } from '../types';
@@ -29,6 +32,7 @@ import {
   parseBookmarkOrLinkBatch,
 } from '../utils/queueParser';
 import { parseVideoLink } from '../utils/videoLinkParser';
+import { evaluateLinkCompatibilityLocal } from '../utils/fileCompatibility';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
 
@@ -57,6 +61,7 @@ interface LinkQueueSpotProps {
   onSaveCollection: (name: string, items: QueueItem[]) => void;
   onLoadCollection: (collection: BookmarkCollection, mode: 'replace' | 'append') => void;
   onDeleteCollection: (id: string) => void;
+  onClose?: () => void;
 }
 
 export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
@@ -84,6 +89,7 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
   onSaveCollection,
   onLoadCollection,
   onDeleteCollection,
+  onClose,
 }) => {
   const [viewSection, setViewSection] = useState<'queue' | 'collections'>('queue');
   const [composerOpen, setComposerOpen] = useState<boolean>(queue.length === 0);
@@ -100,6 +106,26 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
   const bookmarkFileRef = useRef<HTMLInputElement | null>(null);
 
   const previewParsed = useMemo(() => parseBookmarkOrLinkBatch(batchText), [batchText]);
+
+  const batchCompatibility = useMemo(() => {
+    const ready: QueueItem[] = [];
+    const warnings: Array<{ item: QueueItem; label: string }> = [];
+    const incompatible: Array<{ item: QueueItem; label: string }> = [];
+
+    for (const item of previewParsed.items) {
+      const report = evaluateLinkCompatibilityLocal(item.url);
+      if (report.status === 'incompatible') {
+        incompatible.push({ item, label: report.label });
+      } else if (report.status === 'warning') {
+        ready.push(item);
+        warnings.push({ item, label: report.label });
+      } else {
+        ready.push(item);
+      }
+    }
+
+    return { ready, warnings, incompatible };
+  }, [previewParsed.items]);
 
   const queueEntries = useMemo(() => {
     return queue.map((item, idx) => {
@@ -197,15 +223,37 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
       return;
     }
 
-    onInsertLinks(parsed.items, queue.length === 0);
+    const compatibleItems: QueueItem[] = [];
+    let skippedCount = 0;
+    for (const item of parsed.items) {
+      const report = evaluateLinkCompatibilityLocal(item.url);
+      if (report.status === 'incompatible') {
+        skippedCount += 1;
+      } else {
+        compatibleItems.push(item);
+      }
+    }
+
+    if (compatibleItems.length === 0) {
+      setErrorMsg(
+        'All pasted links point to unsupported file types or invalid URLs. Paste video, audio, or supported site links.'
+      );
+      return;
+    }
+
+    onInsertLinks(compatibleItems, queue.length === 0);
     const desiredName = groupName.trim() || parsed.detectedGroupName || '';
+    const skippedSuffix =
+      skippedCount > 0
+        ? ` (skipped ${skippedCount} unsupported ${skippedCount === 1 ? 'link' : 'links'})`
+        : '';
     if (desiredName) {
-      onSaveCollection(desiredName, parsed.items);
+      onSaveCollection(desiredName, compatibleItems);
       showTempNotice(
-        `Added ${parsed.items.length} links to queue and saved group "${desiredName}".`
+        `Added ${compatibleItems.length} links to queue and saved group "${desiredName}"${skippedSuffix}.`
       );
     } else {
-      showTempNotice(`Added ${parsed.items.length} links to queue.`);
+      showTempNotice(`Added ${compatibleItems.length} links to queue${skippedSuffix}.`);
     }
 
     setBatchText('');
@@ -280,7 +328,9 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
   return (
     <section
       aria-label="Link Queue and Bookmark Collections"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] ${
+        onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
+      }`}
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -315,6 +365,16 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
             <BookmarkPlus className="w-4 h-4" />
             {composerOpen ? 'Hide Importer' : 'Insert Links'}
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Queue & Bookmark Groups"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white hover:border-[#00F0FF]/50 transition shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -428,6 +488,38 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
             }
             className="w-full rounded-lg bg-[#0D111C] border border-[#23304C] p-3 text-xs sm:text-sm text-[#E6F1FF] placeholder:text-[#5B6B88] font-mono focus:outline-none focus:border-[#00F0FF]"
           />
+
+          {previewParsed.items.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-[11px] ${
+                batchCompatibility.ready.length === 0
+                  ? 'bg-[#2A1019]/70 border-[#FF2A6D]/45 text-[#FFD6E2]'
+                  : batchCompatibility.incompatible.length > 0 ||
+                      batchCompatibility.warnings.length > 0
+                    ? 'bg-[#261D0C]/75 border-[#F59E0B]/40 text-[#FDE68A]'
+                    : 'bg-[#081A22]/80 border-[#00F0FF]/35 text-[#CCF9FF]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1 font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+                {batchCompatibility.ready.length} compatible
+              </span>
+              {batchCompatibility.warnings.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-[#FBBF24]">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  {batchCompatibility.warnings.length} limited format
+                </span>
+              )}
+              {batchCompatibility.incompatible.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-[#FF6B9A]">
+                  <XCircle className="w-3.5 h-3.5" />
+                  {batchCompatibility.incompatible.length} unsupported (will be skipped)
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2">
             <input

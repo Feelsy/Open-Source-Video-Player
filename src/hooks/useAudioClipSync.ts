@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { validateExternalMediaUrl } from '../utils/overlayUrl';
 
 export type AudioClipMixMode = 'replace' | 'layer';
 
 export interface LocalAudioClipState {
   objectUrl: string | null;
+  sourceKind?: 'upload' | 'url';
   fileName: string;
   mimeType: string;
   sizeBytes: number;
@@ -129,13 +131,14 @@ export function useAudioClipSync({
         return;
       }
 
-      if (clipUrlRef.current) {
+      if (clipUrlRef.current && clipUrlRef.current.startsWith('blob:')) {
         URL.revokeObjectURL(clipUrlRef.current);
       }
       const nextUrl = URL.createObjectURL(file);
       clipUrlRef.current = nextUrl;
 
       const el = ensureClipElement();
+      el.crossOrigin = 'anonymous';
       el.src = nextUrl;
       el.load();
       ensureAnalyser(el);
@@ -143,6 +146,7 @@ export function useAudioClipSync({
       setClip((prev) => ({
         ...prev,
         objectUrl: nextUrl,
+        sourceKind: 'upload',
         fileName: file.name,
         mimeType: file.type || 'audio/mpeg',
         sizeBytes: file.size,
@@ -153,6 +157,40 @@ export function useAudioClipSync({
     [ensureAnalyser, ensureClipElement]
   );
 
+  const loadAudioUrl = useCallback(
+    (rawUrl: string): { ok: boolean; error?: string } => {
+      const checked = validateExternalMediaUrl(rawUrl);
+      if (!checked.ok) {
+        setClip((prev) => ({ ...prev, error: checked.error }));
+        return { ok: false, error: checked.error };
+      }
+
+      if (clipUrlRef.current && clipUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(clipUrlRef.current);
+      }
+      clipUrlRef.current = null;
+
+      const el = ensureClipElement();
+      // Remove crossOrigin so remote links without CORS headers can still play audio cleanly
+      el.removeAttribute('crossorigin');
+      el.src = checked.url;
+      el.load();
+
+      setClip((prev) => ({
+        ...prev,
+        objectUrl: checked.url,
+        sourceKind: 'url',
+        fileName: checked.fileName,
+        mimeType: 'audio/*',
+        sizeBytes: 0,
+        durationSec: 0,
+        error: '',
+      }));
+      return { ok: true };
+    },
+    [ensureClipElement]
+  );
+
   const clearAudioClip = useCallback(() => {
     const el = clipAudioRef.current;
     if (el) {
@@ -160,7 +198,7 @@ export function useAudioClipSync({
       el.removeAttribute('src');
       el.load();
     }
-    if (clipUrlRef.current) {
+    if (clipUrlRef.current && clipUrlRef.current.startsWith('blob:')) {
       URL.revokeObjectURL(clipUrlRef.current);
       clipUrlRef.current = null;
     }
@@ -263,7 +301,7 @@ export function useAudioClipSync({
         clipAudioRef.current.load();
         clipAudioRef.current = null;
       }
-      if (clipUrlRef.current) {
+      if (clipUrlRef.current && clipUrlRef.current.startsWith('blob:')) {
         URL.revokeObjectURL(clipUrlRef.current);
         clipUrlRef.current = null;
       }
@@ -282,6 +320,7 @@ export function useAudioClipSync({
     isReplacingVideoAudio: hasClip && clip.mode === 'replace',
     analyserRef,
     loadAudioFile,
+    loadAudioUrl,
     clearAudioClip,
     setClipMode,
     setClipVolume,

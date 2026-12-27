@@ -1,5 +1,11 @@
 import { LinkPreviewData } from '../types';
-import { parseVideoLink } from './videoLinkParser';
+import {
+  detectKnownVideoSite,
+  extractTelegramPostInfo,
+  extractTikTokUrlInfo,
+  extractTwitterTweetInfo,
+  parseVideoLink,
+} from './videoLinkParser';
 
 const previewCache = new Map<string, LinkPreviewData>();
 const inflightRequests = new Map<string, Promise<LinkPreviewData | null>>();
@@ -43,10 +49,24 @@ export function getInstantFallbackPreview(rawUrl: string): LinkPreviewData | nul
     };
   }
 
+  let channelLabel = hostname;
+  try {
+    const u = new URL(parsed.originalUrl);
+    if (extractTwitterTweetInfo(u)) channelLabel = 'X (Twitter)';
+    else if (extractTelegramPostInfo(u)) channelLabel = 'Telegram';
+    else if (extractTikTokUrlInfo(u)) channelLabel = 'TikTok';
+    else {
+      const known = detectKnownVideoSite(u);
+      if (known) channelLabel = known.label;
+    }
+  } catch {
+    channelLabel = hostname;
+  }
+
   return {
     url: parsed.originalUrl,
     title: parsed.label,
-    channel: hostname,
+    channel: channelLabel,
     durationSec: null,
     durationLabel: '',
     thumbnailUrl: '',

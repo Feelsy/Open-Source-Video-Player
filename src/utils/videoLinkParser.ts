@@ -106,6 +106,180 @@ export function extractTwitchChannel(url: URL): string | null {
   return /^[a-z0-9_]{3,25}$/.test(candidate) ? candidate : null;
 }
 
+const TWITTER_HOSTS = new Set([
+  'twitter.com',
+  'mobile.twitter.com',
+  'x.com',
+  'mobile.x.com',
+  'fxtwitter.com',
+  'fixupx.com',
+  'vxtwitter.com',
+  'fixvx.com',
+  'twittpr.com',
+]);
+
+export function extractTwitterTweetInfo(
+  url: URL
+): { tweetId: string; username?: string } | null {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (!TWITTER_HOSTS.has(host)) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  const statusIdx = parts.findIndex((p) => p.toLowerCase() === 'status' || p.toLowerCase() === 'statuses');
+  if (statusIdx === -1 || statusIdx + 1 >= parts.length) return null;
+  const tweetId = parts[statusIdx + 1];
+  if (!/^\d{5,25}$/.test(tweetId)) return null;
+  const username =
+    statusIdx > 0 && parts[statusIdx - 1].toLowerCase() !== 'i' && /^[A-Za-z0-9_]{1,32}$/.test(parts[statusIdx - 1])
+      ? parts[statusIdx - 1]
+      : undefined;
+  return { tweetId, username };
+}
+
+const TELEGRAM_HOSTS = new Set(['t.me', 'telegram.me', 'telegram.dog']);
+const TELEGRAM_RESERVED_CHANNELS = new Set([
+  'addemoji',
+  'addlist',
+  'addstickers',
+  'addtheme',
+  'bg',
+  'boost',
+  'c',
+  'contact',
+  'giftcode',
+  'iv',
+  'joinchat',
+  'login',
+  'proxy',
+  'setlanguage',
+  'share',
+  'socks',
+]);
+
+export function extractTelegramPostInfo(
+  url: URL
+): { channel: string; postId: string; postPath: string } | null {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (!TELEGRAM_HOSTS.has(host)) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  const offset = parts[0]?.toLowerCase() === 's' ? 1 : 0;
+  if (parts.length < offset + 2) return null;
+  const channel = parts[offset];
+  if (!/^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(channel)) return null;
+  if (TELEGRAM_RESERVED_CHANNELS.has(channel.toLowerCase())) return null;
+
+  // Support t.me/<channel>/<postId> and forum topic t.me/<channel>/<topicId>/<postId>
+  const third = parts[offset + 2];
+  const second = parts[offset + 1];
+  if (third && /^\d{1,12}$/.test(second) && /^\d{1,12}$/.test(third)) {
+    return { channel, postId: third, postPath: `${channel}/${second}/${third}` };
+  }
+  if (/^\d{1,12}$/.test(second)) {
+    return { channel, postId: second, postPath: `${channel}/${second}` };
+  }
+  return null;
+}
+
+const TIKTOK_HOSTS = new Set([
+  'tiktok.com',
+  'm.tiktok.com',
+  'vm.tiktok.com',
+  'vt.tiktok.com',
+]);
+
+export function extractTikTokUrlInfo(
+  url: URL
+): { videoId?: string; username?: string; isShortLink: boolean } | null {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (!TIKTOK_HOSTS.has(host)) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+    return parts.length >= 1 ? { isShortLink: true } : null;
+  }
+  if (parts[0] === 't' && parts[1]) {
+    return { isShortLink: true };
+  }
+  const vidMatch = url.pathname.match(/\/@([A-Za-z0-9_.-]{1,40})\/video\/(\d{6,25})/);
+  if (vidMatch) {
+    return { username: vidMatch[1], videoId: vidMatch[2], isShortLink: false };
+  }
+  const embedMatch = url.pathname.match(/\/(?:embed\/v2|player\/v1|v)\/(\d{6,25})/);
+  if (embedMatch) {
+    return { videoId: embedMatch[1], isShortLink: false };
+  }
+  return null;
+}
+
+export interface KnownVideoSiteInfo {
+  label: string;
+  badge:
+    | 'Twitch'
+    | 'Reddit'
+    | 'Bluesky'
+    | 'Dailymotion'
+    | 'Streamable'
+    | 'Instagram'
+    | 'Facebook'
+    | 'Archive'
+    | 'Kick'
+    | 'Bilibili'
+    | 'Rumble'
+    | 'Odysee'
+    | 'Loom'
+    | 'Imgur'
+    | 'Drive';
+}
+
+export function detectKnownVideoSite(url: URL): KnownVideoSiteInfo | null {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  const path = url.pathname;
+  if (host === 'clips.twitch.tv' || ((host === 'twitch.tv' || host === 'm.twitch.tv') && (/^\/videos\/\d+/.test(path) || /\/clip\//.test(path)))) {
+    return { label: 'Twitch', badge: 'Twitch' };
+  }
+  if (host === 'reddit.com' || host === 'old.reddit.com' || host === 'new.reddit.com' || host === 'm.reddit.com' || host === 'redd.it' || host === 'v.redd.it') {
+    return { label: 'Reddit', badge: 'Reddit' };
+  }
+  if (host === 'bsky.app' && /^\/profile\/[^/]+\/post\/[^/]+/.test(path)) {
+    return { label: 'Bluesky', badge: 'Bluesky' };
+  }
+  if (host === 'dailymotion.com' || host === 'dai.ly' || host === 'geo.dailymotion.com') {
+    return { label: 'Dailymotion', badge: 'Dailymotion' };
+  }
+  if (host === 'streamable.com') {
+    return { label: 'Streamable', badge: 'Streamable' };
+  }
+  if (host === 'instagram.com' || host === 'instagr.am' || host === 'ddinstagram.com' || host === 'threads.net' || host === 'threads.com') {
+    return { label: host.includes('threads') ? 'Threads' : 'Instagram', badge: 'Instagram' };
+  }
+  if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch') {
+    return { label: 'Facebook', badge: 'Facebook' };
+  }
+  if (host === 'archive.org' && /^\/(?:details|embed|download)\//.test(path)) {
+    return { label: 'Internet Archive', badge: 'Archive' };
+  }
+  if (host === 'kick.com' || host === 'player.kick.com') {
+    return { label: 'Kick', badge: 'Kick' };
+  }
+  if (host === 'bilibili.com' || host === 'm.bilibili.com' || host === 'player.bilibili.com' || host === 'b23.tv') {
+    return { label: 'Bilibili', badge: 'Bilibili' };
+  }
+  if (host === 'rumble.com') {
+    return { label: 'Rumble', badge: 'Rumble' };
+  }
+  if (host === 'odysee.com' || host === 'lbry.tv') {
+    return { label: 'Odysee', badge: 'Odysee' };
+  }
+  if (host === 'loom.com') {
+    return { label: 'Loom', badge: 'Loom' };
+  }
+  if (host === 'imgur.com' || host === 'i.imgur.com') {
+    return { label: 'Imgur', badge: 'Imgur' };
+  }
+  if (host === 'drive.google.com') {
+    return { label: 'Google Drive', badge: 'Drive' };
+  }
+  return null;
+}
+
 function safeDecodeRedirectCandidate(raw: string): string {
   let decoded = raw.trim();
   for (let i = 0; i < 2; i += 1) {
@@ -204,7 +378,7 @@ export function extractFirstUrlFromText(rawInput: string): string | null {
 
   // Known bare domain link without scheme (possibly with surrounding share text)
   const bareMatch = trimmed.match(
-    /\b(?:(?:www|m|music|player)\.)?(?:youtu\.be|youtube\.com|youtube-nocookie\.com|vimeo\.com|twitch\.tv|dropbox\.com|github\.com|raw\.githubusercontent\.com|dailymotion\.com|streamable\.com|archive\.org)\/[^\s<>"'`]+/i
+    /\b(?:(?:www|m|music|player|mobile|old|new|web|vm|vt|clips|i|v)\.)?(?:youtu\.be|youtube\.com|youtube-nocookie\.com|vimeo\.com|twitch\.tv|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|tiktok\.com|t\.me|telegram\.me|telegram\.dog|reddit\.com|redd\.it|bsky\.app|dailymotion\.com|dai\.ly|streamable\.com|instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|archive\.org|rumble\.com|bilibili\.com|b23\.tv|kick\.com|odysee\.com|lbry\.tv|loom\.com|imgur\.com|drive\.google\.com|dropbox\.com|github\.com|raw\.githubusercontent\.com)\/[^\s<>"'`]+/i
   );
   if (bareMatch) {
     const cleaned = stripTrailingPunct(bareMatch[0]);
@@ -260,7 +434,7 @@ export function parseVideoLink(
   if (!extractedCandidate) {
     return {
       error:
-        'No playable video link found in that text. Paste a full URL (YouTube, Vimeo, Twitch, .mp4, .m3u8, or video webpage).',
+        'No playable video link found in that text. Paste a link from YouTube, X, TikTok, Telegram, Reddit, Instagram, Bluesky, Dailymotion, Streamable, or any webpage with video.',
     };
   }
 
@@ -349,6 +523,50 @@ export function parseVideoLink(
       streamUrl: normalized,
       originalUrl: parsed.toString(),
       label: parsed.hostname,
+      strippedTrackerCount,
+    };
+  }
+
+  const twitterInfo = extractTwitterTweetInfo(parsed);
+  if (twitterInfo) {
+    return {
+      kind: 'needs-server-resolve',
+      originalUrl: parsed.toString(),
+      label: twitterInfo.username ? `X · @${twitterInfo.username}` : `X · ${twitterInfo.tweetId}`,
+      strippedTrackerCount,
+    };
+  }
+
+  const telegramInfo = extractTelegramPostInfo(parsed);
+  if (telegramInfo) {
+    return {
+      kind: 'needs-server-resolve',
+      originalUrl: parsed.toString(),
+      label: `Telegram · @${telegramInfo.channel}/${telegramInfo.postId}`,
+      strippedTrackerCount,
+    };
+  }
+
+  const tiktokInfo = extractTikTokUrlInfo(parsed);
+  if (tiktokInfo) {
+    return {
+      kind: 'needs-server-resolve',
+      originalUrl: parsed.toString(),
+      label: tiktokInfo.username
+        ? `TikTok · @${tiktokInfo.username}`
+        : tiktokInfo.videoId
+          ? `TikTok · ${tiktokInfo.videoId}`
+          : 'TikTok Video',
+      strippedTrackerCount,
+    };
+  }
+
+  const knownSite = detectKnownVideoSite(parsed);
+  if (knownSite) {
+    return {
+      kind: 'needs-server-resolve',
+      originalUrl: parsed.toString(),
+      label: `${knownSite.label} · ${parsed.hostname.replace(/^www\./, '')}`,
       strippedTrackerCount,
     };
   }
