@@ -223,6 +223,7 @@ export interface KnownVideoSiteInfo {
     | 'Kick'
     | 'Bilibili'
     | 'Rumble'
+    | 'BitChute'
     | 'Odysee'
     | 'Loom'
     | 'Imgur'
@@ -264,6 +265,9 @@ export function detectKnownVideoSite(url: URL): KnownVideoSiteInfo | null {
   }
   if (host === 'rumble.com') {
     return { label: 'Rumble', badge: 'Rumble' };
+  }
+  if (host === 'bitchute.com' || host === 'old.bitchute.com' || host === 'm.bitchute.com') {
+    return { label: 'BitChute', badge: 'BitChute' };
   }
   if (host === 'odysee.com' || host === 'lbry.tv') {
     return { label: 'Odysee', badge: 'Odysee' };
@@ -378,7 +382,7 @@ export function extractFirstUrlFromText(rawInput: string): string | null {
 
   // Known bare domain link without scheme (possibly with surrounding share text)
   const bareMatch = trimmed.match(
-    /\b(?:(?:www|m|music|player|mobile|old|new|web|vm|vt|clips|i|v)\.)?(?:youtu\.be|youtube\.com|youtube-nocookie\.com|vimeo\.com|twitch\.tv|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|tiktok\.com|t\.me|telegram\.me|telegram\.dog|reddit\.com|redd\.it|bsky\.app|dailymotion\.com|dai\.ly|streamable\.com|instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|archive\.org|rumble\.com|bilibili\.com|b23\.tv|kick\.com|odysee\.com|lbry\.tv|loom\.com|imgur\.com|drive\.google\.com|dropbox\.com|github\.com|raw\.githubusercontent\.com)\/[^\s<>"'`]+/i
+    /\b(?:(?:www|m|music|player|mobile|old|new|web|vm|vt|clips|i|v)\.)?(?:youtu\.be|youtube\.com|youtube-nocookie\.com|vimeo\.com|twitch\.tv|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|tiktok\.com|t\.me|telegram\.me|telegram\.dog|reddit\.com|redd\.it|bsky\.app|dailymotion\.com|dai\.ly|streamable\.com|instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|archive\.org|rumble\.com|bitchute\.com|bilibili\.com|b23\.tv|kick\.com|odysee\.com|lbry\.tv|loom\.com|imgur\.com|drive\.google\.com|dropbox\.com|github\.com|raw\.githubusercontent\.com)\/[^\s<>"'`]+/i
   );
   if (bareMatch) {
     const cleaned = stripTrailingPunct(bareMatch[0]);
@@ -434,7 +438,7 @@ export function parseVideoLink(
   if (!extractedCandidate) {
     return {
       error:
-        'No playable video link found in that text. Paste a link from YouTube, X, TikTok, Telegram, Reddit, Instagram, Bluesky, Dailymotion, Streamable, or any webpage with video.',
+        'No playable video link found in that text. Paste a link from YouTube, Odysee, Rumble, BitChute, Vimeo, X, TikTok, Telegram, Reddit, or any webpage with video.',
     };
   }
 

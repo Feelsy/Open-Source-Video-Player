@@ -56,6 +56,21 @@ const THROTTLE_OPTIONS: Array<{ id: BackgroundTabThrottleMode; label: string; de
   },
 ];
 
+const TogglePill: React.FC<{ checked: boolean }> = ({ checked }) => (
+  <span
+    aria-hidden="true"
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+      checked ? 'bg-[#00F0FF] border-[#00F0FF]' : 'bg-[#070910] border-[#293858]'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 rounded-full transition-transform ${
+        checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+      }`}
+    />
+  </span>
+);
+
 export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSettingsSectionProps> = ({
   settings,
   onUpdateSettings,
@@ -79,15 +94,15 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
   };
 
   return (
-    <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-6">
+    <div className="p-5 sm:p-6 space-y-6">
       {/* Background Tab Throttling */}
       <div className="space-y-3">
         <div className="flex items-start gap-2.5">
           <MonitorDown className="w-4 h-4 text-[#00F0FF] mt-0.5 shrink-0" />
           <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF]">
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF]">
               Intelligent Background Tab Throttling
-            </h2>
+            </h3>
             <p className="text-xs text-[#8A9BB8] mt-0.5 leading-relaxed">
               Automatically save CPU, GPU, and battery when this window is minimized or in an
               unfocused browser tab.
@@ -141,16 +156,13 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
             type="button"
             role="switch"
             aria-checked={settings.ambilightEnabled}
+            aria-label="Toggle Ambilight Ambient Glow"
             onClick={() =>
               onUpdateSettings({ ...settings, ambilightEnabled: !settings.ambilightEnabled })
             }
-            className={`min-h-[40px] min-w-[70px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-              settings.ambilightEnabled
-                ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
+            className="min-h-[40px] inline-flex items-center px-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
           >
-            {settings.ambilightEnabled ? 'ON' : 'OFF'}
+            <TogglePill checked={settings.ambilightEnabled} />
           </button>
         </div>
 
@@ -294,19 +306,16 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
             type="button"
             role="switch"
             aria-checked={settings.lowLatencyLiveEnabled}
+            aria-label="Toggle Low-Latency Chunked Transfer"
             onClick={() =>
               onUpdateSettings({
                 ...settings,
                 lowLatencyLiveEnabled: !settings.lowLatencyLiveEnabled,
               })
             }
-            className={`min-h-[40px] min-w-[70px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-              settings.lowLatencyLiveEnabled
-                ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
+            className="min-h-[40px] inline-flex items-center px-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
           >
-            {settings.lowLatencyLiveEnabled ? 'ON' : 'OFF'}
+            <TogglePill checked={settings.lowLatencyLiveEnabled} />
           </button>
         </div>
 
@@ -354,19 +363,17 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
             type="button"
             role="switch"
             aria-checked={settings.dynamicThreadScalingEnabled}
+            aria-label="Toggle Dynamic Thread-Pool Scaling"
             onClick={() =>
               onUpdateSettings({
                 ...settings,
                 dynamicThreadScalingEnabled: !settings.dynamicThreadScalingEnabled,
               })
             }
-            className={`min-h-[40px] min-w-[70px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-              settings.dynamicThreadScalingEnabled
-                ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
+            className="min-h-[40px] inline-flex items-center gap-2 px-1 text-xs font-medium text-[#8A9BB8] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
           >
-            {settings.dynamicThreadScalingEnabled ? 'AUTO' : 'FIXED'}
+            <span>{settings.dynamicThreadScalingEnabled ? 'Auto' : 'Fixed'}</span>
+            <TogglePill checked={settings.dynamicThreadScalingEnabled} />
           </button>
         </div>
 
@@ -395,6 +402,6 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
           </p>
         )}
       </div>
-    </section>
+    </div>
   );
 };

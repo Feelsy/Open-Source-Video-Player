@@ -197,7 +197,7 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
     <section
       aria-label="Video description and details"
       className={`mt-3 rounded-xl bg-[#070910] border transition-colors overflow-hidden ${
-        expanded ? 'border-[#00F0FF]/45 shadow-[0_0_24px_rgba(0,240,255,0.06)]' : 'border-[#23304C]'
+        expanded ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
       }`}
     >
       {/* Top Studio Header Rail: Channel identity + actions */}
@@ -248,7 +248,7 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
                 <span className="text-[11px] text-[#8A9BB8]">· {details.category}</span>
               )}
               {details?.isLive && (
-                <span className="text-[11px] font-bold uppercase tracking-wide text-[#FF2A6D]">
+                <span className="text-xs font-semibold text-[#FF2A6D]">
                   · Live
                 </span>
               )}
@@ -424,7 +424,7 @@ export const VideoDetailsPanel: React.FC<VideoDetailsPanelProps> = ({
         {/* Quick Chapter Jump Strip inside expanded description */}
         {expanded && previewChapters.length > 1 && (
           <div className="pt-2 border-t border-[#23304C] space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A9BB8] inline-flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-[#8A9BB8] inline-flex items-center gap-1.5">
               <ListVideo className="w-3.5 h-3.5 text-[#00F0FF]" />
               Moments in This Video
             </p>

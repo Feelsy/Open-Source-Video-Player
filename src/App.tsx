@@ -49,7 +49,7 @@ import {
   OfflineQueueSchema,
   SiteRulesArraySchema,
   SpeedPresetsArraySchema,
-  WatchHistoryArraySchema,
+  WatchHistoryEntrySchema,
 } from './utils/runtimeValidation';
 import {
   applyVeloxTheme,
@@ -223,16 +223,6 @@ const DEFAULT_CONFIG: InjectorConfig = {
   appLaunchSpeeds: DEFAULT_APP_PROFILES,
 };
 
-function loadStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 export default function App() {
   const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
@@ -294,9 +284,29 @@ export default function App() {
     };
   });
 
-  const [appHistory, setAppHistory] = useState<WatchHistoryEntry[]>(() =>
-    loadValidatedStorage(APP_WATCH_HISTORY_STORAGE_KEY, WatchHistoryArraySchema, [])
-  );
+  const [appHistory, setAppHistory] = useState<WatchHistoryEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(APP_WATCH_HISTORY_STORAGE_KEY);
+      if (!raw || raw.length > 4_000_000) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      const valid: WatchHistoryEntry[] = [];
+      for (const item of parsed.slice(0, 120)) {
+        const res = WatchHistoryEntrySchema.safeParse(item);
+        if (res.success) {
+          valid.push(res.data);
+        } else if (item && typeof item === 'object') {
+          // Salvage entry if only thumbnailUrl failed validation
+          const { thumbnailUrl: _drop, ...withoutThumb } = item as Record<string, unknown>;
+          const retry = WatchHistoryEntrySchema.safeParse(withoutThumb);
+          if (retry.success) valid.push(retry.data);
+        }
+      }
+      return valid;
+    } catch {
+      return [];
+    }
+  });
   const [recordAppHistory, setRecordAppHistory] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(APP_WATCH_HISTORY_RECORDING_KEY);
@@ -1223,7 +1233,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`min-h-[44px] px-1.5 font-display text-xs font-semibold uppercase tracking-[0.09em] transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  className={`min-h-[44px] px-2 font-display text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     isActive
                       ? 'vx-nav-active text-[#00F0FF] border-[#00F0FF]'
                       : 'text-[#8A9BB8] border-transparent hover:text-[#E6F1FF]'
@@ -1385,6 +1395,31 @@ export default function App() {
                 onClearHistory={() => {
                   setAppHistory([]);
                   setActiveHistoryId(null);
+                }}
+                onUpdateEntryThumbnail={(id, thumbnailUrl, durationSec) => {
+                  setAppHistory((prev) => {
+                    let changed = false;
+                    const next = prev.map((item) => {
+                      if (item.id !== id) return item;
+                      const nextThumb = item.thumbnailUrl || thumbnailUrl;
+                      const nextDur =
+                        item.durationSec > 0
+                          ? item.durationSec
+                          : durationSec && durationSec > 0
+                            ? durationSec
+                            : item.durationSec;
+                      if (nextThumb === item.thumbnailUrl && nextDur === item.durationSec) {
+                        return item;
+                      }
+                      changed = true;
+                      return {
+                        ...item,
+                        thumbnailUrl: nextThumb,
+                        durationSec: nextDur,
+                      };
+                    });
+                    return changed ? next : prev;
+                  });
                 }}
               />
             </Suspense>
@@ -1620,10 +1655,10 @@ export default function App() {
             role="dialog"
             aria-label="More navigation views"
             onClick={(e) => e.stopPropagation()}
-            className="vx-sheet-enter vx-chamfer-sm w-full bg-[#0A0E17] border-t border-[#00F0FF]/35 px-4 pt-4 pb-6 pb-safe space-y-3 shadow-[0_-18px_48px_rgba(0,0,0,0.65)]"
+            className="vx-sheet-enter rounded-t-2xl w-full bg-[#0A0E17] border-t border-[#23304C] px-4 pt-4 pb-6 pb-safe space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xs font-bold uppercase tracking-[0.12em] text-[#00F0FF]">
+              <h2 className="font-display text-sm font-bold text-[#E6F1FF]">
                 More Tools
               </h2>
               <button
@@ -1646,10 +1681,10 @@ export default function App() {
                       setActiveTab(item.id);
                       setMobileMoreOpen(false);
                     }}
-                    className={`vx-chamfer-sm min-h-[52px] px-3.5 flex items-center gap-3 border text-left transition ${
+                    className={`rounded-xl min-h-[52px] px-3.5 flex items-center gap-3 border text-left transition-colors ${
                       isActive
-                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                        : 'bg-[#111624] border-[#22304C] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                        ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
+                        : 'bg-[#111624] border-[#22304C] text-[#E6F1FF] hover:border-[#00F0FF]/45'
                     }`}
                   >
                     <span className="shrink-0">{item.icon}</span>

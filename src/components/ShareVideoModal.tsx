@@ -865,7 +865,7 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
             {/* Pending Requests awaiting user acceptance */}
             {totalPendingCount > 0 && (
               <div className="space-y-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#00F0FF]">
+                <p className="text-xs font-semibold text-[#00F0FF]">
                   Pending Approval ({totalPendingCount})
                 </p>
                 <div className="space-y-2 max-h-60 overflow-y-auto">
@@ -1033,7 +1033,7 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
             {/* Sent by You */}
             {authUser && cloudSentShares.length > 0 && (
               <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A9BB8]">
+                <p className="text-xs font-semibold text-[#8A9BB8]">
                   Sent by You ({cloudSentShares.length})
                 </p>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto">
@@ -1100,7 +1100,7 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
               ) : (
                 savedInbox.length > 0 && (
                   <>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A9BB8]">
+                    <p className="text-xs font-semibold text-[#8A9BB8]">
                       Accepted &amp; Saved ({savedInbox.length})
                     </p>
                     {savedInbox.map((item) => {

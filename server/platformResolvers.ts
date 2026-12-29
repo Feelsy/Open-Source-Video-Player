@@ -35,7 +35,8 @@ export interface ResolverDeps {
   safePublicFetch: (
     initialUrl: string,
     opts: {
-      method?: 'GET' | 'HEAD';
+      method?: 'GET' | 'HEAD' | 'POST';
+      body?: string;
       timeoutMs: number;
       maxRedirects?: number;
       headers?: Record<string, string>;
@@ -66,6 +67,8 @@ export const ALLOWED_EMBED_ORIGINS = new Set<string>([
   'https://streamable.com',
   'https://player.bilibili.com',
   'https://rumble.com',
+  'https://www.bitchute.com',
+  'https://bitchute.com',
   'https://odysee.com',
   'https://archive.org',
   'https://www.instagram.com',
@@ -111,6 +114,9 @@ export function getExtraPlatformStreamHeaders(hostname: string): Record<string, 
   }
   if (matches(['rumble.com', 'rmbl.ws'])) {
     return { Referer: 'https://rumble.com/' };
+  }
+  if (matches(['bitchute.com', 'bitchute.net', 'bitchute.org'])) {
+    return { Referer: 'https://www.bitchute.com/', Origin: 'https://www.bitchute.com' };
   }
   if (matches(['bsky.app', 'bsky.social'])) {
     return { Referer: 'https://bsky.app/' };
@@ -1265,66 +1271,222 @@ async function resolveImgurVideo(
   return null;
 }
 
+async function resolveBitchuteVideo(
+  url: URL,
+  deps: ResolverDeps
+): Promise<UniversalResolvedMedia | null> {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (host !== 'bitchute.com' && host !== 'old.bitchute.com' && host !== 'm.bitchute.com') {
+    return null;
+  }
+
+  const idMatch = url.pathname.match(/^\/(?:video|embed)\/([A-Za-z0-9_-]{6,32})(?:\/|$)/i);
+  if (!idMatch) return null;
+  const videoId = idMatch[1];
+  const canonicalUrl = `https://www.bitchute.com/video/${encodeURIComponent(videoId)}/`;
+  const embedUrl = `https://www.bitchute.com/embed/${encodeURIComponent(videoId)}/`;
+
+  let title = `BitChute · ${videoId}`;
+  let author = 'BitChute';
+  let thumb: string | undefined;
+  let durationSec: number | null = null;
+  let description: string | undefined;
+  let directStreamUrl: string | undefined;
+
+  // 1. Try BitChute public API for video details + direct media_url
+  try {
+    const [detailRes, mediaRes] = await Promise.allSettled([
+      deps.safePublicFetch('https://api.bitchute.com/api/beta/video', {
+        method: 'POST',
+        body: JSON.stringify({ video_id: videoId }),
+        timeoutMs: 5500,
+        maxRedirects: 2,
+        headers: {
+          'User-Agent': deps.browserUserAgent,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: 'https://www.bitchute.com',
+          Referer: canonicalUrl,
+        },
+      }),
+      deps.safePublicFetch('https://api.bitchute.com/api/beta/video/media', {
+        method: 'POST',
+        body: JSON.stringify({ video_id: videoId }),
+        timeoutMs: 5500,
+        maxRedirects: 2,
+        headers: {
+          'User-Agent': deps.browserUserAgent,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: 'https://www.bitchute.com',
+          Referer: canonicalUrl,
+        },
+      }),
+    ]);
+
+    if (detailRes.status === 'fulfilled' && detailRes.value.response.ok) {
+      const detail = deps.stripDangerousKeys(
+        JSON.parse(await deps.readResponseTextWithLimit(detailRes.value.response, 200_000))
+      ) as {
+        video_name?: string;
+        description?: string;
+        thumbnail_url?: string;
+        duration?: string | number;
+        channel?: { channel_name?: string };
+      };
+      if (detail.video_name) title = deps.decodeHtmlEntitiesPlain(detail.video_name).slice(0, 120);
+      if (detail.description) description = deps.decodeHtmlEntitiesPlain(detail.description).slice(0, 300);
+      if (detail.channel?.channel_name) author = deps.decodeHtmlEntitiesPlain(detail.channel.channel_name).slice(0, 80);
+      if (detail.thumbnail_url) {
+        thumb = deps.resolveCandidateUrl(detail.thumbnail_url, canonicalUrl) || undefined;
+      }
+      if (typeof detail.duration === 'number' && detail.duration > 0) {
+        durationSec = Math.round(detail.duration);
+      } else if (typeof detail.duration === 'string') {
+        durationSec = deps.parseDurationLabelToSec(detail.duration);
+      }
+    } else if (detailRes.status === 'fulfilled') {
+      await detailRes.value.response.body?.cancel().catch(() => {});
+    }
+
+    if (mediaRes.status === 'fulfilled' && mediaRes.value.response.ok) {
+      const media = deps.stripDangerousKeys(
+        JSON.parse(await deps.readResponseTextWithLimit(mediaRes.value.response, 100_000))
+      ) as { media_url?: string; media_type?: string };
+      if (typeof media.media_url === 'string' && media.media_url.trim()) {
+        const candidate = deps.resolveCandidateUrl(media.media_url, canonicalUrl);
+        if (candidate) {
+          const safe = await deps.validatePublicHttpUrl(candidate);
+          directStreamUrl = safe.toString();
+        }
+      }
+    } else if (mediaRes.status === 'fulfilled') {
+      await mediaRes.value.response.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to HTML scraping + official embed fallback
+  }
+
+  // 2. Scrape watch/embed page HTML if direct stream or thumbnail is still missing
+  if (!directStreamUrl || !thumb || title === `BitChute · ${videoId}`) {
+    for (const pageUrl of [canonicalUrl, embedUrl]) {
+      try {
+        const { response } = await deps.safePublicFetch(pageUrl, {
+          timeoutMs: 6000,
+          maxRedirects: 3,
+          headers: {
+            'User-Agent': deps.browserUserAgent,
+            Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          },
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          continue;
+        }
+        const html = await deps.readResponseTextWithLimit(response, 600_000);
+        if (title === `BitChute · ${videoId}`) {
+          const tMatch =
+            html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
+          if (tMatch?.[1]) {
+            title = deps.decodeHtmlEntitiesPlain(tMatch[1]).replace(/\s*\|\s*BitChute\s*$/i, '').slice(0, 120) || title;
+          }
+        }
+        if (!thumb) {
+          const imgMatch =
+            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<video[^>]+poster=["']([^"']+)["']/i);
+          if (imgMatch?.[1]) {
+            thumb = deps.resolveCandidateUrl(unescapeJsonUrl(imgMatch[1]), pageUrl) || undefined;
+          }
+        }
+        if (!description) {
+          const descMatch = html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
+          if (descMatch?.[1]) {
+            description = deps.decodeHtmlEntitiesPlain(descMatch[1]).slice(0, 300);
+          }
+        }
+        if (!directStreamUrl) {
+          const srcMatch =
+            html.match(/<source[^>]+src=["'](https?:\/\/[^"']+\.(?:mp4|webm|m3u8)[^"']*)["']/i) ||
+            html.match(/["']media_url["']\s*:\s*["']((?:https?:\\?\/\\?\/)[^"']+\.(?:mp4|webm|m3u8)[^"']*)["']/i) ||
+            html.match(/https?:\/\/seed\d+\.bitchute\.com\/[^"'\s<>]+\.mp4[^"'\s<>]*/i) ||
+            html.match(/https?:\/\/[a-z0-9-]+\.bitchute\.com\/[^"'\s<>]+\.mp4[^"'\s<>]*/i);
+          const rawCandidate = srcMatch?.[1] || srcMatch?.[0];
+          if (rawCandidate) {
+            const candidate = deps.resolveCandidateUrl(unescapeJsonUrl(rawCandidate), pageUrl);
+            if (candidate) {
+              const safe = await deps.validatePublicHttpUrl(candidate);
+              directStreamUrl = safe.toString();
+            }
+          }
+        }
+        if (directStreamUrl && thumb) break;
+      } catch {
+        // Continue to next page probe
+      }
+    }
+  }
+
+  if (directStreamUrl) {
+    return {
+      provider: 'BitChute',
+      kind: directStreamUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'direct',
+      streamUrl: directStreamUrl,
+      originalUrl: canonicalUrl,
+      title,
+      description,
+      channelName: author,
+      thumbnailUrl: thumb,
+      durationSec,
+      proxyRecommended: false,
+      fallbackEmbed: {
+        kind: 'embed',
+        embedUrl,
+        provider: 'BitChute',
+        originalUrl: canonicalUrl,
+        title,
+      },
+    };
+  }
+
+  return {
+    provider: 'BitChute',
+    kind: 'embed',
+    embedUrl,
+    originalUrl: canonicalUrl,
+    title,
+    description,
+    channelName: author,
+    thumbnailUrl: thumb,
+    durationSec,
+  };
+}
+
+function buildOdyseeLbryUriFromUrl(url: URL): string | null {
+  let cleanPath = url.pathname;
+  if (cleanPath.startsWith('/$/embed/')) {
+    cleanPath = cleanPath.slice('/$/embed'.length);
+  }
+  const segments = cleanPath.split('/').filter(Boolean);
+  if (segments.length === 0 || segments[0] === '$') return null;
+  try {
+    const decoded = segments.map((s) => decodeURIComponent(s).replace(/:([A-Za-z0-9]+)$/, '#$1'));
+    const joined = decoded.join('/');
+    return joined ? `lbry://${joined}` : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveOdyseeVideo(
   url: URL,
   deps: ResolverDeps
 ): Promise<UniversalResolvedMedia | null> {
   const host = url.hostname.replace(/^www\./, '').toLowerCase();
   if (host !== 'odysee.com' && host !== 'lbry.tv') return null;
-
-  try {
-    const { response } = await deps.safePublicFetch(url.toString(), {
-      timeoutMs: 7000,
-      maxRedirects: 3,
-      headers: { 'User-Agent': deps.browserUserAgent, Accept: 'text/html,*/*;q=0.8' },
-    });
-    if (response.ok) {
-      const html = await deps.readResponseTextWithLimit(response, 600_000);
-      const vidMatch =
-        html.match(/<meta[^>]+property=["']og:video:secure_url["'][^>]+content=["']([^"']+)["']/i) ||
-        html.match(/<meta[^>]+property=["']og:video["'][^>]+content=["']([^"']+)["']/i) ||
-        html.match(/"contentUrl"\s*:\s*"((?:https?:\\?\/\\?\/)[^"]+)"/i);
-      const titleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-      const thumbMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-      const title = titleMatch?.[1] ? deps.decodeHtmlEntitiesPlain(titleMatch[1]).slice(0, 120) : 'Odysee Video';
-      const thumb = thumbMatch?.[1]
-        ? deps.resolveCandidateUrl(thumbMatch[1], url.toString()) || undefined
-        : undefined;
-      if (vidMatch?.[1]) {
-        const candidate = deps.resolveCandidateUrl(unescapeJsonUrl(vidMatch[1]), url.toString());
-        if (candidate) {
-          const safeStream = await deps.validatePublicHttpUrl(candidate);
-          if (/\.(mp4|webm|m3u8)(\?|$)/i.test(safeStream.pathname) || safeStream.hostname.includes('odycdn')) {
-            return {
-              provider: 'Odysee',
-              kind: safeStream.pathname.toLowerCase().includes('.m3u8') ? 'hls' : 'direct',
-              streamUrl: safeStream.toString(),
-              originalUrl: url.toString(),
-              title,
-              channelName: 'Odysee',
-              thumbnailUrl: thumb,
-              proxyRecommended: false,
-            };
-          }
-          if (isAllowedEmbedUrl(safeStream.toString())) {
-            return {
-              provider: 'Odysee',
-              kind: 'embed',
-              embedUrl: safeStream.toString(),
-              originalUrl: url.toString(),
-              title,
-              channelName: 'Odysee',
-              thumbnailUrl: thumb,
-            };
-          }
-        }
-      }
-    } else {
-      await response.body?.cancel().catch(() => {});
-    }
-  } catch {
-    // Fall back to embed
-  }
 
   const safePath = url.pathname.replace(/[\r\n\t]/g, '');
   const embedPath = safePath.startsWith('/$/embed')
@@ -1333,15 +1495,249 @@ async function resolveOdyseeVideo(
   const embedUrlObj = new URL(embedPath, 'https://odysee.com');
   embedUrlObj.search = '';
   embedUrlObj.hash = '';
-  const embedUrl = embedUrlObj.toString();
-  if (isAllowedEmbedUrl(embedUrl)) {
+  const fallbackEmbedUrl = embedUrlObj.toString();
+
+  let title = 'Odysee Video';
+  let channelName = 'Odysee';
+  let channelUrl: string | undefined;
+  let thumb: string | undefined;
+  let description: string | undefined;
+  let durationSec: number | null = null;
+  let directStreamUrl: string | undefined;
+
+  // 1. Try Odysee's public LBRY JSON-RPC backend (direct stream + canonical thumbnail/metadata)
+  const lbryUri = buildOdyseeLbryUriFromUrl(url);
+  if (lbryUri) {
+    try {
+      const { response } = await deps.safePublicFetch(
+        'https://api.na-backend.odysee.com/api/v1/proxy?m=resolve',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'resolve',
+            params: { urls: [lbryUri] },
+            id: 1,
+          }),
+          timeoutMs: 6500,
+          maxRedirects: 2,
+          headers: {
+            'User-Agent': deps.browserUserAgent,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Origin: 'https://odysee.com',
+            Referer: 'https://odysee.com/',
+          },
+        }
+      );
+      if (response.ok) {
+        const rpc = deps.stripDangerousKeys(
+          JSON.parse(await deps.readResponseTextWithLimit(response, 350_000))
+        ) as {
+          result?: Record<
+            string,
+            {
+              claim_id?: string;
+              name?: string;
+              canonical_url?: string;
+              signing_channel?: {
+                name?: string;
+                canonical_url?: string;
+                value?: { title?: string };
+              };
+              value?: {
+                title?: string;
+                description?: string;
+                thumbnail?: { url?: string };
+                video?: { duration?: number };
+                audio?: { duration?: number };
+              };
+            }
+          >;
+        };
+        const claim = rpc.result ? Object.values(rpc.result)[0] : undefined;
+        if (claim && !('error' in claim)) {
+          if (claim.value?.title) {
+            title = deps.decodeHtmlEntitiesPlain(claim.value.title).slice(0, 120);
+          }
+          if (claim.value?.description) {
+            description = deps.decodeHtmlEntitiesPlain(claim.value.description).slice(0, 300);
+          }
+          if (claim.value?.thumbnail?.url) {
+            thumb = deps.resolveCandidateUrl(claim.value.thumbnail.url, url.toString()) || undefined;
+          }
+          const chName = claim.signing_channel?.value?.title || claim.signing_channel?.name;
+          if (chName) channelName = deps.decodeHtmlEntitiesPlain(chName).slice(0, 80);
+          if (claim.signing_channel?.canonical_url) {
+            channelUrl = `https://odysee.com/${claim.signing_channel.canonical_url.replace(/^lbry:\/\//, '').replace(/#/g, ':')}`;
+          }
+          const rawDur = claim.value?.video?.duration || claim.value?.audio?.duration;
+          if (typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0) {
+            durationSec = Math.round(rawDur);
+          }
+          const getUri = claim.canonical_url || lbryUri;
+          try {
+            const { response: getRes } = await deps.safePublicFetch(
+              'https://api.na-backend.odysee.com/api/v1/proxy?m=get',
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  method: 'get',
+                  params: { uri: getUri, save_file: false },
+                  id: 2,
+                }),
+                timeoutMs: 6500,
+                maxRedirects: 2,
+                headers: {
+                  'User-Agent': deps.browserUserAgent,
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                  Origin: 'https://odysee.com',
+                  Referer: 'https://odysee.com/',
+                },
+              }
+            );
+            if (getRes.ok) {
+              const streamRpc = deps.stripDangerousKeys(
+                JSON.parse(await deps.readResponseTextWithLimit(getRes, 150_000))
+              ) as { result?: { streaming_url?: string } };
+              const rawStreaming = streamRpc.result?.streaming_url;
+              if (typeof rawStreaming === 'string' && rawStreaming.trim()) {
+                const candidate = deps.resolveCandidateUrl(rawStreaming, url.toString());
+                if (candidate) {
+                  const safe = await deps.validatePublicHttpUrl(candidate);
+                  directStreamUrl = safe.toString();
+                }
+              }
+            } else {
+              await getRes.body?.cancel().catch(() => {});
+            }
+          } catch {
+            // Fall through to HTML metadata / embed fallback
+          }
+        }
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Fall through to HTML scraping
+    }
+  }
+
+  // 2. HTML fallback for og:video, JSON-LD, and uploaded thumbnail
+  if (!directStreamUrl || !thumb || title === 'Odysee Video') {
+    try {
+      const { response } = await deps.safePublicFetch(url.toString(), {
+        timeoutMs: 7000,
+        maxRedirects: 3,
+        headers: { 'User-Agent': deps.browserUserAgent, Accept: 'text/html,*/*;q=0.8' },
+      });
+      if (response.ok) {
+        const html = await deps.readResponseTextWithLimit(response, 600_000);
+        const ld = extractJsonLdVideoFromHtml(html, url.toString(), deps);
+        if (ld) {
+          if (title === 'Odysee Video' && ld.title) title = ld.title;
+          if (!thumb && ld.thumbnailUrl) thumb = ld.thumbnailUrl;
+          if (!description && ld.description) description = ld.description;
+          if (!durationSec && ld.durationSec) durationSec = ld.durationSec;
+          if (!directStreamUrl && ld.streamUrl) {
+            try {
+              const safeLd = await deps.validatePublicHttpUrl(ld.streamUrl);
+              directStreamUrl = safeLd.toString();
+            } catch {
+              // Continue to og:video / thumbnail metadata extraction
+            }
+          }
+        }
+        const vidMatch =
+          html.match(/<meta[^>]+property=["']og:video:secure_url["'][^>]+content=["']([^"']+)["']/i) ||
+          html.match(/<meta[^>]+property=["']og:video["'][^>]+content=["']([^"']+)["']/i) ||
+          html.match(/"contentUrl"\s*:\s*"((?:https?:\\?\/\\?\/)[^"]+)"/i);
+        const titleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+        const thumbMatch =
+          html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+          html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+        if (title === 'Odysee Video' && titleMatch?.[1]) {
+          title = deps.decodeHtmlEntitiesPlain(titleMatch[1]).slice(0, 120) || title;
+        }
+        if (!thumb && thumbMatch?.[1]) {
+          thumb = deps.resolveCandidateUrl(unescapeJsonUrl(thumbMatch[1]), url.toString()) || undefined;
+        }
+        if (!directStreamUrl && vidMatch?.[1]) {
+          const candidate = deps.resolveCandidateUrl(unescapeJsonUrl(vidMatch[1]), url.toString());
+          if (candidate) {
+            try {
+              const safeStream = await deps.validatePublicHttpUrl(candidate);
+              if (
+                /\.(mp4|webm|m3u8)(\?|$)/i.test(safeStream.pathname) ||
+                safeStream.hostname.includes('odycdn')
+              ) {
+                directStreamUrl = safeStream.toString();
+              } else if (isAllowedEmbedUrl(safeStream.toString())) {
+                return {
+                  provider: 'Odysee',
+                  kind: 'embed',
+                  embedUrl: safeStream.toString(),
+                  originalUrl: url.toString(),
+                  title,
+                  description,
+                  channelName,
+                  channelUrl,
+                  thumbnailUrl: thumb,
+                  durationSec,
+                };
+              }
+            } catch {
+              // Keep extracted thumbnail/title and fall back to official embed
+            }
+          }
+        }
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Fall back to embed
+    }
+  }
+
+  if (directStreamUrl) {
+    return {
+      provider: 'Odysee',
+      kind: directStreamUrl.toLowerCase().includes('.m3u8') ? 'hls' : 'direct',
+      streamUrl: directStreamUrl,
+      originalUrl: url.toString(),
+      title,
+      description,
+      channelName,
+      channelUrl,
+      thumbnailUrl: thumb,
+      durationSec,
+      proxyRecommended: false,
+      fallbackEmbed: isAllowedEmbedUrl(fallbackEmbedUrl)
+        ? {
+            kind: 'embed',
+            embedUrl: fallbackEmbedUrl,
+            provider: 'Odysee',
+            originalUrl: url.toString(),
+            title,
+          }
+        : undefined,
+    };
+  }
+
+  if (isAllowedEmbedUrl(fallbackEmbedUrl)) {
     return {
       provider: 'Odysee',
       kind: 'embed',
-      embedUrl,
+      embedUrl: fallbackEmbedUrl,
       originalUrl: url.toString(),
-      title: 'Odysee Video',
-      channelName: 'Odysee',
+      title,
+      description,
+      channelName,
+      channelUrl,
+      thumbnailUrl: thumb,
+      durationSec,
     };
   }
   return null;
@@ -1438,6 +1834,7 @@ export async function resolveExtendedPlatformVideo(
     resolveStreamableVideo,
     resolveArchiveOrgVideo,
     resolveRumbleVideo,
+    resolveBitchuteVideo,
     resolveBilibiliVideo,
     resolveKickVideo,
     resolveInstagramVideo,

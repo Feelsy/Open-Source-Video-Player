@@ -252,7 +252,7 @@ export const YouTubeSyncPanel: React.FC<YouTubeSyncPanelProps> = ({
   return (
     <section
       aria-label="YouTube Account Sync and Watch History"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6"
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">

@@ -22,12 +22,125 @@ export function buildHistoryEntryId(
 
 export function getHistoryThumbnail(
   sourceKind: WatchHistorySourceKind,
-  videoId?: string
+  videoId?: string,
+  explicitThumbnailUrl?: string
 ): string | undefined {
+  if (explicitThumbnailUrl && typeof explicitThumbnailUrl === 'string') {
+    const trimmed = explicitThumbnailUrl.trim();
+    if (/^https?:\/\//i.test(trimmed) || /^data:image\/(jpeg|jpg|webp|png);base64,/i.test(trimmed)) {
+      return trimmed;
+    }
+  }
   if (sourceKind === 'youtube' && videoId) {
     return `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg`;
   }
   return undefined;
+}
+
+/**
+ * Extracts a compact JPEG thumbnail frame from a playable HTML5 <video> element.
+ * Returns undefined if metadata is unavailable or CORS taints the canvas.
+ */
+export function captureVideoFrameThumbnail(
+  video: HTMLVideoElement | null | undefined,
+  maxWidth = 280
+): string | undefined {
+  if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+    return undefined;
+  }
+  try {
+    const scale = Math.min(1, maxWidth / video.videoWidth);
+    const width = Math.max(16, Math.round(video.videoWidth * scale));
+    const height = Math.max(16, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+    // Guard localStorage quota: keep frames compact (~32 KB max)
+    if (dataUrl.length > 32_000) return undefined;
+    return dataUrl;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extracts a compact JPEG preview frame from a CORS-accessible direct video URL.
+ */
+export async function extractFrameThumbnailFromVideoUrl(
+  rawUrl: string,
+  seekSec = 1.5
+): Promise<string | undefined> {
+  if (typeof document === 'undefined' || !rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+    return undefined;
+  }
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    let done = false;
+    const finish = (result: string | undefined) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      video.removeAttribute('src');
+      video.load();
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(undefined), 5000);
+    video.muted = true;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const target =
+        video.duration && Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(Math.max(0.25, seekSec), Math.max(0.25, video.duration * 0.15))
+          : 0;
+      try {
+        if (target > 0) {
+          video.currentTime = target;
+        } else {
+          finish(captureVideoFrameThumbnail(video));
+        }
+      } catch {
+        finish(captureVideoFrameThumbnail(video));
+      }
+    };
+    video.onseeked = () => finish(captureVideoFrameThumbnail(video));
+    video.onerror = () => finish(undefined);
+    video.src = rawUrl;
+  });
+}
+
+export function getHistoryFaviconUrls(entry: WatchHistoryEntry): string[] {
+  if (entry.sourceKind === 'file') return [];
+  const platform = getHistoryEntryPlatform(entry);
+  let domain = platform.domainHint;
+  if ((!domain || domain === 'web' || domain === '.m3u8' || domain === 'device') && entry.url) {
+    try {
+      domain = new URL(entry.url).hostname.replace(/^www\./, '');
+    } catch {
+      domain = '';
+    }
+  }
+  if (!domain || !domain.includes('.') || domain === '.m3u8') {
+    return [];
+  }
+  const safeDomain = domain.replace(/[^a-zA-Z0-9.-]/g, '').toLowerCase();
+  if (
+    !safeDomain ||
+    safeDomain === 'localhost' ||
+    safeDomain.endsWith('.local') ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(safeDomain)
+  ) {
+    return [];
+  }
+  return [
+    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(safeDomain)}&sz=64`,
+    `https://${safeDomain}/favicon.ico`,
+  ];
 }
 
 export function upsertWatchHistoryEntry(
@@ -61,17 +174,26 @@ export function upsertWatchHistoryEntry(
     typeof incoming.completed === 'boolean'
       ? incoming.completed
       : nextDuration > 0 && nextPos >= nextDuration - Math.max(4, nextDuration * 0.03);
+  const isGenericTitle = (val: string) =>
+    !val ||
+    val === 'Odysee Video' ||
+    val === 'Rumble Video' ||
+    val === 'BitChute Video' ||
+    val.startsWith('YouTube · ') ||
+    val.startsWith('Vimeo · ') ||
+    val.startsWith('BitChute · ');
+
   const nextEntry: WatchHistoryEntry = {
     id: incoming.id,
     sourceKind: incoming.sourceKind,
     title:
-      incoming.title && !incoming.title.startsWith('YouTube · ')
+      incoming.title && !isGenericTitle(incoming.title)
         ? incoming.title
         : existing?.title || incoming.title,
-    url: incoming.url ?? existing?.url,
-    videoId: incoming.videoId ?? existing?.videoId,
-    hostname: incoming.hostname ?? existing?.hostname,
-    thumbnailUrl: incoming.thumbnailUrl ?? existing?.thumbnailUrl,
+    url: incoming.url || existing?.url,
+    videoId: incoming.videoId || existing?.videoId,
+    hostname: incoming.hostname || existing?.hostname,
+    thumbnailUrl: incoming.thumbnailUrl || existing?.thumbnailUrl,
     watchedAt: incoming.watchedAt,
     lastPositionSec: nextPos,
     durationSec: nextDuration,
@@ -267,7 +389,13 @@ export function computeWatchHistoryStats(
   const timeSavedBySpeedSec = totalWatchedMediaSec - totalRealTimeSec;
   const totalWeight = entries.reduce((acc, e) => {
     const plays = Math.max(1, Number.isFinite(e.watchCount) ? Math.round(e.watchCount) : 1);
-    const single = e.durationSec > 0 ? Math.min(e.durationSec, Math.max(0, e.lastPositionSec)) : Math.max(0, e.lastPositionSec);
+    const finished = isEntryFinished(e);
+    const single =
+      finished && e.durationSec > 0
+        ? e.durationSec
+        : e.durationSec > 0
+          ? Math.min(e.durationSec, Math.max(0, e.lastPositionSec))
+          : Math.max(0, e.lastPositionSec);
     return acc + Math.max(1, single * plays);
   }, 0);
   const avgPlaybackSpeed = entries.length > 0 && totalWeight > 0 ? weightedSpeedSum / totalWeight : 1;
@@ -371,6 +499,24 @@ const KNOWN_PLATFORMS: Array<{
     domainHint: 'vimeo.com',
   },
   {
+    match: (h) => h === 'odysee.com' || h.endsWith('.odysee.com') || h === 'lbry.tv',
+    key: 'odysee.com',
+    label: 'Odysee',
+    domainHint: 'odysee.com',
+  },
+  {
+    match: (h) => h === 'rumble.com' || h.endsWith('.rumble.com'),
+    key: 'rumble.com',
+    label: 'Rumble',
+    domainHint: 'rumble.com',
+  },
+  {
+    match: (h) => h === 'bitchute.com' || h.endsWith('.bitchute.com'),
+    key: 'bitchute.com',
+    label: 'BitChute',
+    domainHint: 'bitchute.com',
+  },
+  {
     match: (h) => h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com'),
     key: 'duckduckgo.com',
     label: 'DuckDuckGo',
@@ -458,11 +604,14 @@ export function buildHistoryDomainFacets(entries: WatchHistoryEntry[]): HistoryD
     return a.label.localeCompare(b.label);
   });
 
-  // Always offer flagship platform pills (YouTube, Twitch, Vimeo) for 1-tap platform filtering
+  // Always offer flagship platform pills for 1-tap platform filtering
   const quickPlatforms: Array<{ key: string; label: string; domainHint: string }> = [
     { key: 'youtube.com', label: 'YouTube', domainHint: 'youtube.com' },
-    { key: 'twitch.tv', label: 'Twitch', domainHint: 'twitch.tv' },
+    { key: 'odysee.com', label: 'Odysee', domainHint: 'odysee.com' },
+    { key: 'rumble.com', label: 'Rumble', domainHint: 'rumble.com' },
+    { key: 'bitchute.com', label: 'BitChute', domainHint: 'bitchute.com' },
     { key: 'vimeo.com', label: 'Vimeo', domainHint: 'vimeo.com' },
+    { key: 'twitch.tv', label: 'Twitch', domainHint: 'twitch.tv' },
   ];
 
   for (const qp of quickPlatforms) {

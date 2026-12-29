@@ -173,7 +173,7 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
       className={
         embedded
           ? ''
-          : 'rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]'
+          : 'rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5'
       }
     >
       {/* Header */}
@@ -204,7 +204,7 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
               onClick={handleSyncToVideoTime}
               className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition whitespace-nowrap ${
                 userScrolled
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D] shadow-[0_0_12px_rgba(0,240,255,0.28)]'
+                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
                   : 'bg-[#151B2B] border-[#293858] text-[#00F0FF] hover:border-[#00F0FF]/50'
               }`}
             >
@@ -380,7 +380,7 @@ export const VideoChaptersPanel: React.FC<VideoChaptersPanelProps> = ({
                     title={isLooping ? 'Stop repeating chapter' : 'Loop this chapter'}
                     className={`min-h-[40px] min-w-[40px] px-2.5 inline-flex items-center justify-center gap-1 rounded-md border text-[11px] font-semibold transition shrink-0 ${
                       isLooping
-                        ? 'bg-[#FF2A6D] border-[#FF2A6D] text-white shadow-[0_0_10px_rgba(255,42,109,0.3)]'
+                        ? 'bg-[#FF2A6D] border-[#FF2A6D] text-white'
                         : 'bg-[#151B2B] border-[#293858] text-[#8A9BB8] hover:text-[#00F0FF] hover:border-[#00F0FF]/50'
                     }`}
                   >

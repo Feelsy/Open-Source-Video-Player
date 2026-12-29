@@ -106,6 +106,7 @@ export type QueueSourceBadge =
   | 'Kick'
   | 'Bilibili'
   | 'Rumble'
+  | 'BitChute'
   | 'Odysee'
   | 'Loom'
   | 'Imgur'

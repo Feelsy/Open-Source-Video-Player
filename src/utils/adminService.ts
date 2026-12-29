@@ -36,6 +36,7 @@ import {
   firebaseDb,
   handleFirestoreError,
   isPermissionDeniedError,
+  isUnavailableError,
   OperationType,
 } from './firebaseClient';
 import {
@@ -323,8 +324,8 @@ export async function syncUserProfile(user: User): Promise<VeloxUserProfile> {
           lastSeenAt: serverTimestamp(),
         });
       } catch (error) {
-        // Non-fatal if profile refresh is rate-limited or read-only
-        if (!isPermissionDeniedError(error)) {
+        // Non-fatal if profile refresh is rate-limited, read-only, or transiently offline
+        if (!isPermissionDeniedError(error) && !isUnavailableError(error)) {
           handleFirestoreError(error, OperationType.UPDATE, userPath);
         }
       }
@@ -431,7 +432,6 @@ export async function syncUserProfile(user: User): Promise<VeloxUserProfile> {
 }
 
 export async function fetchGlobalConfig(): Promise<GlobalFeatureConfig> {
-  const path = 'config/global';
   try {
     const snap = await getDoc(doc(firebaseDb, 'config', 'global'));
     if (!snap.exists()) return { ...DEFAULT_GLOBAL_CONFIG };
@@ -467,7 +467,7 @@ export async function fetchGlobalConfig(): Promise<GlobalFeatureConfig> {
       updatedBy: clampStr(d.updatedBy, 200) || 'system',
     };
   } catch (error) {
-    if (isPermissionDeniedError(error)) {
+    if (isPermissionDeniedError(error) || isUnavailableError(error)) {
       return { ...DEFAULT_GLOBAL_CONFIG };
     }
     throw error;

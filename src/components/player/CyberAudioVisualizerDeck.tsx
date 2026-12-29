@@ -169,7 +169,7 @@ export const CyberAudioVisualizerDeck: React.FC<CyberAudioVisualizerDeckProps> =
           <button
             type="button"
             onClick={onOpenAudioSheet}
-            className="vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 bg-[#111624]/95 border border-[#00F0FF]/45 px-3 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/15 transition whitespace-nowrap"
+            className="rounded-lg min-h-[40px] inline-flex items-center gap-1.5 bg-[#111624]/95 border border-[#00F0FF]/45 px-3 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/15 transition-colors whitespace-nowrap shrink-0"
           >
             <AudioWaveform className="w-3.5 h-3.5" />
             {hasCustomClip ? 'Edit Clip' : 'Add Audio Clip'}
@@ -177,7 +177,7 @@ export const CyberAudioVisualizerDeck: React.FC<CyberAudioVisualizerDeckProps> =
           <button
             type="button"
             onClick={onSwitchToVideo}
-            className="vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 bg-[#151B2B]/90 border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/55 transition whitespace-nowrap"
+            className="rounded-lg min-h-[40px] inline-flex items-center gap-1.5 bg-[#151B2B]/90 border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
           >
             <Video className="w-3.5 h-3.5 text-[#00F0FF]" />
             Show Video
@@ -196,12 +196,12 @@ export const CyberAudioVisualizerDeck: React.FC<CyberAudioVisualizerDeckProps> =
           </p>
         </div>
 
-        <div className="w-full vx-chamfer-sm bg-[#0B0F1A]/85 border border-[#22304C] px-4 sm:px-6 py-4 flex items-center gap-4 shadow-[0_14px_38px_rgba(0,0,0,0.48)]">
+        <div className="w-full rounded-xl bg-[#0B0F1A]/85 border border-[#22304C] px-4 sm:px-6 py-4 flex items-center gap-4 shadow-xl">
           <button
             type="button"
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-            className="vx-chamfer-sm min-h-[54px] min-w-[54px] bg-[#00F0FF] text-[#07080D] flex items-center justify-center hover:opacity-90 transition shrink-0 shadow-[0_0_22px_rgba(0,240,255,0.28)]"
+            className="rounded-xl min-h-[54px] min-w-[54px] bg-[#00F0FF] text-[#07080D] flex items-center justify-center hover:bg-[#4DF5FF] transition-colors shrink-0"
           >
             {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
           </button>

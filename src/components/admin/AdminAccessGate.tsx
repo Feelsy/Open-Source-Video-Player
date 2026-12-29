@@ -37,7 +37,7 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
   if (mode === 'loading') {
     return (
       <div className="max-w-lg mx-auto py-12">
-        <section className="vx-stat-card vx-stat-cyan p-6 sm:p-8 text-center">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-6 sm:p-8 text-center">
           <p className="font-display text-base font-bold text-[#E6F1FF]">
             Checking authorization...
           </p>
@@ -52,9 +52,9 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
   if (mode === 'signed-out') {
     return (
       <div className="max-w-lg mx-auto py-8 sm:py-14">
-        <section className="vx-stat-card vx-stat-cyan p-6 sm:p-8 space-y-5">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-6 sm:p-8 space-y-5">
           <div className="flex items-start gap-3">
-            <ShieldCheck className="w-7 h-7 text-[#00F0FF] shrink-0 mt-0.5" />
+            <ShieldCheck className="w-6 h-6 text-[#00F0FF] shrink-0 mt-0.5" />
             <div>
               <h1 className="font-display text-xl font-bold text-[#E6F1FF]">
                 Admin Sign-In Required
@@ -83,14 +83,14 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
             <button
               type="button"
               onClick={onReturnToPlayer}
-              className="vx-btn-dashed vx-chamfer-sm w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to Speed Lab
             </button>
           </div>
 
-          <p className="text-xs text-[#5B6B88]">
+          <p className="text-xs text-[#6B7E9D]">
             Shortcut: press <span className="font-mono-tabular text-[#8A9BB8]">Ctrl+Shift+A</span>{' '}
             or visit <span className="font-mono-tabular text-[#8A9BB8]">#admin</span> anytime.
           </p>
@@ -103,9 +103,9 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
     const roleLabel = ROLE_META[effectiveRole].label;
     return (
       <div className="max-w-lg mx-auto py-8 sm:py-14">
-        <section className="vx-stat-card vx-stat-magenta p-6 sm:p-8 space-y-5">
+        <section className="rounded-xl bg-[#0D111C] border border-[#FF2A6D]/35 p-6 sm:p-8 space-y-5">
           <div className="flex items-start gap-3">
-            <ShieldAlert className="w-7 h-7 text-[#FF6B9A] shrink-0 mt-0.5" />
+            <ShieldAlert className="w-6 h-6 text-[#FF6B9A] shrink-0 mt-0.5" />
             <div>
               <h1 className="font-display text-xl font-bold text-[#E6F1FF]">
                 Access Restricted
@@ -129,14 +129,14 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
               type="button"
               onClick={onSwitchAccount}
               disabled={busy}
-              className="vx-btn-cyber vx-chamfer-sm flex-1 min-h-[42px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg flex-1 min-h-[42px] px-4 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors whitespace-nowrap shrink-0"
             >
               Switch Account
             </button>
             <button
               type="button"
               onClick={onReturnToPlayer}
-              className="vx-btn-dashed vx-chamfer-sm flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to Speed Lab
@@ -150,9 +150,9 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
   // mode === 'locked'
   return (
     <div className="max-w-lg mx-auto py-8 sm:py-14">
-      <section className="vx-stat-card vx-stat-yellow p-6 sm:p-8 space-y-5">
+      <section className="rounded-xl bg-[#0D111C] border border-[#FCEE0A]/35 p-6 sm:p-8 space-y-5">
         <div className="flex items-start gap-3">
-          <Lock className="w-7 h-7 text-[#FCEE0A] shrink-0 mt-0.5" />
+          <Lock className="w-6 h-6 text-[#FCEE0A] shrink-0 mt-0.5" />
           <div>
             <h1 className="font-display text-xl font-bold text-[#E6F1FF]">
               Admin Session Locked
@@ -183,7 +183,7 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
             type="button"
             onClick={onUnlock}
             disabled={busy}
-            className="vx-btn-cyber vx-chamfer-sm w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 text-xs font-bold uppercase whitespace-nowrap"
+            className="rounded-lg w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <ShieldCheck className="w-4 h-4" />
             {busy ? 'Verifying with Google...' : 'Verify with Google to Unlock'}
@@ -193,7 +193,7 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
             <button
               type="button"
               onClick={onReturnToPlayer}
-              className="vx-btn-dashed vx-chamfer-sm flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to Player
@@ -201,7 +201,7 @@ export const AdminAccessGate: React.FC<AdminAccessGateProps> = ({
             <button
               type="button"
               onClick={onSignOut}
-              className="vx-chamfer-sm min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#E6F1FF] whitespace-nowrap"
+              className="rounded-lg min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858] transition-colors whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign Out

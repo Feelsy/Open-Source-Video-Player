@@ -177,7 +177,7 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
   return (
     <section
       aria-label="Python Toolbox"
-      className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 space-y-4"
+      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 space-y-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -251,7 +251,7 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                 type="button"
                 onClick={() => void handleRunAnalytics('none')}
                 disabled={isAnalyzing || entries.length === 0 || !status?.ok}
-                className="vx-btn-cyber min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-xs font-bold uppercase disabled:opacity-50"
+                className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isAnalyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BarChart3 className="w-3.5 h-3.5" />}
                 Analyze History
@@ -302,10 +302,10 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
 
           {analysis?.summary && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="vx-stat-card vx-stat-cyan p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Median Speed</p>
-                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold vx-glow-cyan">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-4 border-y border-[#1E2A42] py-4">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Median Speed</p>
+                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold text-[#00F0FF]">
                     {analysis.summary.medianSpeed.toFixed(2)}x
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#8A9BB8] mt-0.5">
@@ -313,9 +313,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-magenta p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Speed Consistency</p>
-                  <p className="mt-1 font-display text-lg font-bold vx-glow-magenta">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Speed Consistency</p>
+                  <p className="mt-1 font-display text-lg font-bold text-[#E6F1FF]">
                     {analysis.summary.consistencyLabel}
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#8A9BB8] mt-0.5">
@@ -323,9 +323,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-yellow p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Peak Viewing Window</p>
-                  <p className="mt-1 font-display text-lg font-bold vx-glow-yellow">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Peak Viewing Window</p>
+                  <p className="mt-1 font-display text-lg font-bold text-[#E6F1FF]">
                     {analysis.summary.peakWeekday}
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#8A9BB8] mt-0.5">
@@ -335,9 +335,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-green p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Efficiency Gain</p>
-                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold vx-glow-green">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Efficiency Gain</p>
+                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold text-[#00FF88]">
                     {analysis.summary.efficiencyGainPct.toFixed(1)}%
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#8A9BB8] mt-0.5">
@@ -424,7 +424,7 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
             <button
               type="submit"
               disabled={isParsingSubs || !status?.ok}
-              className="vx-btn-cyber min-h-[40px] px-4 inline-flex items-center gap-1.5 text-xs font-bold uppercase disabled:opacity-50"
+              className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[40px] px-4 inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               {isParsingSubs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Subtitles className="w-3.5 h-3.5" />}
               Parse with Python
@@ -571,7 +571,7 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
             <button
               type="submit"
               disabled={isPlanning || !status?.ok}
-              className="vx-btn-cyber min-h-[40px] px-4 inline-flex items-center gap-1.5 text-xs font-bold uppercase disabled:opacity-50"
+              className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[40px] px-4 inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               {isPlanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5" />}
               Build Schedule
@@ -589,10 +589,10 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
 
           {pacingResult?.ok && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="vx-stat-card vx-stat-cyan p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Speed for Goal</p>
-                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold vx-glow-cyan">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-4 border-y border-[#1E2A42] py-4">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Speed for Goal</p>
+                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold text-[#00F0FF]">
                     {pacingResult.recommendedSpeed?.toFixed(2)}x
                   </p>
                   <p className="text-[11px] text-[#8A9BB8] mt-0.5">
@@ -602,9 +602,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-green p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Time Saved</p>
-                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold vx-glow-green">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Time Saved</p>
+                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold text-[#00FF88]">
                     {pacingResult.timeSavedLabel}
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[#8A9BB8] mt-0.5">
@@ -612,9 +612,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-yellow p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Days at {pacingResult.currentSpeed?.toFixed(2)}x</p>
-                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold vx-glow-yellow">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Days at {pacingResult.currentSpeed?.toFixed(2)}x</p>
+                  <p className="mt-1 font-display font-mono-tabular text-xl font-bold text-[#E6F1FF]">
                     {pacingResult.totalDaysAtCurrentSpeed}
                     {pacingResult.scheduleTruncated ? '+' : ''} days
                   </p>
@@ -623,9 +623,9 @@ export const PythonToolboxPanel: React.FC<PythonToolboxPanelProps> = ({ entries 
                   </p>
                 </div>
 
-                <div className="vx-stat-card vx-stat-magenta p-3.5">
-                  <p className="text-[11px] text-[#8A9BB8]">Projected Finish</p>
-                  <p className="mt-1 font-display font-mono-tabular text-lg font-bold vx-glow-magenta">
+                <div>
+                  <p className="text-xs text-[#8A9BB8]">Projected Finish</p>
+                  <p className="mt-1 font-display font-mono-tabular text-lg font-bold text-[#E6F1FF]">
                     {pacingResult.projectedFinishDate}
                   </p>
                   <p className="text-[11px] text-[#8A9BB8] mt-0.5">Includes scheduled breaks</p>

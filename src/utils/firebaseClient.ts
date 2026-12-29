@@ -13,12 +13,35 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-export const firebaseDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreInstance() {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 25 },
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      // Already initialized (e.g., module re-evaluation)
+    }
+  }
+  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+
+export const firebaseDb = createFirestoreInstance();
 export const firebaseAuth = getAuth(app);
 
 export const BOOTSTRAPPED_OWNER_EMAIL = 'thekinggb12@gmail.com';
@@ -86,6 +109,16 @@ export function isPermissionDeniedError(error: unknown): boolean {
   return msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions');
 }
 
+export function isUnavailableError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('network-request-failed') ||
+    msg.includes('could not reach cloud firestore')
+  );
+}
+
 export function formatFriendlyFirestoreError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error);
   if (raw.includes('Quota exceeded')) {
@@ -112,6 +145,18 @@ let connectionCheckStarted = false;
 
 export async function testFirestoreConnection(): Promise<void> {
   if (connectionCheckStarted) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener(
+        'online',
+        () => {
+          void testFirestoreConnection();
+        },
+        { once: true }
+      );
+    }
+    return;
+  }
   connectionCheckStarted = true;
   try {
     await getDocFromServer(doc(firebaseDb, 'test', 'connection'));

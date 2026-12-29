@@ -107,7 +107,7 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
   return (
     <section
       aria-label="YouTube Up Next Account Feed"
-      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+      className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
@@ -263,11 +263,11 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
             <>
               {/* Spotlight Next Up Card */}
               <div className="rounded-lg bg-[#070910] border border-[#00F0FF]/40 p-3 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-mono-tabular font-bold uppercase tracking-wider text-[#00F0FF]">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#00F0FF]">
                     Next Up
                   </span>
-                  <span className="text-[#8A9BB8] uppercase tracking-wide font-mono-tabular">
+                  <span className="text-[#8A9BB8]">
                     {nextUpEntry.item.source === 'subscription' ? 'Subscription' : 'Liked Feed'}
                   </span>
                 </div>

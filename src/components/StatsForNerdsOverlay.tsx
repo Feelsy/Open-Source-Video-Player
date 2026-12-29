@@ -348,7 +348,7 @@ export const StatsForNerdsOverlay: React.FC<StatsForNerdsOverlayProps> = ({
       className="absolute left-3 top-12 z-[46] w-[280px] sm:w-[310px] max-w-[calc(100%-24px)] rounded-xl bg-[#070910]/90 backdrop-blur-md border border-[#293858] shadow-[0_12px_36px_rgba(0,0,0,0.72)] p-3 text-[#E6F1FF] select-text"
     >
       <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#23304C]">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#00F0FF]">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00F0FF]">
           <Activity className="w-3.5 h-3.5" />
           Stats for Nerds
         </span>

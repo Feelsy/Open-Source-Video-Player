@@ -286,28 +286,28 @@ export const MultiVideoSyncView: React.FC = () => {
   const hasDirectPlayable = visibleSlots.some((s) => s.kind === 'file' || s.kind === 'url');
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="max-w-6xl mx-auto space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wide uppercase vx-glow-cyan">
+          <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF]">
             Multi-Video Sync &amp; Split-Screen
           </h1>
-          <p className="text-sm text-[#8A9BB8] mt-1">
+          <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1">
             Watch up to 4 angles or videos in sync with master seek, speed, per-slot offset, and
             audio soloing.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C] shrink-0">
           {LAYOUT_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => setLayout(opt.id)}
-              className={`vx-chamfer-sm min-h-[38px] px-3 inline-flex items-center gap-1.5 border text-xs font-semibold transition ${
+              className={`min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                 layout === opt.id
-                  ? 'vx-btn-cyber font-bold'
-                  : 'bg-[#0C0F18] border-[#2A3A5C] text-[#C7D4EA] hover:border-[#00F0FF]/55'
+                  ? 'bg-[#00F0FF] text-[#07080D]'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
               }`}
             >
               {opt.icon}
@@ -318,13 +318,13 @@ export const MultiVideoSyncView: React.FC = () => {
       </div>
 
       {/* Master Sync Transport Bar */}
-      <section className="vx-panel bg-[#0C0F18] border border-[#202C45] p-4 space-y-3">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             disabled={!hasDirectPlayable}
             onClick={handleMasterPlayPause}
-            className="vx-btn-cyber vx-chamfer-sm min-h-[42px] px-4 inline-flex items-center gap-2 text-xs font-bold uppercase disabled:opacity-40"
+            className="min-h-[40px] px-4 inline-flex items-center gap-2 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] disabled:opacity-40 transition whitespace-nowrap shrink-0"
           >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             {isPlaying ? 'Pause All' : 'Play All'}
@@ -334,7 +334,7 @@ export const MultiVideoSyncView: React.FC = () => {
             type="button"
             disabled={!hasDirectPlayable}
             onClick={handleResyncNow}
-            className="min-h-[42px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 disabled:opacity-40 transition"
+            className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 disabled:opacity-40 transition whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5 text-[#00F0FF]" />
             Re-Sync
@@ -345,13 +345,21 @@ export const MultiVideoSyncView: React.FC = () => {
             role="switch"
             aria-checked={syncLock}
             onClick={() => setSyncLock((prev) => !prev)}
-            className={`min-h-[42px] px-3 rounded-lg border text-xs font-semibold transition ${
-              syncLock
-                ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                : 'bg-[#151B2B] border-[#293858] text-[#8A9BB8]'
-            }`}
+            className="min-h-[40px] inline-flex items-center gap-2 px-2 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
           >
-            Sync Lock: {syncLock ? 'ON' : 'OFF'}
+            <span>Sync Lock</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                syncLock ? 'bg-[#00F0FF] border-[#00F0FF]' : 'bg-[#070910] border-[#293858]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                  syncLock ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+                }`}
+              />
+            </span>
           </button>
 
           <div className="flex items-center gap-1.5 ml-auto flex-wrap">

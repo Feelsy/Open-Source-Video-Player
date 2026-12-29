@@ -8,7 +8,6 @@ import {
   Palette,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -97,6 +96,23 @@ const LANDING_TAB_OPTIONS: Array<{ id: LandingTabId; label: string }> = [
 ];
 
 const DEFAULT_SPEED_QUICK_PICKS = [0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+const TogglePill: React.FC<{ checked: boolean }> = ({ checked }) => (
+  <span
+    aria-hidden="true"
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+      checked
+        ? 'bg-[#00F0FF] border-[#00F0FF]'
+        : 'bg-[#070910] border-[#293858]'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 rounded-full transition-transform ${
+        checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+      }`}
+    />
+  </span>
+);
 
 export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProps> = ({
   settings,
@@ -222,24 +238,19 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
   const cleanAccent = sanitizeHexColor(accentColor);
 
   return (
-    <div className="space-y-6">
+    <div className="p-5 sm:p-6 space-y-8">
       {/* Appearance & Accent Studio */}
-      <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-6">
+      <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-[#00F0FF]" />
-              Interface Personalization
-            </h2>
-            <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Customize accent color, text scale, spacing, corner style, and visual atmosphere. Saves automatically on this device and syncs when signed in.
-            </p>
-          </div>
+          <p className="text-xs text-[#8A9BB8] max-w-2xl leading-relaxed">
+            Customize accent color, text scale, spacing, corner style, and visual atmosphere. Saves
+            automatically on this device and syncs when signed in.
+          </p>
           {!confirmReset ? (
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-medium text-[#C7D4EA] hover:border-[#00F0FF]/50 hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#C7D4EA] hover:border-[#00F0FF]/50 hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#00F0FF]" />
               Reset Look
@@ -253,14 +264,14 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
                   setConfirmReset(false);
                   setBackupNotice('Appearance, navigation, and accent reset to defaults.');
                 }}
-                className="min-h-[40px] px-3 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:opacity-90 transition whitespace-nowrap"
+                className="min-h-[38px] px-3 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap"
               >
                 Confirm Reset
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="min-h-[40px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs text-[#8A9BB8]"
+                className="min-h-[38px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs text-[#8A9BB8] hover:text-[#E6F1FF]"
               >
                 Cancel
               </button>
@@ -268,14 +279,14 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
           )}
         </div>
 
-        {/* Live Preview Card */}
-        <div className="vx-chamfer-md bg-[#070910] border border-[#23304C] p-4 flex flex-wrap items-center justify-between gap-4">
+        {/* Live Preview Strip */}
+        <div className="rounded-lg bg-[#070910] border border-[#1E2A42] p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <p className="text-[11px] font-medium text-[#8A9BB8]">
               Live preview · {settings.uiFontScale} text · {settings.uiDensity} · {settings.uiCornerStyle} corners
             </p>
             <p className="font-display text-sm sm:text-base font-bold text-[#E6F1FF]">
-              Velox playback controls adapt instantly
+              Playback controls adapt instantly
             </p>
             <p className="text-xs text-[#8A9BB8]">
               Default launch speed:{' '}
@@ -285,10 +296,10 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="vx-btn-cyber min-h-[38px] inline-flex items-center px-3.5 text-xs font-bold whitespace-nowrap">
-              Accent Button
+            <span className="rounded-lg bg-[#00F0FF] min-h-[36px] inline-flex items-center px-3.5 text-xs font-bold text-[#07080D] whitespace-nowrap">
+              Accent
             </span>
-            <span className="vx-chamfer-sm min-h-[38px] inline-flex items-center px-3 bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] whitespace-nowrap">
+            <span className="rounded-lg min-h-[36px] inline-flex items-center px-3 bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] whitespace-nowrap">
               Surface
             </span>
           </div>
@@ -486,96 +497,78 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
             </p>
           </div>
 
-          <div className="divide-y divide-[#23304C]">
-            <div className="flex items-center justify-between gap-3 py-2 first:pt-0">
+          <div className="divide-y divide-[#1E2A42]">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.uiReducedMotion}
+              onClick={() =>
+                onUpdateSettings({ ...settings, uiReducedMotion: !settings.uiReducedMotion })
+              }
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left first:pt-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#E6F1FF]">Reduce Animations</p>
                 <p className="text-[11px] text-[#8A9BB8]">
-                  Minimize transitions and skeleton shimmer motion across the app.
+                  Minimize transitions and shimmer motion across the app.
                 </p>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.uiReducedMotion}
-                onClick={() =>
-                  onUpdateSettings({ ...settings, uiReducedMotion: !settings.uiReducedMotion })
-                }
-                className={`min-h-[40px] min-w-[68px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-                  settings.uiReducedMotion
-                    ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                }`}
-              >
-                {settings.uiReducedMotion ? 'ON' : 'OFF'}
-              </button>
-            </div>
+              <TogglePill checked={settings.uiReducedMotion} />
+            </button>
 
-            <div className="flex items-center justify-between gap-3 py-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.compactHeaderEnabled}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  compactHeaderEnabled: !settings.compactHeaderEnabled,
+                })
+              }
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#E6F1FF]">Compact Top Header</p>
                 <p className="text-[11px] text-[#8A9BB8]">
-                  Use a slimmer navigation bar on desktop screens for more video height.
+                  Use a slimmer desktop navigation bar for more video height.
                 </p>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.compactHeaderEnabled}
-                onClick={() =>
-                  onUpdateSettings({
-                    ...settings,
-                    compactHeaderEnabled: !settings.compactHeaderEnabled,
-                  })
-                }
-                className={`min-h-[40px] min-w-[68px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-                  settings.compactHeaderEnabled
-                    ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                }`}
-              >
-                {settings.compactHeaderEnabled ? 'ON' : 'OFF'}
-              </button>
-            </div>
+              <TogglePill checked={settings.compactHeaderEnabled} />
+            </button>
 
-            <div className="flex items-center justify-between gap-3 py-2 last:pb-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showMobileNavLabels}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  showMobileNavLabels: !settings.showMobileNavLabels,
+                })
+              }
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left last:pb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#E6F1FF]">Mobile Nav Labels</p>
                 <p className="text-[11px] text-[#8A9BB8]">
-                  Show short text captions beneath bottom navigation icons on phones.
+                  Show short captions beneath bottom navigation icons on phones.
                 </p>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.showMobileNavLabels}
-                onClick={() =>
-                  onUpdateSettings({
-                    ...settings,
-                    showMobileNavLabels: !settings.showMobileNavLabels,
-                  })
-                }
-                className={`min-h-[40px] min-w-[68px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition shrink-0 ${
-                  settings.showMobileNavLabels
-                    ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-                }`}
-              >
-                {settings.showMobileNavLabels ? 'ON' : 'OFF'}
-              </button>
-            </div>
+              <TogglePill checked={settings.showMobileNavLabels} />
+            </button>
           </div>
         </div>
-      </section>
+      </div>
 
       {/* Default Speed & Custom Speed Presets Manager */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-5">
+      <div className="pt-6 border-t border-[#1E2A42] space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Gauge className="w-4 h-4 text-[#00F0FF]" />
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-[#00F0FF] shrink-0" />
               Default Speed &amp; Custom Preset Bar
-            </h2>
+            </h3>
             <p className="text-xs text-[#8A9BB8] mt-0.5">
               Set your starting playback speed and personalize the quick-speed buttons shown in Speed Lab.
             </p>
@@ -586,7 +579,7 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
               onRestoreDefaultPresets();
               setPresetNotice('Restored default speed presets.');
             }}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#00F0FF]" />
             Default Presets
@@ -594,9 +587,9 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
         </div>
 
         {/* Default Startup Speed */}
-        <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-3">
+        <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[#E6F1FF]">Default Playback Speed</p>
+            <p className="text-xs font-medium text-[#C7D4EA]">Default Playback Speed</p>
             <span className="font-mono-tabular text-xs font-bold text-[#00F0FF]">
               {defaultSpeed.toFixed(defaultSpeed >= 10 ? 0 : defaultSpeed % 1 === 0 ? 1 : 2)}x
             </span>
@@ -713,17 +706,17 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
             <p className="text-xs text-[#00F0FF] font-mono-tabular">{presetNotice}</p>
           )}
         </div>
-      </section>
+      </div>
 
       {/* Export / Import Settings Backup */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
+      <div className="pt-6 border-t border-[#1E2A42] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF]">
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF]">
               Export &amp; Import Preferences
-            </h2>
+            </h3>
             <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Save your theme, accent color, layout style, shortcuts, speed presets, and player preferences as a portable JSON file.
+              Save your theme, accent color, layout style, shortcuts, speed presets, and preferences as a JSON file.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -759,7 +752,7 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
         {backupError && (
           <p role="alert" className="text-xs text-[#FF6B9A] font-mono-tabular">{backupError}</p>
         )}
-      </section>
+      </div>
     </div>
   );
 };

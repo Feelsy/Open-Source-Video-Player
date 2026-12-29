@@ -590,7 +590,7 @@ function isDomainOrSubdomain(hostname: string, domains: string[]): boolean {
 
 async function pipeUpstreamMediaStream(
   upstream: globalThis.Response,
-  req: Request,
+  _req: Request,
   res: Response,
   options: { rawMime: string; maxBytes: number; allowPartial: boolean }
 ): Promise<void> {
@@ -801,7 +801,8 @@ export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
 async function safePublicFetch(
   initialUrl: string,
   opts: {
-    method?: 'GET' | 'HEAD';
+    method?: 'GET' | 'HEAD' | 'POST';
+    body?: string;
     timeoutMs: number;
     maxRedirects?: number;
     headers?: Record<string, string>;
@@ -809,6 +810,7 @@ async function safePublicFetch(
 ): Promise<{ response: globalThis.Response; finalUrl: URL }> {
   const maxRedirects = opts.maxRedirects ?? 3;
   let currentUrl = await validatePublicHttpUrl(initialUrl);
+  const method = opts.method || 'GET';
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const controller = new AbortController();
@@ -817,7 +819,8 @@ async function safePublicFetch(
     let response: globalThis.Response;
     try {
       response = await fetch(currentUrl.toString(), {
-        method: opts.method || 'GET',
+        method,
+        body: method === 'POST' ? opts.body : undefined,
         redirect: 'manual',
         signal: controller.signal,
         headers: opts.headers,
@@ -832,6 +835,9 @@ async function safePublicFetch(
         await response.body?.cancel();
       } catch {
         // Ignore cancel failure
+      }
+      if (method === 'POST') {
+        throw new Error('Unexpected redirect from API endpoint.');
       }
       if (!location || hop === maxRedirects) {
         throw new Error('Too many or invalid redirects from remote server.');
@@ -2852,7 +2858,7 @@ function buildSecurityHeadersMiddleware() {
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https: http:",
     "media-src 'self' blob: data: mediastream: https: http:",
-    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.twitch.tv https://clips.twitch.tv https://www.tiktok.com https://t.me https://www.dailymotion.com https://geo.dailymotion.com https://streamable.com https://player.bilibili.com https://rumble.com https://odysee.com https://archive.org https://www.instagram.com https://www.facebook.com https://www.loom.com https://player.kick.com https://drive.google.com https://*.firebaseapp.com https://accounts.google.com",
+    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.twitch.tv https://clips.twitch.tv https://www.tiktok.com https://t.me https://www.dailymotion.com https://geo.dailymotion.com https://streamable.com https://player.bilibili.com https://rumble.com https://www.bitchute.com https://bitchute.com https://odysee.com https://archive.org https://www.instagram.com https://www.facebook.com https://www.loom.com https://player.kick.com https://drive.google.com https://*.firebaseapp.com https://accounts.google.com",
     "connect-src 'self' ws: wss: https: http:",
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -3219,6 +3225,8 @@ async function startServer() {
             videoId: socialResult.videoId,
             originalUrl: socialResult.originalUrl,
             title: socialResult.title,
+            thumbnailUrl: socialResult.thumbnailUrl,
+            durationSec: socialResult.durationSec ?? undefined,
           });
           return;
         }
@@ -3229,6 +3237,8 @@ async function startServer() {
             streamUrl: socialResult.streamUrl,
             originalUrl: socialResult.originalUrl,
             title: socialResult.title,
+            thumbnailUrl: socialResult.thumbnailUrl,
+            durationSec: socialResult.durationSec ?? undefined,
             proxyRecommended: Boolean(socialResult.proxyRecommended),
             fallbackEmbed: socialResult.fallbackEmbed,
           });
@@ -3253,6 +3263,8 @@ async function startServer() {
             provider: extendedResult.provider,
             originalUrl: extendedResult.originalUrl,
             title: extendedResult.title,
+            thumbnailUrl: extendedResult.thumbnailUrl,
+            durationSec: extendedResult.durationSec ?? undefined,
           });
           return;
         }
@@ -3263,6 +3275,8 @@ async function startServer() {
             streamUrl: extendedResult.streamUrl,
             originalUrl: extendedResult.originalUrl,
             title: extendedResult.title,
+            thumbnailUrl: extendedResult.thumbnailUrl,
+            durationSec: extendedResult.durationSec ?? undefined,
             proxyRecommended: Boolean(extendedResult.proxyRecommended),
             fallbackEmbed: extendedResult.fallbackEmbed,
           });
@@ -3323,6 +3337,8 @@ async function startServer() {
             provider: discovered.provider,
             originalUrl: discovered.originalUrl,
             title: discovered.title,
+            thumbnailUrl: discovered.thumbnailUrl,
+            durationSec: discovered.durationSec ?? undefined,
           });
           return;
         }

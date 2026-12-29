@@ -74,7 +74,7 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
   };
 
   return (
-    <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+    <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
@@ -89,7 +89,7 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
             type="button"
             disabled={filteredLogs.length === 0}
             onClick={handleExportCsv}
-            className="vx-btn-dashed vx-chamfer-sm min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-bold uppercase disabled:opacity-40 whitespace-nowrap"
+            className="rounded-lg min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Export CSV
@@ -98,7 +98,7 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
             type="button"
             disabled={filteredLogs.length === 0}
             onClick={handleExportJson}
-            className="vx-btn-cyber vx-chamfer-sm min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-bold uppercase disabled:opacity-40 whitespace-nowrap"
+            className="rounded-lg min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
@@ -113,10 +113,10 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
               key={f.id}
               type="button"
               onClick={() => setModuleFilter(f.id)}
-              className={`vx-chamfer-sm min-h-[34px] px-3 text-xs font-semibold border transition whitespace-nowrap ${
+              className={`rounded-lg min-h-[34px] px-3 text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                 moduleFilter === f.id
-                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                  : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                  ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
+                  : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
               }`}
             >
               {f.label}
@@ -229,14 +229,14 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
                                   setConfirmDeleteId(null);
                                   void onDeleteLog(entry.id);
                                 }}
-                                className="px-2 py-1 rounded text-xs font-bold bg-[#FF2A6D]/20 border border-[#FF2A6D] text-[#FF6B9A]"
+                                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#FF2A6D]/15 border border-[#FF2A6D]/50 text-[#FF6B9A] hover:bg-[#FF2A6D]/25 whitespace-nowrap"
                               >
                                 Delete
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="px-1.5 py-1 text-xs text-[#8A9BB8]"
+                                className="px-1.5 py-1 text-xs text-[#8A9BB8] hover:text-[#E6F1FF]"
                               >
                                 Cancel
                               </button>
@@ -246,7 +246,7 @@ export const AdminAuditSection: React.FC<AdminAuditSectionProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteId(entry.id)}
                               aria-label="Delete audit entry"
-                              className="p-1.5 rounded border border-[#23304C] text-[#8A9BB8] hover:text-[#FF6B9A]"
+                              className="p-1.5 rounded-lg border border-[#23304C] text-[#8A9BB8] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/40 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

@@ -83,7 +83,7 @@ export const ChaptersDrawer: React.FC<ChaptersDrawerProps> = ({
       aria-label="Video chapters"
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className={`vx-chamfer-sm absolute right-3 z-[35] w-[280px] sm:w-[320px] max-w-[calc(100%-24px)] flex flex-col bg-[#0A0E17]/95 border border-[#00F0FF]/45 shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md text-[#E6F1FF] overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+      className={`rounded-xl absolute right-3 z-[35] w-[280px] sm:w-[320px] max-w-[calc(100%-24px)] flex flex-col bg-[#0A0E17]/95 border border-[#23304C] shadow-2xl backdrop-blur-md text-[#E6F1FF] overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
         isFullscreen
           ? 'top-14 bottom-[96px] sm:bottom-[102px]'
           : 'top-12 bottom-[92px] sm:bottom-[98px]'
@@ -94,7 +94,7 @@ export const ChaptersDrawer: React.FC<ChaptersDrawerProps> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
-            <h3 className="font-display text-xs font-bold uppercase tracking-wider truncate">
+            <h3 className="font-display text-xs font-bold truncate">
               Chapters
             </h3>
             {!isLoading && chapters.length > 0 && (

@@ -59,7 +59,7 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label="Choose dark theme and eye-comfort mode"
-        className="vx-chamfer-sm min-h-[40px] inline-flex items-center gap-2 bg-[#121726] border border-[#2A3A5C] px-3 py-1.5 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/65 transition whitespace-nowrap shrink-0"
+        className="rounded-lg min-h-[40px] inline-flex items-center gap-2 bg-[#121726] border border-[#2A3A5C] px-3 py-1.5 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/55 transition-colors whitespace-nowrap shrink-0"
       >
         <Palette className="w-4 h-4 text-[#00F0FF] shrink-0" />
         <span className="hidden sm:inline max-w-[110px] truncate">{activeTheme.name.replace(' (Built-in)', '')}</span>
@@ -72,11 +72,11 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
         <div
           role="dialog"
           aria-label="Dark themes and eye comfort settings"
-          className="vx-chamfer-md fixed right-3 top-14 sm:absolute sm:right-0 sm:top-full sm:mt-2 w-[min(20rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-[#0C0F18] border border-[#2A3A5C] p-3 shadow-2xl z-50"
+          className="rounded-xl fixed right-3 top-14 sm:absolute sm:right-0 sm:top-full sm:mt-2 w-[min(20rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-[#0C0F18] border border-[#2A3A5C] p-3 shadow-2xl z-50"
         >
           <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#23304C]">
             <div>
-              <p className="font-display text-xs font-bold uppercase tracking-wider text-[#E6F1FF]">
+              <p className="font-display text-xs font-bold text-[#E6F1FF]">
                 Eye-Friendly Dark Themes
               </p>
               <p className="text-[11px] text-[#8A9BB8]">
@@ -189,13 +189,18 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({
                 </div>
               </div>
               <span
-                className={`text-[11px] font-mono-tabular font-bold px-2 py-0.5 rounded ${
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
                   eyeComfortDim
-                    ? 'bg-[#00F0FF] text-[#07080D]'
-                    : 'bg-[#151B2B] text-[#8A9BB8]'
+                    ? 'bg-[#00F0FF]/25 border-[#00F0FF]/60'
+                    : 'bg-[#151B2B] border-[#293858]'
                 }`}
               >
-                {eyeComfortDim ? 'ON' : 'OFF'}
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                    eyeComfortDim ? 'translate-x-4 bg-[#00F0FF]' : 'translate-x-0.5 bg-[#6B7E9D]'
+                  }`}
+                />
               </span>
             </button>
           </div>

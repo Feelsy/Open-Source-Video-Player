@@ -412,12 +412,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleRefreshAll}
             disabled={loadingCloud || loadingHealth}
-            className="vx-btn-cyber vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-3.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] disabled:opacity-50 transition whitespace-nowrap shrink-0"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${loadingCloud || loadingHealth ? 'animate-spin' : ''}`}
@@ -427,7 +427,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <button
             type="button"
             onClick={onLockNow}
-            className="vx-btn-dashed vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold uppercase whitespace-nowrap"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] hover:border-[#00F0FF]/45 transition whitespace-nowrap shrink-0"
           >
             <Lock className="w-3.5 h-3.5" />
             Lock Now
@@ -438,7 +438,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       {idleSecondsLeft !== null && idleSecondsLeft <= 60 && (
         <div
           role="status"
-          className="vx-stat-card vx-stat-yellow px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
+          className="rounded-lg bg-[#FCEE0A]/10 border border-[#FCEE0A]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
         >
           <span className="text-[#FCEE0A] font-medium">
             Inactivity protection: Admin Panel locks automatically in{' '}
@@ -447,7 +447,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <button
             type="button"
             onClick={onStayActive}
-            className="vx-btn-cyber vx-chamfer-sm min-h-[34px] px-3 text-xs font-bold uppercase whitespace-nowrap"
+            className="min-h-[34px] rounded-lg bg-[#FCEE0A] px-3 text-xs font-bold text-[#07080D] hover:opacity-90 transition whitespace-nowrap shrink-0"
           >
             Stay Active
           </button>
@@ -457,7 +457,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       {toastMsg && (
         <div
           role="status"
-          className="vx-stat-card vx-stat-green px-4 py-2.5 text-xs sm:text-sm font-medium text-[#00FF88]"
+          className="rounded-lg bg-[#00FF88]/10 border border-[#00FF88]/35 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#00FF88]"
         >
           {toastMsg}
         </div>
@@ -472,31 +472,31 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         />
       )}
 
-      {/* 4-Card KPI Strip (Full-Width Row, Glowing Tabular Numerals) */}
+      {/* 4-Card KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="vx-stat-card vx-stat-cyan p-4 sm:p-5">
-          <p className="vx-glow-cyan font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5">
+          <p className="text-[#E6F1FF] font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
             {loadingCloud ? '—' : users.length}
           </p>
-          <p className="text-xs uppercase tracking-[0.08em] text-[#8A9BB8] mt-1">Total Accounts</p>
+          <p className="text-xs text-[#8A9BB8] mt-1">Total Accounts</p>
         </div>
-        <div className="vx-stat-card vx-stat-green p-4 sm:p-5">
-          <p className="vx-glow-green font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5">
+          <p className="text-[#00F0FF] font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
             {activeFlagCount} / 6
           </p>
-          <p className="text-xs uppercase tracking-[0.08em] text-[#8A9BB8] mt-1">Active Flags</p>
+          <p className="text-xs text-[#8A9BB8] mt-1">Active Flags</p>
         </div>
-        <div className="vx-stat-card vx-stat-yellow p-4 sm:p-5">
-          <p className="vx-glow-yellow font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5">
+          <p className="text-[#E6F1FF] font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
             {health ? `${health.media.activeJobs}/${health.media.maxConcurrentJobs}` : '—'}
           </p>
-          <p className="text-xs uppercase tracking-[0.08em] text-[#8A9BB8] mt-1">Live Media Jobs</p>
+          <p className="text-xs text-[#8A9BB8] mt-1">Live Media Jobs</p>
         </div>
-        <div className="vx-stat-card vx-stat-magenta p-4 sm:p-5">
-          <p className="vx-glow-magenta font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
+        <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5">
+          <p className="text-[#E6F1FF] font-display text-2xl sm:text-3xl font-bold font-mono-tabular">
             {loadingCloud ? '—' : auditLogs.length}
           </p>
-          <p className="text-xs uppercase tracking-[0.08em] text-[#8A9BB8] mt-1">Audit Events</p>
+          <p className="text-xs text-[#8A9BB8] mt-1">Audit Events</p>
         </div>
       </div>
 
@@ -504,9 +504,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       <div className="flex flex-col lg:flex-row gap-6 items-start">
         <aside
           aria-label="Admin sections"
-          className="w-full lg:w-[248px] shrink-0 lg:sticky lg:top-20"
+          className="w-full lg:w-[236px] shrink-0 lg:sticky lg:top-20"
         >
-          <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          <nav className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0">
             {SECTIONS.map((sec) => {
               const isActive = activeSection === sec.id;
               return (
@@ -514,10 +514,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   key={sec.id}
                   type="button"
                   onClick={() => setActiveSection(sec.id)}
-                  className={`vx-chamfer-sm min-h-[44px] px-3.5 flex items-center gap-2.5 text-xs font-display font-semibold uppercase tracking-[0.08em] border transition whitespace-nowrap shrink-0 text-left ${
+                  className={`min-h-[42px] px-3.5 flex items-center gap-2.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 text-left ${
                     isActive
-                      ? 'bg-[#00F0FF]/12 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-[#0D111C]/80 border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#384A70]'
+                      ? 'bg-[#00F0FF]/12 border-[#00F0FF]/60 text-[#00F0FF]'
+                      : 'bg-transparent border-transparent text-[#8A9BB8] hover:text-[#E6F1FF] hover:bg-[#0D111C]'
                   }`}
                 >
                   {sec.icon}

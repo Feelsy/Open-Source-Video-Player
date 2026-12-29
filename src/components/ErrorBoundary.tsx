@@ -108,7 +108,7 @@ export class ErrorBoundary extends React.Component<
         role="alert"
         className="vx-app-shell min-h-[100dvh] w-full bg-[#07080D] text-[#E6F1FF] flex items-center justify-center p-5 sm:p-8"
       >
-        <section className="vx-stat-card vx-stat-magenta w-full max-w-lg bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-5 shadow-[0_18px_48px_rgba(0,0,0,0.55)]">
+        <section className="rounded-xl border border-[#FF2A6D]/35 w-full max-w-lg bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-5 shadow-2xl">
           {/* Custom paused-frame signal illustration */}
           <svg viewBox="0 0 140 84" className="w-[140px] h-[84px]" aria-hidden="true">
             <rect
@@ -186,7 +186,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.handleReload}
-              className="vx-btn-cyber vx-chamfer-sm min-h-[44px] inline-flex items-center justify-center gap-2 px-5 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-4 h-4" />
               Reload App
@@ -194,7 +194,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.handleReset}
-              className="vx-btn-dashed vx-chamfer-sm min-h-[44px] inline-flex items-center justify-center gap-2 px-4 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Try Again
@@ -203,7 +203,7 @@ export class ErrorBoundary extends React.Component<
               type="button"
               disabled={this.state.clearingCache}
               onClick={() => void this.handleRefreshCache()}
-              className="vx-chamfer-sm min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#121726] border border-[#2A3A5C] px-4 text-xs font-semibold text-[#C7D4EA] hover:border-[#FF6B9A]/50 hover:text-white transition whitespace-nowrap disabled:opacity-50"
+              className="rounded-lg min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#121726] border border-[#2A3A5C] px-4 text-xs font-semibold text-[#C7D4EA] hover:border-[#FF6B9A]/50 hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" />
               {this.state.cacheCleared

@@ -579,7 +579,7 @@ export const VideoClipperPanel: React.FC<VideoClipperPanelProps> = ({
     <section
       id="velox-video-clipper"
       aria-label="Video Clipper and Shareable Clip Exports"
-      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4 ${
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 space-y-4 ${
         onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
       }`}
     >
@@ -915,7 +915,7 @@ export const VideoClipperPanel: React.FC<VideoClipperPanelProps> = ({
               onClick={() => void handleToggleLiveClipRecording()}
               className={`min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition whitespace-nowrap disabled:opacity-55 ${
                 isLiveRecording
-                  ? 'bg-[#FF2A6D] text-white shadow-[0_0_14px_rgba(255,42,109,0.35)]'
+                  ? 'bg-[#FF2A6D] text-white'
                   : supportsRangeRender
                     ? 'bg-[#151B2B] border border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
                     : 'bg-[#00F0FF] text-[#07080D] hover:bg-[#4DF5FF]'

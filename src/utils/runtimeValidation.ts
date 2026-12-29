@@ -7,7 +7,6 @@ import type {
   QueueItem,
   SiteRule,
   SpeedPreset,
-  VeloxAppSettings,
   VideoQualityTier,
   WatchHistoryEntry,
 } from '../types.ts';
@@ -436,6 +435,7 @@ export const QueueItemSchema: z.ZodType<QueueItem> = z.object({
     'Kick',
     'Bilibili',
     'Rumble',
+    'BitChute',
     'Odysee',
     'Loom',
     'Imgur',
@@ -480,13 +480,19 @@ export const WatchHistoryEntrySchema: z.ZodType<WatchHistoryEntry> = z.object({
   url: SafeHttpUrlStringSchema.optional(),
   videoId: z
     .string()
-    .regex(/^[A-Za-z0-9_-]{4,24}$/)
+    .regex(/^[A-Za-z0-9_-]{2,64}$/)
     .optional(),
   hostname: z.string().max(160).optional(),
   thumbnailUrl: z
     .string()
-    .max(2048)
-    .refine((val) => sanitizeSafeMediaSrc(val) !== undefined)
+    .max(50_000)
+    .refine((val) => {
+      const trimmed = val.trim();
+      if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+        return trimmed.length <= 50_000;
+      }
+      return trimmed.length <= 2048 && parseSafeHttpUrl(trimmed, { maxLength: 2048 }) !== null;
+    })
     .optional(),
   watchedAt: z.number().finite().nonnegative(),
   lastPositionSec: z.number().finite().min(0).max(864000),

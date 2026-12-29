@@ -58,12 +58,12 @@ export const AudioClipSheet: React.FC<AudioClipSheetProps> = ({
       aria-label="Audio-Only and Audio Clip controls"
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="vx-chamfer-sm absolute top-14 right-3 z-40 w-[300px] sm:w-[340px] max-w-[calc(100%-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-[#0A0E17]/96 border border-[#00F0FF]/45 p-4 shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md space-y-4 text-[#E6F1FF]"
+      className="rounded-xl absolute top-14 right-3 z-40 w-[300px] sm:w-[340px] max-w-[calc(100%-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-[#0A0E17]/96 border border-[#23304C] p-4 shadow-2xl backdrop-blur-md space-y-4 text-[#E6F1FF]"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <AudioWaveform className="w-4 h-4 text-[#00F0FF] shrink-0" />
-          <h3 className="font-display text-xs font-bold uppercase tracking-wider truncate">
+          <h3 className="font-display text-xs font-bold truncate">
             Audio & Clip Mode
           </h3>
         </div>
@@ -140,7 +140,7 @@ export const AudioClipSheet: React.FC<AudioClipSheetProps> = ({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="vx-chamfer-sm w-full min-h-[42px] inline-flex items-center justify-center gap-2 bg-[#121726] border border-dashed border-[#00F0FF]/55 px-3 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/12 transition"
+          className="rounded-lg w-full min-h-[42px] inline-flex items-center justify-center gap-2 bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF]/55 hover:bg-[#00F0FF]/10 transition-colors"
         >
           <Upload className="w-4 h-4 shrink-0" />
           <span className="truncate">

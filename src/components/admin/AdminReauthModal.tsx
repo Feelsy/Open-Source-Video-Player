@@ -34,7 +34,7 @@ export const AdminReauthModal: React.FC<AdminReauthModalProps> = ({
       onClick={onCancel}
     >
       <div
-        className="vx-stat-card vx-stat-magenta w-full max-w-md p-5 sm:p-6 space-y-4 bg-[#0D111C]"
+        className="w-full max-w-md rounded-xl border border-[#23304C] p-5 sm:p-6 space-y-4 bg-[#0D111C] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -77,7 +77,7 @@ export const AdminReauthModal: React.FC<AdminReauthModalProps> = ({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="vx-btn-dashed vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+            className="rounded-lg min-h-[40px] px-4 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
           >
             Cancel
           </button>
@@ -85,7 +85,7 @@ export const AdminReauthModal: React.FC<AdminReauthModalProps> = ({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className="vx-btn-cyber vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+            className="rounded-lg min-h-[40px] px-4 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {busy ? 'Verifying...' : 'Verify with Google & Continue'}
           </button>

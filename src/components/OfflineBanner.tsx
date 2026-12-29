@@ -38,7 +38,7 @@ export const OfflineBanner: React.FC = () => {
     return (
       <div
         role="status"
-        className="vx-stat-card vx-stat-green fixed top-16 left-4 right-4 sm:left-auto sm:right-6 sm:w-auto z-50 flex items-center gap-2.5 bg-[#0A1713] border border-[#00FF88]/45 px-4 py-2.5 text-xs font-medium text-[#D1FAE5] shadow-lg"
+        className="rounded-xl fixed top-16 left-4 right-4 sm:left-auto sm:right-6 sm:w-auto z-50 flex items-center gap-2.5 bg-[#0A1713] border border-[#00FF88]/40 px-4 py-2.5 text-xs font-medium text-[#D1FAE5] shadow-lg"
       >
         <CheckCircle2 className="w-4 h-4 text-[#00FF88] shrink-0" />
         <span>Back online · Streaming and sync are ready again.</span>
@@ -49,12 +49,12 @@ export const OfflineBanner: React.FC = () => {
   return (
     <div
       role="status"
-      className="vx-stat-card vx-stat-magenta fixed top-16 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-50 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 bg-[#140B14] border border-[#FF2A6D]/50 px-4 py-3 text-xs text-[#FFE3EC] shadow-xl"
+      className="rounded-xl fixed top-16 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-50 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 bg-[#140B14] border border-[#FF2A6D]/45 px-4 py-3 text-xs text-[#FFE3EC] shadow-xl"
     >
       <div className="flex items-start gap-2.5 min-w-0">
         <WifiOff className="w-4 h-4 text-[#FF6B9A] shrink-0 mt-0.5" />
         <div className="min-w-0">
-          <p className="font-display font-bold tracking-wide text-[#FFE3EC]">You are offline</p>
+          <p className="font-display font-bold text-[#FFE3EC]">You are offline</p>
           <p className="text-[11px] text-[#D8B4C2] leading-snug">
             Saved presets, rules, notes, and offline videos still work normally.
           </p>
@@ -64,7 +64,7 @@ export const OfflineBanner: React.FC = () => {
         type="button"
         disabled={checking}
         onClick={() => void handleRetryCheck()}
-        className="vx-btn-cyber vx-chamfer-sm min-h-[34px] inline-flex items-center gap-1.5 px-3 text-[11px] font-bold uppercase whitespace-nowrap shrink-0 disabled:opacity-60"
+        className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[34px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
       >
         <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : ''}`} />
         {checking ? 'Checking...' : 'Retry'}

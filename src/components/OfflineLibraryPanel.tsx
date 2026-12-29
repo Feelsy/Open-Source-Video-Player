@@ -168,7 +168,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   return (
     <section
       aria-label="Offline Downloads and Offline Playback Queue"
-      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4 ${
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 space-y-4 ${
         onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
       }`}
     >

@@ -99,7 +99,7 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
@@ -117,7 +117,7 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
                 type="button"
                 disabled={!isDirty || saving}
                 onClick={() => setDraft(config)}
-                className="vx-btn-dashed vx-chamfer-sm min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-bold uppercase disabled:opacity-40 whitespace-nowrap"
+                className="rounded-lg min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Discard
@@ -126,7 +126,7 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
                 type="button"
                 disabled={!isDirty || saving}
                 onClick={handleSave}
-                className="vx-btn-cyber vx-chamfer-sm min-h-[38px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase disabled:opacity-40 whitespace-nowrap"
+                className="rounded-lg min-h-[38px] inline-flex items-center gap-1.5 px-4 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving ? 'Saving...' : 'Save Changes'}
@@ -164,15 +164,20 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
                   type="button"
                   role="switch"
                   aria-checked={on}
+                  aria-label={item.title}
                   disabled={!editable}
                   onClick={() => setDraft((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
-                  className={`vx-chamfer-sm min-h-[40px] min-w-[74px] px-3.5 font-mono-tabular text-xs font-bold border transition whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF] disabled:opacity-50 ${
                     on
-                      ? 'vx-btn-green'
-                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                      ? 'bg-[#00F0FF]/25 border-[#00F0FF]/60'
+                      : 'bg-[#151B2B] border-[#293858]'
                   }`}
                 >
-                  {on ? 'ON' : 'OFF'}
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                      on ? 'translate-x-5 bg-[#00F0FF]' : 'translate-x-1 bg-[#6B7E9D]'
+                    }`}
+                  />
                 </button>
               </div>
             );
@@ -180,7 +185,7 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
         </div>
       </section>
 
-      <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
         <h3 className="font-display text-base font-bold text-[#E6F1FF]">
           Global Playback Defaults
         </h3>
@@ -260,7 +265,7 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
       </section>
 
       {/* Owner-only Maintenance Mode */}
-      <section className="vx-stat-card vx-stat-yellow rounded-xl p-4 sm:p-6">
+      <section className="rounded-xl bg-[#0D111C] border border-[#FCEE0A]/30 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-2.5 min-w-0">
             <ShieldAlert className="w-5 h-5 text-[#FCEE0A] shrink-0 mt-0.5" />
@@ -279,17 +284,22 @@ export const AdminFlagsSection: React.FC<AdminFlagsSectionProps> = ({
             type="button"
             role="switch"
             aria-checked={draft.maintenanceMode}
+            aria-label="Toggle maintenance mode banner"
             disabled={!isOwner}
             onClick={() =>
               setDraft((prev) => ({ ...prev, maintenanceMode: !prev.maintenanceMode }))
             }
-            className={`vx-chamfer-sm min-h-[40px] min-w-[82px] px-3.5 font-mono-tabular text-xs font-bold border transition whitespace-nowrap shrink-0 disabled:opacity-45 ${
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FCEE0A] disabled:opacity-45 ${
               draft.maintenanceMode
-                ? 'bg-[#FCEE0A]/20 border-[#FCEE0A] text-[#FCEE0A]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
+                ? 'bg-[#FCEE0A]/25 border-[#FCEE0A]/65'
+                : 'bg-[#151B2B] border-[#293858]'
             }`}
           >
-            {draft.maintenanceMode ? 'ACTIVE' : 'OFF'}
+            <span
+              className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                draft.maintenanceMode ? 'translate-x-5 bg-[#FCEE0A]' : 'translate-x-1 bg-[#6B7E9D]'
+              }`}
+            />
           </button>
         </div>
         <label className="block mt-4">

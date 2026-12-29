@@ -200,7 +200,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
         {/* 1. Native Wireless Device Casting */}
         <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-3">
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#E6F1FF]">
+            <h3 className="text-xs font-semibold text-[#E6F1FF]">
               Wireless TV &amp; Cast Receivers
             </h3>
             <p className="text-[11px] text-[#8A9BB8] mt-0.5">
@@ -242,7 +242,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
         {/* 2. Smart TV App & DLNA Handoff */}
         {serviceLinks.length > 0 && (
           <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-2.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#E6F1FF]">
+            <h3 className="text-xs font-semibold text-[#E6F1FF]">
               Smart TV App &amp; DLNA Handoff
             </h3>
             <div className="space-y-2">
@@ -303,7 +303,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
         <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#E6F1FF]">
+              <h3 className="text-xs font-semibold text-[#E6F1FF]">
                 Smart TV Browser &amp; Big-Screen Mode
               </h3>
               <p className="text-[11px] text-[#8A9BB8] mt-0.5">

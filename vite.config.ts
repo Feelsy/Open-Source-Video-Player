@@ -201,7 +201,7 @@ if ('serviceWorker' in navigator) {
         );
       },
     },
-    transform(code, id) {
+    transform(_code, id) {
       if (id.includes('pwa-entry-point-loaded')) {
         return {
           code: `function registerDevSW() {

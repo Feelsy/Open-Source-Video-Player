@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Captions,
   Check,
   Database,
   Minus,
@@ -42,25 +41,32 @@ const SwitchRow: React.FC<{
   checked: boolean;
   onToggle: () => void;
 }> = ({ title, description, checked, onToggle }) => (
-  <div className="flex items-center justify-between gap-4 py-3 first:pt-1 last:pb-1">
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={onToggle}
+    className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
+  >
     <div className="min-w-0">
-      <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">{title}</p>
+      <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF] group-hover:text-white transition-colors">
+        {title}
+      </p>
       <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">{description}</p>
     </div>
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={onToggle}
-      className={`min-h-[40px] min-w-[68px] px-3 rounded-lg font-mono-tabular text-xs font-bold border transition whitespace-nowrap shrink-0 ${
-        checked
-          ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-          : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+    <span
+      aria-hidden="true"
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+        checked ? 'bg-[#00F0FF] border-[#00F0FF]' : 'bg-[#070910] border-[#293858]'
       }`}
     >
-      {checked ? 'ON' : 'OFF'}
-    </button>
-  </div>
+      <span
+        className={`inline-block h-4 w-4 rounded-full transition-transform ${
+          checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+        }`}
+      />
+    </span>
+  </button>
 );
 
 export const SubtitleCustomizationSection: React.FC = () => {
@@ -69,16 +75,24 @@ export const SubtitleCustomizationSection: React.FC = () => {
   const [savedCount, setSavedCount] = useState<number>(0);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [notice, setNotice] = useState('');
+  const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const unsub = subscribeTranscriptPrefs((next) => setPrefs(next));
     void getSavedTranscriptCount().then((c) => setSavedCount(c));
-    return unsub;
+    return () => {
+      unsub();
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
   }, []);
 
   const flashNotice = (text: string) => {
     setNotice(text);
-    window.setTimeout(() => setNotice((cur) => (cur === text ? '' : cur)), 2400);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice((cur) => (cur === text ? '' : cur));
+    }, 2400);
   };
 
   const update = (patch: Partial<TranscriptUiPrefs>) => {
@@ -110,23 +124,18 @@ export const SubtitleCustomizationSection: React.FC = () => {
   };
 
   return (
-    <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-6">
+    <div className="p-5 sm:p-6 space-y-6">
       {/* Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF] flex items-center gap-2">
-            <Captions className="w-5 h-5 text-[#00F0FF]" />
-            Subtitles &amp; Transcript Studio
-          </h2>
-          <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1">
-            Customize on-video caption styling, transcript readability, timing sync, and local saved transcripts. Changes apply immediately in Speed Lab.
-          </p>
-        </div>
+        <p className="text-xs sm:text-sm text-[#8A9BB8] max-w-2xl leading-relaxed">
+          Customize on-video caption styling, transcript readability, timing sync, and local saved
+          transcripts. Changes apply immediately in Speed Lab.
+        </p>
 
         <button
           type="button"
           onClick={handleReset}
-          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#070910] border border-[#23304C] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:border-[#00F0FF]/50 hover:text-white transition whitespace-nowrap"
+          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#C7D4EA] hover:border-[#00F0FF]/50 hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           Reset Style
@@ -134,10 +143,10 @@ export const SubtitleCustomizationSection: React.FC = () => {
       </div>
 
       {notice && (
-        <div className="inline-flex items-center gap-2 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/40 px-3 py-2 text-xs font-medium text-[#E6F1FF]">
-          <Check className="w-3.5 h-3.5 text-[#00F0FF]" />
+        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#00F0FF]" role="status">
+          <Check className="w-3.5 h-3.5 shrink-0" />
           {notice}
-        </div>
+        </p>
       )}
 
       {/* Live Preview Stage */}
@@ -497,7 +506,7 @@ export const SubtitleCustomizationSection: React.FC = () => {
           </div>
 
           {/* Timing Sync Offset */}
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3.5 space-y-2">
+          <div className="py-3 border-t border-b border-[#1E2A42]">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-[#E6F1FF]">Subtitle Timing Sync Offset</p>
@@ -563,7 +572,7 @@ export const SubtitleCustomizationSection: React.FC = () => {
           </div>
 
           {/* Local Storage Cache Management */}
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-4 border-t border-[#1E2A42] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Database className="w-4 h-4 text-[#00F0FF] shrink-0" />
               <div>
@@ -607,6 +616,6 @@ export const SubtitleCustomizationSection: React.FC = () => {
           </div>
         </div>
       </div>
-    </section>
+    </div>
   );
 };

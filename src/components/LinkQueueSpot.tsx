@@ -328,7 +328,7 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
   return (
     <section
       aria-label="Link Queue and Bookmark Collections"
-      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] ${
+      className={`rounded-xl bg-[#0D111C] border p-4 sm:p-6 ${
         onClose ? 'border-[#00F0FF]/40' : 'border-[#23304C]'
       }`}
     >
@@ -360,7 +360,7 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
           <button
             type="button"
             onClick={() => setComposerOpen((prev) => !prev)}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-3.5 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.2)]"
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-3.5 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition-colors whitespace-nowrap shrink-0"
           >
             <BookmarkPlus className="w-4 h-4" />
             {composerOpen ? 'Hide Importer' : 'Insert Links'}

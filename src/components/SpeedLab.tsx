@@ -115,7 +115,6 @@ import {
 } from '../utils/aiContentDetector';
 import {
   getBufferingPresetSpec,
-  getHlsBufferSettings,
   resolveEffectiveStreamQuality,
 } from '../utils/bufferingPresets';
 import {
@@ -176,6 +175,7 @@ import {
 } from '../utils/videoQuality';
 import {
   buildHistoryEntryId,
+  captureVideoFrameThumbnail,
   formatClockSec,
   getHistoryThumbnail,
   resolveResumePosition,
@@ -868,6 +868,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const loadNonceRef = useRef<number>(0);
   const resolveAbortRef = useRef<AbortController | null>(null);
   const autoPlayTimerRef = useRef<number | null>(null);
+  const pendingAutoPlayRef = useRef<boolean>(false);
+  const dspByElementRef = useRef<WeakMap<HTMLMediaElement, AudioDSPChain>>(new WeakMap());
+  const activeHistoryIdRef = useRef<string | null>(activeHistoryId);
+  activeHistoryIdRef.current = activeHistoryId;
   const proxyAutoTriedForRef = useRef<string>('');
   const pendingFallbackEmbedRef = useRef<{
     kind: 'tiktok' | 'telegram' | 'embed';
@@ -881,6 +885,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const cancelPendingLoadEffects = useCallback(() => {
     resolveAbortRef.current?.abort();
     resolveAbortRef.current = null;
+    pendingAutoPlayRef.current = false;
+    pendingFallbackEmbedRef.current = null;
     if (autoPlayTimerRef.current !== null) {
       window.clearTimeout(autoPlayTimerRef.current);
       autoPlayTimerRef.current = null;
@@ -1168,7 +1174,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     if (currentTime <= 0 && duration <= 0) return;
 
     const now = Date.now();
-    if (isPlaying && now - lastHistoryPersistAtRef.current < 2000) return;
+    if (isPlaying && now - lastHistoryPersistAtRef.current < 10_000) return;
     lastHistoryPersistAtRef.current = now;
 
     onUpdateAppHistory((prev) => {
@@ -1563,6 +1569,34 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }));
   }, []);
 
+  const tryActivateFallbackEmbed = useCallback((): boolean => {
+    const fallback = pendingFallbackEmbedRef.current;
+    if (!fallback) return false;
+    pendingFallbackEmbedRef.current = null;
+    pendingAutoPlayRef.current = false;
+    setUrlError('');
+    setProxyAudioEnabled(false);
+    if (fallback.kind === 'embed' && fallback.embedUrl) {
+      setSourceType('embed');
+      setEmbedVideoId(fallback.embedUrl);
+      setEmbedUrl(fallback.embedUrl);
+      setEmbedProvider(fallback.provider || 'Embedded Video');
+    } else if (fallback.videoId) {
+      setSourceType(fallback.kind);
+      setEmbedVideoId(fallback.videoId);
+      setEmbedUrl('');
+      setEmbedProvider(fallback.kind === 'tiktok' ? 'TikTok' : 'Telegram');
+    } else {
+      return false;
+    }
+    setActiveMediaUrl('');
+    setSourceLabel((prev) => fallback.title || prev);
+    setIsPlaying(true);
+    setCurrentTime(0);
+    setDuration(0);
+    return true;
+  }, []);
+
   useHlsStream({
     videoRef,
     hlsRef,
@@ -1593,6 +1627,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setDvrRange,
     setUrlError,
     onAdsBlocked: handleHlsAdsBlocked,
+    onFatalError: tryActivateFallbackEmbed,
   });
 
   // Client-side local audio clip engine (replace or layer over video, synced to speed/seek)
@@ -1913,23 +1948,37 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     const src = media.currentSrc || media.getAttribute('src') || '';
     const isSameOriginOrBlob =
       src.startsWith('blob:') || src.startsWith(window.location.origin);
+
+    const existingChain = dspByElementRef.current.get(media);
     if (!isSameOriginOrBlob) {
+      // If this element was previously bound to a DSP chain, resume & bypass its gain gently rather than muting audio
+      if (existingChain) {
+        if (existingChain.context.state === 'suspended') {
+          existingChain.context.resume().catch(() => {});
+        }
+      }
       setDspActive(false);
       return;
     }
 
-    if (dspMediaElRef.current === media && dspRef.current) {
-      if (dspRef.current.context.state === 'suspended') {
-        dspRef.current.context.resume().catch(() => {});
+    if (existingChain) {
+      dspRef.current = existingChain;
+      dspMediaElRef.current = media;
+      if (existingChain.context.state === 'suspended') {
+        existingChain.context.resume().catch(() => {});
       }
+      updateDSPProfile(existingChain, pitchMode, speed, clarityBoost);
+      updateMonoAudio(existingChain, appSettings.monoAudioEnabled);
+      updateLoudnessNormalization(existingChain, appSettings.loudnessNormalizeEnabled);
+      updateVolumeBoost(existingChain, volumeBoost, isMuted);
+      setDspActive(true);
       return;
     }
-    if (dspRef.current) {
-      dspRef.current.context.close().catch(() => {});
-      dspRef.current = null;
-    }
+
+    // Never call createMediaElementSource a second time on an already-bound element; cache per element
     const chain = attachAudioDSP(media);
     if (chain) {
+      dspByElementRef.current.set(media, chain);
       dspRef.current = chain;
       dspMediaElRef.current = media;
       updateDSPProfile(chain, pitchMode, speed, clarityBoost);
@@ -1940,6 +1989,21 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     } else {
       setDspActive(false);
     }
+  };
+
+  const captureActiveVideoHistoryThumbnail = (video: HTMLVideoElement | null) => {
+    const targetId = activeHistoryIdRef.current;
+    if (!recordAppHistory || privateMode || !targetId || !video) return;
+    if (sourceType !== 'url' && sourceType !== 'file') return;
+    const frameDataUrl = captureVideoFrameThumbnail(video);
+    if (!frameDataUrl) return;
+    onUpdateAppHistory((prev) => {
+      const existing = prev.find((item) => item.id === targetId);
+      if (!existing || existing.thumbnailUrl) return prev;
+      return prev.map((item) =>
+        item.id === targetId ? { ...item, thumbnailUrl: frameDataUrl } : item
+      );
+    });
   };
 
   const ensureSamplePipStreamReady = async (): Promise<HTMLVideoElement | null> => {
@@ -2365,6 +2429,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     url?: string;
     videoId?: string;
     fileName?: string;
+    thumbnailUrl?: string;
+    durationSec?: number;
     initialPositionSec?: number;
     skipForPrivate?: boolean;
   }) => {
@@ -2398,7 +2464,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         url: params.url,
         videoId: params.videoId,
         hostname,
-        thumbnailUrl: getHistoryThumbnail(params.sourceKind, params.videoId),
+        thumbnailUrl: getHistoryThumbnail(params.sourceKind, params.videoId, params.thumbnailUrl),
+        durationSec:
+          params.durationSec && params.durationSec > 0 ? params.durationSec : undefined,
         watchedAt: Date.now(),
         lastPositionSec: params.initialPositionSec ?? 0,
         playbackSpeed: speed,
@@ -2446,6 +2514,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setSourceType('file');
     setActiveMediaUrl(objectUrl);
     setEmbedVideoId('');
+    setEmbedUrl('');
+    setEmbedProvider('');
+    setYtEmbedError(null);
     setSourceLabel(file.name);
     setIsPlaying(false);
     setCurrentTime(resumeAt);
@@ -2532,6 +2603,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setProxyAudioEnabled(false);
     proxyAutoTriedForRef.current = '';
     pendingFallbackEmbedRef.current = null;
+    pendingAutoPlayRef.current = false;
+    setEmbedUrl('');
+    setEmbedProvider('');
+    setYtEmbedError(null);
 
     const autoSec =
       options?.resumeSec === undefined && !isPrivateLoad
@@ -2649,14 +2724,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         initialPositionSec: resumeAt,
         skipForPrivate: isPrivateLoad,
       });
-      // Auto-start playback once metadata loads
-      autoPlayTimerRef.current = window.setTimeout(() => {
-        if (loadNonceRef.current !== nonce) return;
-        const vid = videoRef.current;
-        if (vid) {
-          vid.play().then(() => setIsPlaying(true)).catch(() => {});
-        }
-      }, 150);
+      // Auto-start playback once media can play
+      pendingAutoPlayRef.current = true;
       return;
     }
 
@@ -2680,6 +2749,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         videoId?: string;
         channel?: string;
         originalUrl?: string;
+        thumbnailUrl?: string;
+        durationSec?: number;
         kind?: 'youtube' | 'vimeo' | 'twitch' | 'tiktok' | 'telegram' | 'embed' | 'hls' | 'direct';
         title?: string;
         proxyRecommended?: boolean;
@@ -2803,6 +2874,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           sourceKind: 'url',
           title: resolvedLabel,
           url: resolvedOriginUrl,
+          thumbnailUrl: data.thumbnailUrl,
+          durationSec: data.durationSec,
           initialPositionSec: 0,
           skipForPrivate: isPrivateLoad,
         });
@@ -2821,7 +2894,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         setSourceLabel(resolvedLabel);
         setIsPlaying(true);
         setCurrentTime(0);
-        setDuration(0);
+        setDuration(data.durationSec && data.durationSec > 0 ? data.durationSec : 0);
         setDspActive(false);
         setLiveChatDetectedLive(false);
         setLiveChatHasData(false);
@@ -2831,6 +2904,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           sourceKind: 'url',
           title: resolvedLabel,
           url: resolvedOriginUrl,
+          thumbnailUrl: data.thumbnailUrl,
+          durationSec: data.durationSec,
           initialPositionSec: 0,
           skipForPrivate: isPrivateLoad,
         });
@@ -2854,25 +2929,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       setSourceType(data.kind === 'hls' ? 'hls' : 'url');
       setActiveMediaUrl(data.streamUrl);
       setEmbedVideoId('');
+      setEmbedUrl('');
+      setEmbedProvider('');
       setSourceLabel(resolvedLabel);
       setIsPlaying(false);
       setCurrentTime(resumeAt);
+      pendingAutoPlayRef.current = true;
       recordRecentLink(resolvedOriginUrl, resolvedLabel, isPrivateLoad);
       recordAppHistoryStart({
         sourceKind: data.kind === 'hls' ? 'hls' : 'url',
         title: resolvedLabel,
-        url: parsed.originalUrl,
+        url: resolvedOriginUrl,
+        thumbnailUrl: data.thumbnailUrl,
+        durationSec: data.durationSec,
         initialPositionSec: resumeAt,
         skipForPrivate: isPrivateLoad,
       });
-
-      autoPlayTimerRef.current = window.setTimeout(() => {
-        if (loadNonceRef.current !== nonce) return;
-        const vid = videoRef.current;
-        if (vid) {
-          vid.play().then(() => setIsPlaying(true)).catch(() => {});
-        }
-      }, 150);
     } catch (err) {
       if (
         loadNonceRef.current !== nonce ||
@@ -3025,6 +3097,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setActiveLocalFile(null);
     setSourceType('sample');
     setEmbedVideoId('');
+    setEmbedUrl('');
+    setEmbedProvider('');
+    setYtEmbedError(null);
     setActiveMediaUrl('');
     setSourceLabel('Reference Speech Cadence');
     setIsPlaying(false);
@@ -3132,14 +3207,23 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     if (!historyQueueRequest) return;
     const { entry } = historyQueueRequest;
     if (!entry.url) return;
-    const badge =
+    const host = (entry.hostname || '').toLowerCase();
+    const badge: QueueItem['sourceKind'] =
       entry.sourceKind === 'youtube'
         ? 'YouTube'
         : entry.sourceKind === 'vimeo'
           ? 'Vimeo'
           : entry.sourceKind === 'hls'
             ? 'HLS'
-            : 'Direct';
+            : host.includes('odysee.com') || host.includes('lbry.tv')
+              ? 'Odysee'
+              : host.includes('rumble.com')
+                ? 'Rumble'
+                : host.includes('bitchute.com')
+                  ? 'BitChute'
+                  : host.includes('twitch.tv')
+                    ? 'Twitch'
+                    : 'Direct';
     handleInsertLinks(
       [
         {
@@ -3148,6 +3232,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           title: entry.title,
           hostname: entry.hostname || 'video',
           sourceKind: badge,
+          thumbnailUrl:
+            entry.thumbnailUrl && /^https?:\/\//i.test(entry.thumbnailUrl)
+              ? entry.thumbnailUrl
+              : undefined,
+          durationSec: entry.durationSec > 0 ? entry.durationSec : undefined,
           addedAt: Date.now(),
         },
       ],
@@ -3679,6 +3768,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     setSourceType('file');
     setActiveMediaUrl(objectUrl);
     setEmbedVideoId('');
+    setEmbedUrl('');
+    setEmbedProvider('');
+    setYtEmbedError(null);
     setSourceLabel(record.title);
     setCurrentTime(resumeSec);
     setIsPlaying(false);
@@ -3692,13 +3784,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       initialPositionSec: resumeSec,
     });
 
-    autoPlayTimerRef.current = window.setTimeout(() => {
-      if (loadNonceRef.current !== nonce) return;
-      const vid = videoRef.current;
-      if (vid) {
-        vid.play().then(() => setIsPlaying(true)).catch(() => {});
-      }
-    }, 150);
+    pendingAutoPlayRef.current = true;
   };
 
   const handlePlayOfflineQueue = () => {
@@ -5122,7 +5208,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   return (
     <div className="space-y-4">
       {tvModeActive && (
-        <div className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/55 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-[0_0_24px_rgba(0,240,255,0.16)]">
+        <div className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/45 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Tv className="w-5 h-5 text-[#00F0FF]" />
             <div>
@@ -5179,7 +5265,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       <div className={`grid grid-cols-1 ${tvModeActive ? 'gap-6' : 'lg:grid-cols-12 gap-6'} items-start`}>
       {/* Left / Primary Column: Paste Link Bar + Interactive Player + Queue Spot */}
       <div className={`${tvModeActive ? 'w-full' : 'lg:col-span-7'} space-y-6`}>
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF] tracking-wide">
@@ -5464,7 +5550,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   !customUrlInput.trim() ||
                   linkCompat?.status === 'incompatible'
                 }
-                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-50 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
+                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isResolvingLink ? (
                   <>
@@ -5582,7 +5668,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 Paste a link from any of these sites (plus most web pages with embedded video):
               </p>
               <p className="text-[#8A9BB8]">
-                YouTube · Vimeo · Twitch (live, clips &amp; VODs) · X / Twitter · TikTok · Telegram · Reddit · Bluesky · Instagram · Threads · Facebook · Dailymotion · Streamable · Internet Archive · Rumble · Bilibili · Kick · Odysee · Loom · Imgur · Google Drive · Direct .mp4 / .webm / .m3u8 links
+                YouTube · Vimeo · Twitch (live, clips &amp; VODs) · X / Twitter · TikTok · Telegram · Reddit · Bluesky · Instagram · Threads · Facebook · Dailymotion · Streamable · Internet Archive · Rumble · BitChute · Odysee · Bilibili · Kick · Loom · Imgur · Google Drive · Direct .mp4 / .webm / .m3u8 links
               </p>
             </div>
           )}
@@ -5874,10 +5960,17 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 // Ignore inaccessible text tracks
               }
             }}
-            onLoadedData={(e) => syncBufferedFromMedia(e.currentTarget)}
+            onLoadedData={(e) => {
+              syncBufferedFromMedia(e.currentTarget);
+              captureActiveVideoHistoryThumbnail(e.currentTarget);
+            }}
             onCanPlay={(e) => {
               setIsBuffering(false);
               syncBufferedFromMedia(e.currentTarget);
+              if (pendingAutoPlayRef.current) {
+                pendingAutoPlayRef.current = false;
+                e.currentTarget.play().then(() => setIsPlaying(true)).catch(() => {});
+              }
             }}
             onWaiting={() => setIsBuffering(true)}
             onStalled={() => setIsBuffering(true)}
@@ -5886,6 +5979,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             onSeeked={(e) => {
               setIsBuffering(false);
               syncBufferedFromMedia(e.currentTarget);
+              captureActiveVideoHistoryThumbnail(e.currentTarget);
             }}
             onResize={(e) => {
               const vid = e.currentTarget;
@@ -5941,38 +6035,31 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               if (sourceType === 'url' && activeMediaUrl) {
                 if (!proxyAudioEnabled && proxyAutoTriedForRef.current !== activeMediaUrl) {
                   proxyAutoTriedForRef.current = activeMediaUrl;
+                  pendingAutoPlayRef.current = true;
                   setUrlError('');
                   setProxyAudioEnabled(true);
-                  window.setTimeout(() => {
-                    videoRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
-                  }, 150);
                   return;
                 }
-                const fallback = pendingFallbackEmbedRef.current;
-                if (fallback) {
-                  pendingFallbackEmbedRef.current = null;
-                  setUrlError('');
-                  setProxyAudioEnabled(false);
-                  if (fallback.kind === 'embed' && fallback.embedUrl) {
-                    setSourceType('embed');
-                    setEmbedVideoId(fallback.embedUrl);
-                    setEmbedUrl(fallback.embedUrl);
-                    setEmbedProvider(fallback.provider || 'Embedded Video');
-                  } else if (fallback.videoId) {
-                    setSourceType(fallback.kind);
-                    setEmbedVideoId(fallback.videoId);
-                    setEmbedUrl('');
-                    setEmbedProvider(fallback.kind === 'tiktok' ? 'TikTok' : 'Telegram');
-                  }
-                  setActiveMediaUrl('');
-                  setSourceLabel(fallback.title || sourceLabel);
-                  setIsPlaying(true);
-                  setCurrentTime(0);
-                  setDuration(0);
+                if (tryActivateFallbackEmbed()) {
                   return;
                 }
                 setUrlError(
-                  'Unable to decode that link directly. If the host blocks external embeds, open it in your browser and tap the Velox Floating HUD.'
+                  'Unable to decode that link directly. Try retrying, or open the link in your browser with the Velox Floating HUD.'
+                );
+                return;
+              }
+              if (sourceType === 'hls' && activeMediaUrl) {
+                if (tryActivateFallbackEmbed()) {
+                  return;
+                }
+                setUrlError(
+                  'Unable to play this HLS stream directly due to remote restrictions or unsupported codecs.'
+                );
+                return;
+              }
+              if (sourceType === 'file') {
+                setUrlError(
+                  'This local video file could not be decoded by your browser. Try converting it to MP4 (H.264/AAC) or WebM.'
                 );
               }
             }}
@@ -8229,7 +8316,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               <section
                 id="vx-toolbar-panel-speed"
                 aria-label="Playback Velocity"
-                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+                className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5"
               >
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-2 min-w-0">
@@ -8348,12 +8435,12 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                             onDeletePreset(preset.id);
                           }}
                           title="Right-click to remove preset"
-                          className={`vx-chamfer-sm min-h-[42px] font-display font-mono-tabular text-xs font-bold transition active:scale-[0.97] whitespace-nowrap ${
+                          className={`rounded-lg min-h-[42px] font-display font-mono-tabular text-xs font-bold transition-colors active:scale-[0.97] whitespace-nowrap ${
                             active
                               ? highSpeed
-                                ? 'bg-[#FF2A6D] text-white shadow-[0_0_14px_rgba(255,42,109,0.4)]'
-                                : 'bg-[#00F0FF]/18 text-[#00F0FF] border border-[#00F0FF] shadow-[0_0_14px_rgba(0,240,255,0.28)]'
-                              : 'bg-[#121726] text-[#E6F1FF] border border-[#2A3A5C] hover:border-[#00F0FF]/65 hover:text-[#00F0FF]'
+                                ? 'bg-[#FF2A6D] text-white border border-[#FF2A6D]'
+                                : 'bg-[#00F0FF]/15 text-[#00F0FF] border border-[#00F0FF]/60'
+                              : 'bg-[#121726] text-[#E6F1FF] border border-[#2A3A5C] hover:border-[#00F0FF]/55 hover:text-[#00F0FF]'
                           }`}
                         >
                           {preset.label}
@@ -8367,14 +8454,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   <button
                     type="button"
                     onClick={() => onSavePreset(speed)}
-                    className="vx-btn-cyber vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+                    className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[40px] px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
                     + Save {speed.toFixed(2)}x
                   </button>
                   <button
                     type="button"
                     onClick={() => setSpeed(resolvedDefaultSpeed)}
-                    className="vx-btn-dashed vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase whitespace-nowrap"
+                    className="rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 min-h-[40px] px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
                     Reset {resolvedDefaultSpeed.toFixed(2)}x
                   </button>
@@ -8386,7 +8473,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               <section
                 id="vx-toolbar-panel-audio"
                 aria-label="Volume Booster and Smooth Pitch Correction"
-                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+                className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5"
               >
                 <div className="flex items-center justify-between gap-3 mb-4">
                   <div className="flex items-center gap-2 min-w-0">
@@ -8621,7 +8708,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       <button
                         type="button"
                         onClick={onOpenBridge}
-                        className="flex-1 min-h-[40px] inline-flex items-center justify-center rounded-lg bg-[#FF2A6D] px-3 text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap shadow-[0_0_14px_rgba(255,42,109,0.25)]"
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center rounded-lg bg-[#FF2A6D] px-3 text-xs font-semibold text-white hover:bg-[#ff4781] transition-colors whitespace-nowrap shrink-0"
                       >
                         Use in Other Apps
                       </button>
@@ -8637,7 +8724,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               <section
                 id="vx-toolbar-panel-chapters"
                 aria-label="Video Chapters"
-                className="rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+                className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5"
               >
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2 min-w-0">
@@ -8795,6 +8882,18 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               error={urlError}
               onDismiss={() => setUrlError('')}
               actions={[
+                ...(pendingFallbackEmbedRef.current
+                  ? [
+                      {
+                        label: 'Use Embed Player',
+                        onClick: () => {
+                          setUrlError('');
+                          tryActivateFallbackEmbed();
+                        },
+                        variant: 'primary' as const,
+                      },
+                    ]
+                  : []),
                 ...(activeOriginalUrl
                   ? [
                       {
@@ -8803,7 +8902,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                           setUrlError('');
                           void loadVideoUrl(activeOriginalUrl);
                         },
-                        variant: 'primary' as const,
+                        variant: pendingFallbackEmbedRef.current
+                          ? undefined
+                          : ('primary' as const),
                       },
                     ]
                   : []),

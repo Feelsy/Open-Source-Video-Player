@@ -53,9 +53,10 @@ export const AnimatedVideoThumbnail: React.FC<AnimatedVideoThumbnailProps> = ({
     setVideoFailed(false);
   }, [staticSrc, videoId, videoPreviewSrc]);
 
+  const encodedYtId = videoId ? encodeURIComponent(videoId) : '';
   const activeImgSrc =
-    shouldAnimate && kind === 'youtube' && videoId
-      ? `https://i.ytimg.com/vi/${videoId}/${YT_CYCLE_FRAMES[frameIndex]}`
+    shouldAnimate && kind === 'youtube' && encodedYtId && !imgFailed
+      ? `https://i.ytimg.com/vi/${encodedYtId}/${YT_CYCLE_FRAMES[frameIndex]}`
       : staticSrc;
 
   const canPlayHoverVideo =
@@ -80,12 +81,14 @@ export const AnimatedVideoThumbnail: React.FC<AnimatedVideoThumbnailProps> = ({
           onError={() => setVideoFailed(true)}
           className="w-full h-full object-cover"
         />
-      ) : activeImgSrc && !imgFailed ? (
+      ) : activeImgSrc && (!imgFailed || (shouldAnimate && kind === 'youtube' && Boolean(staticSrc))) ? (
         <img
-          src={activeImgSrc}
+          src={imgFailed && staticSrc ? staticSrc : activeImgSrc}
           alt={alt}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            if (!imgFailed) setImgFailed(true);
+          }}
           className={`w-full h-full object-cover transition-transform duration-300 ${
             shouldAnimate ? 'scale-[1.05]' : 'scale-100'
           }`}

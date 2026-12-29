@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, ExternalLink, Plus, RotateCcw, Smartphone, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Plus,
+  RotateCcw,
+  Smartphone,
+  Trash2,
+} from 'lucide-react';
 import { BrowserLaunchProfile, InjectorConfig, SiteRule } from '../types';
 import {
   buildBookmarkletUri,
@@ -15,7 +24,69 @@ interface CrossBrowserBridgeProps {
   rules: SiteRule[];
 }
 
+type BridgeFlagKey =
+  | 'preservePitch'
+  | 'antiResetGuard'
+  | 'vocalCompressor'
+  | 'autoPictureInPicture'
+  | 'sponsorBlockEnabled'
+  | 'blockVideoAds';
+
 const LAUNCH_SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16, 20];
+
+const BEHAVIOR_TOGGLES: Array<{
+  key: BridgeFlagKey;
+  title: string;
+  description: string;
+}> = [
+  {
+    key: 'preservePitch',
+    title: 'Smooth Pitch Lock',
+    description: 'Prevent chipmunk distortion at higher speeds',
+  },
+  {
+    key: 'antiResetGuard',
+    title: 'Anti-Reset Guard',
+    description: 'Stop sites from forcing playback back to 1x or 2x',
+  },
+  {
+    key: 'vocalCompressor',
+    title: 'Vocal Clarity EQ',
+    description: 'Level speech volume at 4x–20x',
+  },
+  {
+    key: 'autoPictureInPicture',
+    title: 'Auto PiP on Leave',
+    description: 'Float video when switching tabs or apps',
+  },
+  {
+    key: 'sponsorBlockEnabled',
+    title: 'SponsorBlock Skip',
+    description: 'Skip YouTube sponsor reads automatically',
+  },
+  {
+    key: 'blockVideoAds',
+    title: 'Video Ad Blocker',
+    description: 'Skip video ads and hide player overlays',
+  },
+];
+
+const TogglePill: React.FC<{ checked: boolean }> = ({ checked }) => (
+  <span
+    aria-hidden="true"
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+      checked
+        ? 'bg-[#00F0FF] border-[#00F0FF]'
+        : 'bg-[#070910] border-[#293858]'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 rounded-full transition-transform ${
+        checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+      }`}
+    />
+  </span>
+);
 
 export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
   config,
@@ -27,6 +98,15 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
   const [customAppPlatform, setCustomAppPlatform] = useState<string>('');
   const [customAppSpeed, setCustomAppSpeed] = useState<number>(1);
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const selectedTargetId = config.selectedTargetId || 'default';
   const appProfiles: BrowserLaunchProfile[] = config.appLaunchSpeeds || [];
@@ -35,15 +115,28 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
     [config]
   );
 
+  const enabledRulesCount = useMemo(
+    () => rules.filter((r) => r.enabled).length,
+    [rules]
+  );
+
   const bookmarkletUri = useMemo(() => buildBookmarkletUri(config), [config]);
   const userscriptText = useMemo(() => buildUserscriptFile(config, rules), [config, rules]);
   const iosShortcutText = useMemo(() => buildIOSShortcutScript(config), [config]);
+
+  const speedLabel = effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`;
 
   const copyPayload = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey(''), 2500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey('');
+        copyTimerRef.current = null;
+      }, 2500);
     } catch {
       setCopiedKey('');
     }
@@ -61,21 +154,21 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const toggleFlag = (
-    key:
-      | 'preservePitch'
-      | 'antiResetGuard'
-      | 'vocalCompressor'
-      | 'autoPictureInPicture'
-      | 'sponsorBlockEnabled'
-      | 'blockVideoAds'
-  ) => {
-    const current = config[key] !== undefined ? Boolean(config[key]) : true;
+  const toggleFlag = (key: BridgeFlagKey) => {
+    const current =
+      key === 'sponsorBlockEnabled' || key === 'blockVideoAds'
+        ? config[key] !== false
+        : Boolean(config[key]);
     onChangeConfig({
       ...config,
       [key]: !current,
     });
   };
+
+  const isFlagEnabled = (key: BridgeFlagKey): boolean =>
+    key === 'sponsorBlockEnabled' || key === 'blockVideoAds'
+      ? config[key] !== false
+      : Boolean(config[key]);
 
   const updateProfileSpeed = (id: string, speed: number) => {
     onChangeConfig({
@@ -123,32 +216,37 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Configuration Header Panel */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF]">
+    <div className="max-w-5xl mx-auto space-y-6">
+      {/* Bridge Defaults & Behavior */}
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF] tracking-wide">
               Cross-Browser &amp; App Bridge
             </h1>
-            <p className="text-sm text-[#8A9BB8] mt-1 max-w-2xl">
-              Launches at <strong className="text-[#00F0FF]">1x (Normal)</strong> by default so
-              websites and apps open naturally without breaking players, while letting you customize
-              per-browser or per-app launch speeds up to {config.maxSpeed}x.
+            <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1 max-w-2xl leading-relaxed">
+              Exports start at 1x (Normal) by default so players open cleanly, with optional
+              per-browser launch speeds up to{' '}
+              <span className="font-mono-tabular text-[#E6F1FF]">{config.maxSpeed}x</span>.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-[#8A9BB8]">Max Speed Cap</span>
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C]">
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="text-xs text-[#8A9BB8] whitespace-nowrap">Max Speed</span>
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C]"
+              role="group"
+              aria-label="Maximum speed cap"
+            >
               {[16, 20].map((cap) => (
                 <button
                   key={cap}
                   type="button"
                   onClick={() => onChangeConfig({ ...config, maxSpeed: cap })}
-                  className={`min-h-[44px] px-3.5 rounded-md font-mono-tabular text-xs font-bold transition ${
+                  className={`min-h-[36px] min-w-[48px] px-3 rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                     config.maxSpeed === cap
                       ? 'bg-[#00F0FF] text-[#07080D]'
-                      : 'text-[#8A9BB8] hover:text-white'
+                      : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
                   }`}
                 >
                   {cap}x
@@ -158,188 +256,59 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
           </div>
         </div>
 
-        {/* Behavior Toggles */}
-        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <button
-            type="button"
-            onClick={() => toggleFlag('preservePitch')}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.preservePitch
-                ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Smooth Pitch Lock</div>
-              <div className="text-[11px] text-[#8A9BB8]">Prevent chipmunk distortion</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.preservePitch ? 'text-[#00F0FF]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.preservePitch ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleFlag('antiResetGuard')}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.antiResetGuard
-                ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Anti-Reset Guard</div>
-              <div className="text-[11px] text-[#8A9BB8]">Stop sites forcing 1x/2x</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.antiResetGuard ? 'text-[#00F0FF]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.antiResetGuard ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleFlag('vocalCompressor')}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.vocalCompressor
-                ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Vocal Clarity EQ</div>
-              <div className="text-[11px] text-[#8A9BB8]">Level speech at 4x–20x</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.vocalCompressor ? 'text-[#00F0FF]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.vocalCompressor ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleFlag('autoPictureInPicture')}
-            aria-pressed={config.autoPictureInPicture}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.autoPictureInPicture
-                ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Auto PiP on Leave</div>
-              <div className="text-[11px] text-[#8A9BB8]">Float video when switching apps</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.autoPictureInPicture ? 'text-[#00F0FF]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.autoPictureInPicture ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleFlag('sponsorBlockEnabled')}
-            aria-pressed={config.sponsorBlockEnabled !== false}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.sponsorBlockEnabled !== false
-                ? 'bg-[#151B2B] border-[#00F0FF]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">SponsorBlock Skip</div>
-              <div className="text-[11px] text-[#8A9BB8]">Skip YouTube sponsor reads</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.sponsorBlockEnabled !== false ? 'text-[#00F0FF]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.sponsorBlockEnabled !== false ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleFlag('blockVideoAds')}
-            aria-pressed={config.blockVideoAds !== false}
-            className={`min-h-[56px] flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-              config.blockVideoAds !== false
-                ? 'bg-[#151B2B] border-[#FF2A6D]/55 text-[#E6F1FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Video Ad Blocker</div>
-              <div className="text-[11px] text-[#8A9BB8]">Skip video ads &amp; hide overlays</div>
-            </div>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                config.blockVideoAds !== false ? 'text-[#FF2A6D]' : 'text-[#5B6B88]'
-              }`}
-            >
-              {config.blockVideoAds !== false ? 'ON' : 'OFF'}
-            </span>
-          </button>
-
-          <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-[#23304C] bg-[#070910] px-4 py-2.5 flex items-center justify-between gap-3">
-            <div>
-              <span className="block text-xs font-semibold text-[#E6F1FF]">Default Launch Speed</span>
-              <span className="block text-[11px] text-[#8A9BB8]">Universal fallback across browsers &amp; apps</span>
-            </div>
-            <select
-              value={config.defaultSpeed}
-              onChange={(e) =>
-                onChangeConfig({ ...config, defaultSpeed: parseFloat(e.target.value) })
-              }
-              aria-label="Default launch speed"
-              className="min-h-[44px] rounded-md bg-[#151B2B] border border-[#293858] px-3 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
-            >
-              {LAUNCH_SPEED_OPTIONS.filter((v) => v <= config.maxSpeed).map((v) => (
-                <option key={v} value={v}>
-                  {v === 1 ? '1x (Normal)' : `${v}x`}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Hairline-divided behavior toggles */}
+        <div className="mt-5 pt-2 border-t border-[#1E2A42] grid grid-cols-1 md:grid-cols-2 md:gap-x-8">
+          {BEHAVIOR_TOGGLES.map((item) => {
+            const enabled = isFlagEnabled(item.key);
+            return (
+              <div
+                key={item.key}
+                className="border-b border-[#1E2A42] last:border-b-0 md:[&:nth-last-child(-n+2)]:border-b-0"
+              >
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  onClick={() => toggleFlag(item.key)}
+                  className="w-full min-h-[56px] py-3 flex items-center justify-between gap-4 text-left transition rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 group"
+                >
+                  <div className="min-w-0">
+                    <span className="block text-xs sm:text-sm font-semibold text-[#E6F1FF] group-hover:text-white transition-colors">
+                      {item.title}
+                    </span>
+                    <span className="block text-xs text-[#8A9BB8] mt-0.5 leading-snug">
+                      {item.description}
+                    </span>
+                  </div>
+                  <TogglePill checked={enabled} />
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
 
       {/* Per-Browser & App Launch Speed Profiles */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#1E2A42]">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold text-[#E6F1FF]">
               App &amp; Browser Launch Speeds
             </h2>
             <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Active export target: <span className="text-[#00F0FF]">{targetLabel}</span>
+              Active target: <span className="text-[#E6F1FF] font-medium">{targetLabel}</span>
               <span aria-hidden="true"> · </span>
-              Launch speed:{' '}
-              <span className="font-mono-tabular text-[#E6F1FF]">
+              <span className="font-mono-tabular text-[#00F0FF]">
                 {effectiveSpeed === 1 ? '1.00x (Normal)' : `${effectiveSpeed.toFixed(2)}x`}
               </span>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={resetAllLaunchSpeedsToNormal}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 py-2 text-xs font-medium text-[#8A9BB8] hover:text-[#E6F1FF] transition whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] hover:border-[#00F0FF]/45 transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset All to 1x
@@ -347,10 +316,11 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
             <button
               type="button"
               onClick={() => setShowAddForm((prev) => !prev)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-3.5 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap"
+              aria-expanded={showAddForm}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] px-3.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/60"
             >
               <Plus className="w-4 h-4" />
-              Add App / Browser
+              {showAddForm ? 'Close Form' : 'Add Profile'}
             </button>
           </div>
         </div>
@@ -358,43 +328,37 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
         {showAddForm && (
           <form
             onSubmit={handleAddProfile}
-            className="mb-4 rounded-lg bg-[#070910] border border-[#23304C] p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
+            className="py-4 border-b border-[#1E2A42] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
           >
-            <div>
-              <label htmlFor="custom-app-name" className="block text-[11px] text-[#8A9BB8] mb-1">
-                App or Browser Name
-              </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[#C7D4EA]">App or Browser Name</span>
               <input
                 id="custom-app-name"
                 type="text"
                 value={customAppName}
                 onChange={(e) => setCustomAppName(e.target.value)}
                 placeholder="e.g. Firefox Focus, Udemy"
-                className="w-full min-h-[44px] rounded-md bg-[#0D111C] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                className="w-full min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
-            </div>
-            <div>
-              <label htmlFor="custom-app-platform" className="block text-[11px] text-[#8A9BB8] mb-1">
-                Platform / Notes
-              </label>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[#C7D4EA]">Platform / Notes</span>
               <input
                 id="custom-app-platform"
                 type="text"
                 value={customAppPlatform}
                 onChange={(e) => setCustomAppPlatform(e.target.value)}
                 placeholder="e.g. Android · iOS"
-                className="w-full min-h-[44px] rounded-md bg-[#0D111C] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                className="w-full min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
-            </div>
-            <div>
-              <label htmlFor="custom-app-speed" className="block text-[11px] text-[#8A9BB8] mb-1">
-                Launch Speed
-              </label>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[#C7D4EA]">Launch Speed</span>
               <select
                 id="custom-app-speed"
                 value={customAppSpeed}
                 onChange={(e) => setCustomAppSpeed(parseFloat(e.target.value))}
-                className="w-full min-h-[44px] rounded-md bg-[#0D111C] border border-[#23304C] px-3 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
+                className="w-full min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
               >
                 {LAUNCH_SPEED_OPTIONS.filter((v) => v <= config.maxSpeed).map((v) => (
                   <option key={v} value={v}>
@@ -402,29 +366,31 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
             <button
               type="submit"
-              className="min-h-[44px] rounded-md bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition"
+              className="min-h-[40px] rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0"
             >
               Save Profile
             </button>
           </form>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {/* Universal Default Target Card */}
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {/* Universal Default Target */}
           <div
-            className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition ${
+            className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
               selectedTargetId === 'default'
-                ? 'bg-[#151B2B] border-[#00F0FF]/55'
-                : 'bg-[#070910] border-[#23304C]'
+                ? 'bg-[#151B2B]/80 border-[#00F0FF]/55'
+                : 'bg-[#070910]/60 border-[#23304C] hover:border-[#293858]'
             }`}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#E6F1FF]">Universal Default</p>
-                <p className="text-[11px] text-[#8A9BB8]">All browsers · Starts normal (1x)</p>
+                <p className="text-[11px] text-[#8A9BB8] mt-0.5">
+                  Fallback across all browsers &amp; apps
+                </p>
               </div>
               <select
                 value={config.defaultSpeed}
@@ -432,7 +398,7 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                   onChangeConfig({ ...config, defaultSpeed: parseFloat(e.target.value) })
                 }
                 aria-label="Universal default launch speed"
-                className="min-h-[40px] rounded-md bg-[#0D111C] border border-[#293858] px-2 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
+                className="min-h-[38px] shrink-0 rounded-md bg-[#0D111C] border border-[#293858] px-2 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
               >
                 {LAUNCH_SPEED_OPTIONS.filter((v) => v <= config.maxSpeed).map((v) => (
                   <option key={v} value={v}>
@@ -445,17 +411,17 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
             <button
               type="button"
               onClick={() => onChangeConfig({ ...config, selectedTargetId: 'default' })}
-              className={`min-h-[40px] w-full rounded-md text-xs font-semibold border transition ${
+              className={`min-h-[40px] w-full rounded-md text-xs font-semibold border transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                 selectedTargetId === 'default'
-                  ? 'bg-[#00F0FF] text-[#07080D] border-[#00F0FF]'
-                  : 'bg-[#0D111C] text-[#E6F1FF] border-[#293858] hover:border-[#00F0FF]/50'
+                  ? 'bg-[#00F0FF]/15 text-[#00F0FF] border-[#00F0FF]/60'
+                  : 'bg-[#0D111C] text-[#C7D4EA] border-[#293858] hover:text-[#E6F1FF] hover:border-[#00F0FF]/40'
               }`}
             >
-              {selectedTargetId === 'default' ? 'Active Export Target' : 'Use Universal Default'}
+              {selectedTargetId === 'default' ? 'Active Target' : 'Select Target'}
             </button>
           </div>
 
-          {/* Per-Browser & App Profile Cards */}
+          {/* Per-Browser & App Profiles */}
           {appProfiles.map((profile) => {
             const isSelected = selectedTargetId === profile.id;
             const isCustom = profile.id.startsWith('custom-');
@@ -466,35 +432,37 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
             return (
               <div
                 key={profile.id}
-                className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition ${
+                className={`rounded-lg border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
                   isSelected
-                    ? 'bg-[#151B2B] border-[#00F0FF]/55'
-                    : 'bg-[#070910] border-[#23304C]'
+                    ? 'bg-[#151B2B]/80 border-[#00F0FF]/55'
+                    : 'bg-[#070910]/60 border-[#23304C] hover:border-[#293858]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-semibold text-[#E6F1FF] truncate">{profile.name}</p>
+                      <p className="text-sm font-semibold text-[#E6F1FF] truncate">
+                        {profile.name}
+                      </p>
                       {isCustom && (
                         <button
                           type="button"
                           onClick={() => handleDeleteProfile(profile.id)}
                           aria-label={`Remove ${profile.name}`}
-                          className="text-[#8A9BB8] hover:text-[#FF6B9A] transition"
+                          className="p-1 text-[#8A9BB8] hover:text-[#FF6B9A] transition shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#8A9BB8] truncate">{profile.platform}</p>
+                    <p className="text-[11px] text-[#8A9BB8] truncate mt-0.5">{profile.platform}</p>
                   </div>
 
                   <select
                     value={profile.launchSpeed}
                     onChange={(e) => updateProfileSpeed(profile.id, parseFloat(e.target.value))}
                     aria-label={`${profile.name} launch speed`}
-                    className="min-h-[40px] rounded-md bg-[#0D111C] border border-[#293858] px-2 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
+                    className="min-h-[38px] shrink-0 rounded-md bg-[#0D111C] border border-[#293858] px-2 text-xs font-mono-tabular text-[#00F0FF] focus:outline-none focus:border-[#00F0FF]"
                   >
                     {LAUNCH_SPEED_OPTIONS.filter((v) => v <= config.maxSpeed).map((v) => (
                       <option key={v} value={v}>
@@ -508,20 +476,20 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeConfig({ ...config, selectedTargetId: profile.id })}
-                    className={`flex-1 min-h-[40px] rounded-md text-xs font-semibold border transition whitespace-nowrap ${
+                    className={`flex-1 min-h-[40px] rounded-md text-xs font-semibold border transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                       isSelected
-                        ? 'bg-[#00F0FF] text-[#07080D] border-[#00F0FF]'
-                        : 'bg-[#0D111C] text-[#E6F1FF] border-[#293858] hover:border-[#00F0FF]/50'
+                        ? 'bg-[#00F0FF]/15 text-[#00F0FF] border-[#00F0FF]/60'
+                        : 'bg-[#0D111C] text-[#C7D4EA] border-[#293858] hover:text-[#E6F1FF] hover:border-[#00F0FF]/40'
                     }`}
                   >
-                    {isSelected ? 'Active Export Target' : 'Select Target'}
+                    {isSelected ? 'Active Target' : 'Select Target'}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => copyPayload(`profile-${profile.id}`, profileUri)}
+                    onClick={() => void copyPayload(`profile-${profile.id}`, profileUri)}
                     aria-label={`Copy ${profile.name} bookmarklet`}
-                    className="min-h-[40px] px-3 inline-flex items-center gap-1 rounded-md bg-[#0D111C] border border-[#293858] text-xs font-medium text-[#C7D4EA] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                    className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-md bg-[#0D111C] border border-[#293858] text-xs font-medium text-[#C7D4EA] hover:text-[#E6F1FF] hover:border-[#00F0FF]/40 transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50"
                   >
                     {copiedKey === `profile-${profile.id}` ? (
                       <>
@@ -530,7 +498,7 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        <Copy className="w-3.5 h-3.5 text-[#8A9BB8]" />
                         Copy
                       </>
                     )}
@@ -542,29 +510,28 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
         </div>
       </section>
 
-      {/* 3 Deployment Targets */}
+      {/* Export Targets */}
       <div className="space-y-3">
         <CollapsibleSection
           id="vx-bridge-bookmarklet"
           title="01. Universal Floating Bookmarklet"
-          summary={`${targetLabel} · Launch ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          summary={`${targetLabel} · ${speedLabel}`}
           defaultOpen={true}
           storageKey="velox_bridge_bookmarklet_open_v1"
         >
-          <p className="text-xs text-[#C7D4EA] leading-relaxed">
-            Save as a browser bookmark named <strong className="text-[#00F0FF]">Velox</strong> in
-            Brave, DuckDuckGo, Safari, or Chrome. Starts at{' '}
-            <strong className="text-[#00F0FF]">
-              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </strong>{' '}
-            and lets you jump up to {config.maxSpeed}x on tap.
+          <p className="text-xs sm:text-sm text-[#8A9BB8] leading-relaxed max-w-2xl">
+            Save as a browser bookmark named <span className="text-[#E6F1FF] font-medium">Velox</span>{' '}
+            in Brave, DuckDuckGo, Safari, or Chrome. Launches at{' '}
+            <span className="font-mono-tabular text-[#E6F1FF] font-medium">{speedLabel}</span> and
+            scales up to <span className="font-mono-tabular text-[#E6F1FF]">{config.maxSpeed}x</span>{' '}
+            on tap.
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2.5">
             <button
               type="button"
-              onClick={() => copyPayload('bookmarklet', bookmarkletUri)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2.5 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition shadow-[0_0_14px_rgba(0,240,255,0.2)]"
+              onClick={() => void copyPayload('bookmarklet', bookmarkletUri)}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/60"
             >
               {copiedKey === 'bookmarklet' ? (
                 <>
@@ -583,12 +550,12 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
               href={bookmarkletUri}
               onClick={(e) => {
                 e.preventDefault();
-                copyPayload('bookmarklet', bookmarkletUri);
+                void copyPayload('bookmarklet', bookmarkletUri);
               }}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#00F0FF]" />
-              Drag to Desktop Bar: Velox ({effectiveSpeed}x)
+              Drag to Bookmarks Bar: Velox ({effectiveSpeed}x)
             </a>
           </div>
         </CollapsibleSection>
@@ -596,35 +563,32 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
         <CollapsibleSection
           id="vx-bridge-userscript"
           title="02. Auto-Attach Mobile Userscript"
-          summary={`${rules.filter((r) => r.enabled).length} enabled sites · ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          summary={`${enabledRulesCount} enabled sites · ${speedLabel}`}
           defaultOpen={false}
           storageKey="velox_bridge_userscript_open_v1"
         >
-          <p className="text-xs text-[#C7D4EA] leading-relaxed">
-            Automatically attaches on your enabled domains ({rules.filter((r) => r.enabled).length}{' '}
-            sites, including DuckDuckGo Videos) at{' '}
-            <strong className="text-[#00F0FF]">
-              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </strong>
-            . Compatible with <strong className="text-[#00F0FF]">Brave</strong>, Safari{' '}
-            <strong className="text-[#00F0FF]">Userscripts / Stay</strong>, and{' '}
-            <strong className="text-[#00F0FF]">Kiwi / Firefox</strong>.
+          <p className="text-xs sm:text-sm text-[#8A9BB8] leading-relaxed max-w-2xl">
+            Automatically attaches on your{' '}
+            <span className="font-mono-tabular text-[#E6F1FF]">{enabledRulesCount}</span> enabled
+            domains at{' '}
+            <span className="font-mono-tabular text-[#E6F1FF] font-medium">{speedLabel}</span>.
+            Works with Brave, Safari Userscripts / Stay, and Kiwi / Firefox.
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={downloadUserscript}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 py-2.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/60"
             >
-              <Download className="w-4 h-4 text-[#00F0FF]" />
+              <Download className="w-4 h-4" />
               Download velox-bridge.user.js
             </button>
 
             <button
               type="button"
-              onClick={() => copyPayload('userscript', userscriptText)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#070910] border border-[#23304C] px-4 py-2 text-xs font-medium text-[#C7D4EA] hover:text-white transition"
+              onClick={() => void copyPayload('userscript', userscriptText)}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
             >
               {copiedKey === 'userscript' ? (
                 <>
@@ -633,7 +597,7 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                 </>
               ) : (
                 <>
-                  <Copy className="w-4 h-4" />
+                  <Copy className="w-4 h-4 text-[#8A9BB8]" />
                   Copy Userscript Source
                 </>
               )}
@@ -644,29 +608,28 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
         <CollapsibleSection
           id="vx-bridge-shortcut"
           title="03. iOS Share-Sheet Shortcut"
-          summary={`Safari & in-app players · ${effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}`}
+          summary={`Safari & in-app players · ${speedLabel}`}
           defaultOpen={false}
           storageKey="velox_bridge_shortcut_open_v1"
         >
-          <p className="text-xs text-[#C7D4EA] leading-relaxed">
-            Create a Shortcut with <strong className="text-[#00F0FF]">Run JavaScript on Webpage</strong>{' '}
-            enabled in the Share Sheet. Launches at{' '}
-            <strong className="text-[#00F0FF]">
-              {effectiveSpeed === 1 ? '1x (Normal)' : `${effectiveSpeed}x`}
-            </strong>{' '}
-            when crossing over from Safari or in-app web players.
+          <p className="text-xs sm:text-sm text-[#8A9BB8] leading-relaxed max-w-2xl">
+            Create a Shortcut with{' '}
+            <span className="text-[#E6F1FF] font-medium">Run JavaScript on Webpage</span> enabled in
+            the Share Sheet. Launches at{' '}
+            <span className="font-mono-tabular text-[#E6F1FF] font-medium">{speedLabel}</span> from
+            Safari or in-app web players.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => copyPayload('shortcut', iosShortcutText)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#FF2A6D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#ff4781] transition shadow-[0_0_14px_rgba(255,42,109,0.22)]"
+              onClick={() => void copyPayload('shortcut', iosShortcutText)}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/60"
             >
               {copiedKey === 'shortcut' ? (
                 <>
                   <Check className="w-4 h-4" />
-                  Copied Shortcut Payload
+                  Copied Shortcut Script
                 </>
               ) : (
                 <>
@@ -675,8 +638,8 @@ export const CrossBrowserBridge: React.FC<CrossBrowserBridgeProps> = ({
                 </>
               )}
             </button>
-            <p className="text-[11px] text-[#8A9BB8]">
-              Includes required <code className="font-mono-tabular">completion(true)</code> callback
+            <p className="text-xs text-[#8A9BB8]">
+              Includes required <code className="font-mono-tabular text-[#C7D4EA]">completion(true)</code> callback
             </p>
           </div>
         </CollapsibleSection>

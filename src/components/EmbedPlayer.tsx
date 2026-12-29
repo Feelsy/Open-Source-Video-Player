@@ -24,6 +24,8 @@ const ALLOWED_CLIENT_EMBED_ORIGINS = new Set<string>([
   'https://streamable.com',
   'https://player.bilibili.com',
   'https://rumble.com',
+  'https://www.bitchute.com',
+  'https://bitchute.com',
   'https://odysee.com',
   'https://archive.org',
   'https://www.instagram.com',
@@ -230,6 +232,24 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   const onEmbedErrorRef = useRef(onEmbedError);
   onEmbedErrorRef.current = onEmbedError;
   const lastReportedTimeRef = useRef<{ cur: number; dur: number }>({ cur: -1, dur: -1 });
+  const ytReadyRef = useRef<boolean>(false);
+  const vimeoReadyRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const pendingYtSeekRef = useRef<number | null>(null);
+  const pendingVimeoSeekRef = useRef<number | null>(null);
+
+  // Reset per-video tracking refs whenever the active source, video ID, or history mode changes
+  useEffect(() => {
+    lastReportedTimeRef.current = { cur: -1, dur: -1 };
+    lastSkippedRef.current = null;
+    sponsorMutedRef.current = false;
+    ytReadyRef.current = false;
+    vimeoReadyRef.current = false;
+    pendingYtSeekRef.current = null;
+    pendingVimeoSeekRef.current = null;
+    vimeoTimeRef.current = { currentTime: 0, duration: 0, playing: false };
+  }, [kind, videoId, registerWatchHistory]);
 
   // Mount YouTube player
   useEffect(() => {
@@ -277,6 +297,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
                 iframe.setAttribute('loading', 'eager');
               }
               const nativeRate = Math.min(2, Math.max(0.25, speedRef.current));
+              let initialReportedTime = 0;
               try {
                 e.target.setPlaybackRate(nativeRate);
                 const avail = e.target.getAvailableQualityLevels?.() || [];
@@ -290,19 +311,29 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
                   avail.map((l) => fromYouTubeQuality(l)).filter((l) => l !== 'Auto')
                 );
                 if (initialSeekSecRef.current && initialSeekSecRef.current > 0) {
+                  initialReportedTime = initialSeekSecRef.current;
                   e.target.seekTo(initialSeekSecRef.current, true);
                   initialSeekSecRef.current = undefined;
+                  pendingYtSeekRef.current = null;
                   onInitialSeekAppliedRef.current?.();
+                } else if (pendingYtSeekRef.current !== null) {
+                  initialReportedTime = Math.max(0, pendingYtSeekRef.current);
+                  e.target.seekTo(initialReportedTime, true);
+                  pendingYtSeekRef.current = null;
                 }
                 if (mutedRef.current) {
                   e.target.mute?.();
                 } else {
                   e.target.unMute?.();
                 }
+                ytReadyRef.current = true;
+                if (isPlayingRef.current) {
+                  e.target.playVideo();
+                }
               } catch {
-                // Ignore
+                ytReadyRef.current = true;
               }
-              onTimeUpdateRef.current(0, e.target.getDuration() || 0);
+              onTimeUpdateRef.current(initialReportedTime, e.target.getDuration() || 0);
             },
             onPlaybackQualityChange: (e) => {
               if (cancelled) return;
@@ -581,7 +612,11 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   // always jumps to the target timestamp (e.g. 0 or clipStart) prior to resuming playback.
   useEffect(() => {
     if (seekToRequest === null) return;
-    if (kind === 'youtube' && ytPlayerRef.current) {
+    if (kind === 'youtube') {
+      if (!ytReadyRef.current || !ytPlayerRef.current) {
+        pendingYtSeekRef.current = Math.max(0, seekToRequest);
+        return;
+      }
       try {
         const dur = ytPlayerRef.current.getDuration() || 0;
         let target = Math.max(0, seekToRequest);
@@ -592,7 +627,11 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
       } catch {
         // Ignore
       }
-    } else if (kind === 'vimeo' && vimeoIframeRef.current?.contentWindow) {
+    } else if (kind === 'vimeo') {
+      if (!vimeoReadyRef.current || !vimeoIframeRef.current?.contentWindow) {
+        pendingVimeoSeekRef.current = Math.max(0, seekToRequest);
+        return;
+      }
       vimeoIframeRef.current.contentWindow.postMessage(
         JSON.stringify({ method: 'setCurrentTime', value: Math.max(0, seekToRequest) }),
         'https://player.vimeo.com'
@@ -602,7 +641,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
 
   // Sync Play/Pause requests from Velox transport buttons
   useEffect(() => {
-    if (kind === 'youtube' && ytPlayerRef.current) {
+    if (kind === 'youtube' && ytReadyRef.current && ytPlayerRef.current) {
       try {
         const state = ytPlayerRef.current.getPlayerState();
         if (isPlaying && state !== 1) ytPlayerRef.current.playVideo();
@@ -610,7 +649,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
       } catch {
         // Ignore if not ready
       }
-    } else if (kind === 'vimeo' && vimeoIframeRef.current?.contentWindow) {
+    } else if (kind === 'vimeo' && vimeoReadyRef.current && vimeoIframeRef.current?.contentWindow) {
       vimeoIframeRef.current.contentWindow.postMessage(
         JSON.stringify({ method: isPlaying ? 'play' : 'pause' }),
         'https://player.vimeo.com'
@@ -679,13 +718,28 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
             qualityRef.current === 'auto' ? 'Auto' : toVimeoQuality(qualityRef.current).toUpperCase(),
             ['240p', '360p', '540p', '720p', '1080p', '2K', '4K']
           );
+          vimeoReadyRef.current = true;
+          win.postMessage(
+            JSON.stringify({ method: 'setVolume', value: mutedRef.current ? 0 : 1 }),
+            'https://player.vimeo.com'
+          );
           if (initialSeekSecRef.current && initialSeekSecRef.current > 0) {
             win.postMessage(
               JSON.stringify({ method: 'setCurrentTime', value: initialSeekSecRef.current }),
               'https://player.vimeo.com'
             );
             initialSeekSecRef.current = undefined;
+            pendingVimeoSeekRef.current = null;
             onInitialSeekAppliedRef.current?.();
+          } else if (pendingVimeoSeekRef.current !== null) {
+            win.postMessage(
+              JSON.stringify({ method: 'setCurrentTime', value: Math.max(0, pendingVimeoSeekRef.current) }),
+              'https://player.vimeo.com'
+            );
+            pendingVimeoSeekRef.current = null;
+          }
+          if (isPlayingRef.current) {
+            win.postMessage(JSON.stringify({ method: 'play' }), 'https://player.vimeo.com');
           }
         } else if (data.event === 'play') {
           vimeoTimeRef.current.playing = true;
@@ -762,14 +816,16 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
         const extra = speedRef.current - 2;
         const rawNext = vimeoTimeRef.current.currentTime + extra * dt;
         const loop = loopRangeRef.current;
-        const next =
-          loop?.enabled && loop.end > loop.start && rawNext >= loop.end
-            ? loop.start
-            : Math.min(vimeoTimeRef.current.duration - 0.25, rawNext);
-        vimeoIframeRef.current?.contentWindow?.postMessage(
-          JSON.stringify({ method: 'setCurrentTime', value: next }),
-          'https://player.vimeo.com'
-        );
+        const isLoopWrap = Boolean(loop?.enabled && loop.end > loop.start && rawNext >= loop.end);
+        const next = isLoopWrap
+          ? loop!.start
+          : Math.min(vimeoTimeRef.current.duration - 0.25, rawNext);
+        if (isLoopWrap || next > vimeoTimeRef.current.currentTime + 0.05) {
+          vimeoIframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({ method: 'setCurrentTime', value: next }),
+            'https://player.vimeo.com'
+          );
+        }
       }
     }, 250);
 
@@ -793,6 +849,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     )}&parent=${encodeURIComponent(parentHost)}&muted=${muted ? 'true' : 'false'}&autoplay=true`;
     return (
       <iframe
+        key={`twitch-${videoId}`}
         src={twitchSrc}
         title={`Twitch livestream player: ${videoId}`}
         referrerPolicy={registerWatchHistory ? 'strict-origin-when-cross-origin' : 'no-referrer'}
@@ -818,6 +875,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     )}?autoplay=1&music_info=1&description=1&rel=0`;
     return (
       <iframe
+        key={`tiktok-${safeTikTokId}`}
         src={tiktokSrc}
         title={`TikTok video player: ${safeTikTokId}`}
         referrerPolicy="no-referrer"
@@ -844,6 +902,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     return (
       <div className="w-full h-full flex items-center justify-center bg-[#070910] overflow-y-auto p-3">
         <iframe
+          key={`telegram-${safePostPath}`}
           src={telegramSrc}
           title={`Telegram post player: ${safePostPath}`}
           referrerPolicy="no-referrer"
@@ -892,6 +951,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
     }
     return (
       <iframe
+        key={safeSrc}
         src={safeSrc}
         title={providerLabel ? `${providerLabel} video player` : 'Embedded video player'}
         referrerPolicy="no-referrer"
@@ -905,6 +965,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
 
   return (
     <iframe
+      key={`vimeo-${videoId}`}
       ref={vimeoIframeRef}
       src={`https://player.vimeo.com/video/${encodeURIComponent(videoId)}?api=1&playsinline=1&title=0&byline=0&portrait=0&dnt=1`}
       title="Vimeo video player"

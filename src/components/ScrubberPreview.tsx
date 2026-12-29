@@ -155,7 +155,7 @@ export const ScrubberPreview: React.FC<ScrubberPreviewProps> = ({
         {sourceType === 'hls' && (
           <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0D111C] to-[#070910] text-[#C7D4EA]">
             <Tv className="w-5 h-5 text-[#00F0FF]" />
-            <span className="text-[10px] font-mono-tabular uppercase tracking-wider">
+            <span className="text-[10px] font-mono-tabular">
               HLS Stream {activeQualityLabel ? `· ${activeQualityLabel}` : ''}
             </span>
           </div>
@@ -164,7 +164,7 @@ export const ScrubberPreview: React.FC<ScrubberPreviewProps> = ({
         {sourceType === 'vimeo' && (
           <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#0D111C] to-[#070910] text-[#C7D4EA]">
             <Film className="w-5 h-5 text-[#00F0FF]" />
-            <span className="text-[10px] font-mono-tabular uppercase tracking-wider">
+            <span className="text-[10px] font-mono-tabular">
               Vimeo Timeline
             </span>
           </div>

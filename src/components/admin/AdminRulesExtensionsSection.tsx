@@ -158,17 +158,17 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="inline-flex items-center p-1 rounded-lg bg-[#070910] border border-[#23304C]">
           <button
             type="button"
             onClick={() => {
               setSubTab('rules');
               setErrorMsg('');
             }}
-            className={`vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase border transition whitespace-nowrap ${
+            className={`rounded-md min-h-[34px] px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'rules'
-                ? 'vx-btn-cyber'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                ? 'bg-[#00F0FF]/12 text-[#00F0FF]'
+                : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
             }`}
           >
             Global Site Rules ({rules.length})
@@ -179,10 +179,10 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
               setSubTab('extensions');
               setErrorMsg('');
             }}
-            className={`vx-chamfer-sm min-h-[40px] px-4 text-xs font-bold uppercase border transition whitespace-nowrap ${
+            className={`rounded-md min-h-[34px] px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'extensions'
-                ? 'vx-btn-cyber'
-                : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                ? 'bg-[#00F0FF]/12 text-[#00F0FF]'
+                : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
             }`}
           >
             Extension Allowlist ({extensions.length})
@@ -211,7 +211,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
       )}
 
       {subTab === 'rules' ? (
-        <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
@@ -225,7 +225,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
               <button
                 type="button"
                 onClick={() => onSyncRulesToLocal(rules.filter((r) => r.enabled))}
-                className="vx-btn-green vx-chamfer-sm min-h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold uppercase whitespace-nowrap"
+                className="rounded-lg min-h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold border border-[#00FF88]/40 bg-[#00FF88]/10 text-[#00FF88] hover:bg-[#00FF88]/18 transition-colors whitespace-nowrap shrink-0"
               >
                 <DownloadCloud className="w-3.5 h-3.5" />
                 Sync to My Rules
@@ -264,7 +264,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
               <button
                 type="submit"
                 disabled={busy}
-                className="vx-btn-cyber vx-chamfer-sm sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold uppercase whitespace-nowrap"
+                className="rounded-lg sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Rule
@@ -332,8 +332,10 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
                             <button
                               type="button"
                               onClick={() => onSaveRule({ ...rule, enabled: !rule.enabled })}
-                              className={`vx-chamfer-sm min-h-[34px] px-3 text-xs font-semibold border whitespace-nowrap ${
-                                rule.enabled ? 'vx-btn-dashed' : 'vx-btn-green'
+                              className={`rounded-lg min-h-[34px] px-3 text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                                rule.enabled
+                                  ? 'border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#293858]'
+                                  : 'border-[#00FF88]/40 bg-[#00FF88]/10 text-[#00FF88] hover:bg-[#00FF88]/18'
                               }`}
                             >
                               {rule.enabled ? 'Pause' : 'Enable'}
@@ -342,7 +344,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
                               type="button"
                               onClick={() => onDeleteRule(rule)}
                               aria-label={`Delete ${rule.domain}`}
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#FF6B9A]"
+                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/40 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -357,7 +359,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
           )}
         </section>
       ) : (
-        <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
@@ -373,10 +375,10 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
                   key={st}
                   type="button"
                   onClick={() => setExtStatusFilter(st)}
-                  className={`vx-chamfer-sm min-h-[34px] px-3 text-xs font-semibold border capitalize ${
+                  className={`rounded-lg min-h-[34px] px-3 text-xs font-semibold border capitalize transition-colors whitespace-nowrap shrink-0 ${
                     extStatusFilter === st
-                      ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
+                      ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
+                      : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
                   }`}
                 >
                   {st}
@@ -425,7 +427,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
               <button
                 type="submit"
                 disabled={busy}
-                className="vx-btn-cyber vx-chamfer-sm sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold uppercase whitespace-nowrap"
+                className="rounded-lg sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Save
@@ -515,7 +517,7 @@ export const AdminRulesExtensionsSection: React.FC<AdminRulesExtensionsSectionPr
                             type="button"
                             onClick={() => onDeleteExtension(ext)}
                             aria-label={`Remove ${ext.name}`}
-                            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#FF6B9A]"
+                            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-[#23304C] bg-[#070910] text-[#8A9BB8] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/40 transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

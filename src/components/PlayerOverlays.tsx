@@ -100,7 +100,7 @@ export const AudioOnlyDeck: React.FC<AudioOnlyDeckProps> = ({
           type="button"
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-          className="min-h-[56px] min-w-[56px] rounded-full bg-[#00F0FF] text-[#07080D] flex items-center justify-center hover:bg-[#4DF5FF] transition shadow-[0_0_20px_rgba(0,240,255,0.28)] shrink-0"
+          className="min-h-[56px] min-w-[56px] rounded-full bg-[#00F0FF] text-[#07080D] flex items-center justify-center hover:bg-[#4DF5FF] transition-colors shrink-0"
         >
           {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
         </button>
@@ -236,7 +236,7 @@ export const UpNextOutroCard: React.FC<UpNextOutroCardProps> = ({
       className="absolute bottom-3 right-3 z-[22] w-[260px] sm:w-[300px] rounded-xl bg-[#070910]/95 border border-[#00F0FF]/55 p-2.5 shadow-2xl backdrop-blur-md space-y-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#00F0FF] inline-flex items-center gap-1">
+        <span className="text-xs font-semibold text-[#00F0FF] inline-flex items-center gap-1">
           <SkipForward className="w-3.5 h-3.5" />
           Up Next
         </span>
@@ -316,7 +316,7 @@ export const AutoplayCountdownOverlay: React.FC<AutoplayCountdownOverlayProps> =
       )}
       <div className="relative z-10 w-full max-w-md rounded-xl bg-[#0D111C]/95 border border-[#00F0FF]/55 p-4 sm:p-5 shadow-2xl space-y-3.5">
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-bold uppercase tracking-wider text-[#00F0FF]">
+          <span className="font-semibold text-[#00F0FF]">
             Up Next in {secondsLeft}s
           </span>
           <span className="text-[#8A9BB8]">Autoplay Preview</span>
@@ -388,12 +388,10 @@ interface EndedRecommendationsOverlayProps {
 
 export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayProps> = ({
   posterUrl,
-  title,
   recommendations,
   showRecommendations,
   isFullscreen = false,
   clipRange = null,
-  onReplay,
   onReplayClip,
   onSelectRecommendation,
 }) => {
@@ -426,7 +424,7 @@ export const EndedRecommendationsOverlay: React.FC<EndedRecommendationsOverlayPr
 
       <div className="relative z-10 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#00F0FF]">
+          <p className="text-xs font-semibold text-[#00F0FF]">
             Finished
           </p>
         </div>

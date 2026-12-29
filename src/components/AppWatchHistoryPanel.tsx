@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -25,12 +25,16 @@ import {
   canResumeEntry,
   computeWatchHistoryStats,
   computeWatchPercent,
+  extractFrameThumbnailFromVideoUrl,
   formatClockSec,
   formatDurationCompact,
   formatHistoryTimestamp,
   getHistoryEntryPlatform,
+  getHistoryFaviconUrls,
+  getHistoryThumbnail,
   matchesHistoryFilters,
 } from '../utils/appWatchHistory';
+import { fetchLinkPreview } from '../utils/linkPreview';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
 import { PythonToolboxPanel } from './PythonToolboxPanel';
@@ -47,6 +51,7 @@ interface AppWatchHistoryPanelProps {
   onOpenSpeedLab?: () => void;
   onDeleteEntry: (id: string) => void;
   onClearHistory: () => void;
+  onUpdateEntryThumbnail?: (id: string, thumbnailUrl: string, durationSec?: number) => void;
 }
 
 type HistoryFilter = 'all' | 'streams' | 'youtube' | 'files';
@@ -66,11 +71,64 @@ function sourceLabel(kind: WatchHistorySourceKind): string {
   }
 }
 
+const SiteFaviconTile: React.FC<{ entry: WatchHistoryEntry }> = ({ entry }) => {
+  const candidates = useMemo(() => getHistoryFaviconUrls(entry), [entry]);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const platform = getHistoryEntryPlatform(entry);
+
+  useEffect(() => {
+    setCandidateIdx(0);
+  }, [entry.id, entry.hostname, entry.url]);
+
+  const activeSrc = candidateIdx < candidates.length ? candidates[candidateIdx] : null;
+
+  const renderFallbackIcon = () => {
+    switch (entry.sourceKind) {
+      case 'youtube':
+        return <Youtube className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#FF2A6D]" />;
+      case 'hls':
+        return <Radio className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#00F0FF]" />;
+      case 'file':
+        return <FileVideo className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#00F0FF]" />;
+      case 'vimeo':
+        return <Film className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#00F0FF]" />;
+      default:
+        return <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#C7D4EA]" />;
+    }
+  };
+
+  return (
+    <div
+      title={platform.label}
+      aria-label={`Source website: ${platform.label}`}
+      className="w-5 h-5 sm:w-6 sm:h-6 rounded bg-[#07080D]/85 border border-[#23304C]/90 backdrop-blur-sm shadow-sm flex items-center justify-center overflow-hidden"
+    >
+      {activeSrc ? (
+        <img
+          src={activeSrc}
+          alt={`${platform.label} icon`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setCandidateIdx((prev) => prev + 1)}
+          className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain rounded-[2px]"
+        />
+      ) : (
+        renderFallbackIcon()
+      )}
+    </div>
+  );
+};
+
 const HistoryThumbnail: React.FC<{
   entry: WatchHistoryEntry;
   animatedThumbnails: boolean;
 }> = ({ entry, animatedThumbnails }) => {
   const percent = computeWatchPercent(entry.lastPositionSec, entry.durationSec);
+  const resolvedStaticSrc = getHistoryThumbnail(
+    entry.sourceKind,
+    entry.videoId,
+    entry.thumbnailUrl
+  );
 
   const renderFallbackIcon = () => {
     switch (entry.sourceKind) {
@@ -87,19 +145,23 @@ const HistoryThumbnail: React.FC<{
     }
   };
 
+  const isDirectVideoPreview =
+    entry.sourceKind === 'url' &&
+    Boolean(entry.url && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(entry.url));
+
   return (
     <AnimatedVideoThumbnail
       animatedEnabled={animatedThumbnails}
       kind={
         entry.sourceKind === 'youtube'
           ? 'youtube'
-          : entry.sourceKind === 'url'
+          : isDirectVideoPreview
             ? 'video'
             : 'other'
       }
       videoId={entry.videoId}
-      staticSrc={entry.thumbnailUrl}
-      videoPreviewSrc={entry.sourceKind === 'url' ? entry.url : undefined}
+      staticSrc={resolvedStaticSrc}
+      videoPreviewSrc={isDirectVideoPreview ? entry.url : undefined}
       alt={entry.title}
       durationLabel={entry.durationSec > 0 ? formatClockSec(entry.durationSec) : undefined}
       progressPercent={percent}
@@ -121,6 +183,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
   onOpenSpeedLab,
   onDeleteEntry,
   onClearHistory,
+  onUpdateEntryThumbnail,
 }) => {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -129,6 +192,94 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
   const [queueNotice, setQueueNotice] = useState<string>('');
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
+  const attemptedThumbIdsRef = useRef<Set<string>>(new Set());
+  const backfillQueueRef = useRef<WatchHistoryEntry[]>([]);
+  const activeWorkersRef = useRef<number>(0);
+  const unmountedRef = useRef<boolean>(false);
+  const queueNoticeTimerRef = useRef<number | null>(null);
+  const onUpdateEntryThumbnailRef = useRef(onUpdateEntryThumbnail);
+  onUpdateEntryThumbnailRef.current = onUpdateEntryThumbnail;
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (queueNoticeTimerRef.current !== null) {
+        window.clearTimeout(queueNoticeTimerRef.current);
+        queueNoticeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Automatically backfill missing thumbnails for previously saved history entries (max 2 concurrent)
+  useEffect(() => {
+    if (!onUpdateEntryThumbnailRef.current) return;
+
+    for (const entry of entries) {
+      if (entry.thumbnailUrl) continue;
+      if (attemptedThumbIdsRef.current.has(entry.id)) continue;
+      const canFetch =
+        (entry.sourceKind === 'youtube' && Boolean(entry.videoId)) ||
+        Boolean(entry.url && /^https?:\/\//i.test(entry.url));
+      if (!canFetch) continue;
+      attemptedThumbIdsRef.current.add(entry.id);
+      backfillQueueRef.current.push(entry);
+    }
+
+    if (backfillQueueRef.current.length === 0) return;
+
+    const runWorker = async () => {
+      activeWorkersRef.current += 1;
+      try {
+        while (!unmountedRef.current && backfillQueueRef.current.length > 0) {
+          const entry = backfillQueueRef.current.shift();
+          if (!entry) break;
+
+          if (entry.sourceKind === 'youtube' && entry.videoId) {
+            const ytThumb = getHistoryThumbnail('youtube', entry.videoId);
+            if (ytThumb && !unmountedRef.current) {
+              onUpdateEntryThumbnailRef.current?.(entry.id, ytThumb);
+            }
+            continue;
+          }
+
+          if (!entry.url) continue;
+
+          let foundThumb: string | undefined;
+          let foundDur: number | undefined;
+          try {
+            const preview = await fetchLinkPreview(entry.url);
+            if (preview?.thumbnailUrl && /^https?:\/\//i.test(preview.thumbnailUrl)) {
+              foundThumb = preview.thumbnailUrl;
+            }
+            if (preview?.durationSec && preview.durationSec > 0) {
+              foundDur = preview.durationSec;
+            }
+          } catch {
+            // Proceed to video frame fallback below
+          }
+
+          if (
+            !foundThumb &&
+            !unmountedRef.current &&
+            (entry.sourceKind === 'url' || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(entry.url))
+          ) {
+            foundThumb = await extractFrameThumbnailFromVideoUrl(entry.url);
+          }
+
+          if (foundThumb && !unmountedRef.current) {
+            onUpdateEntryThumbnailRef.current?.(entry.id, foundThumb, foundDur);
+          }
+        }
+      } finally {
+        activeWorkersRef.current = Math.max(0, activeWorkersRef.current - 1);
+      }
+    };
+
+    while (activeWorkersRef.current < 2 && backfillQueueRef.current.length > 0) {
+      void runWorker();
+    }
+  }, [entries]);
 
   const allDomainFacets = useMemo(() => buildHistoryDomainFacets(entries), [entries]);
   const stats = useMemo(() => computeWatchHistoryStats(entries), [entries]);
@@ -181,15 +332,21 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
   const handleQueueClick = (entry: WatchHistoryEntry) => {
     onAddEntryToQueue(entry);
     setQueueNotice(`Added "${entry.title}" to your Speed Lab Queue.`);
-    setTimeout(() => setQueueNotice(''), 3500);
+    if (queueNoticeTimerRef.current !== null) {
+      window.clearTimeout(queueNoticeTimerRef.current);
+    }
+    queueNoticeTimerRef.current = window.setTimeout(() => {
+      queueNoticeTimerRef.current = null;
+      setQueueNotice('');
+    }, 3500);
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-6">
       <section
         id="velox-watch-history"
         aria-label="Velox App Watch History"
-        className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)]"
+        className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6"
       >
         <input
           ref={localFileInputRef}
@@ -223,15 +380,24 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              role="switch"
+              aria-checked={isRecording}
               onClick={onToggleRecording}
-              aria-pressed={isRecording}
-              className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${
-                isRecording
-                  ? 'bg-[#00F0FF]/10 border-[#00F0FF]/45 text-[#00F0FF]'
-                  : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
-              }`}
+              className="min-h-[40px] inline-flex items-center gap-2 px-2 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
             >
-              {isRecording ? 'History: ON' : 'History: PAUSED'}
+              <span>{isRecording ? 'Recording' : 'Paused'}</span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  isRecording ? 'bg-[#00F0FF] border-[#00F0FF]' : 'bg-[#070910] border-[#293858]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                    isRecording ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+                  }`}
+                />
+              </span>
             </button>
 
             {entries.length > 0 && !confirmClear && (
@@ -268,77 +434,77 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
           </div>
         </div>
 
-        {/* Watch Time Statistics Dashboard */}
+        {/* Watch Time Statistics */}
         {entries.length > 0 && (
-          <div className="mt-4 rounded-xl bg-[#070910] border border-[#23304C] p-4 space-y-4">
+          <div className="mt-5 pt-5 border-t border-[#1E2A42] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5" />
+              <h2 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#00F0FF] shrink-0" />
                 Watch Time Statistics
               </h2>
-              <span className="text-[11px] font-mono-tabular text-[#8A9BB8]">
+              <span className="text-xs font-mono-tabular text-[#8A9BB8]">
                 {stats.totalPlays} {stats.totalPlays === 1 ? 'play' : 'plays'} · {stats.totalVideos} unique · {stats.activeDaysCount} active {stats.activeDaysCount === 1 ? 'day' : 'days'}
               </span>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="vx-stat-card vx-stat-cyan p-3.5 text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#8A9BB8]">
-                  <Clock className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <div className="rounded-lg bg-[#070910]/70 border border-[#1E2A42] p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-[#8A9BB8]">
+                  <Clock className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
                   <span>Total Watched</span>
                 </div>
-                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold vx-glow-cyan">
+                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold text-[#E6F1FF]">
                   {formatDurationCompact(stats.totalWatchedMediaSec)}
                 </p>
-                <p className="text-[10px] text-[#8A9BB8] font-mono-tabular mt-0.5">
+                <p className="text-[11px] text-[#8A9BB8] font-mono-tabular mt-0.5">
                   {formatDurationCompact(stats.totalRealTimeSec)} real time
                 </p>
               </div>
 
-              <div className="vx-stat-card vx-stat-magenta p-3.5 text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#8A9BB8]">
-                  <Flame className="w-3.5 h-3.5 text-[#FF2A6D]" />
+              <div className="rounded-lg bg-[#070910]/70 border border-[#1E2A42] p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-[#8A9BB8]">
+                  <Flame className="w-3.5 h-3.5 text-[#FF6B9A] shrink-0" />
                   <span>Watch Streak</span>
                 </div>
-                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold vx-glow-magenta">
-                  {stats.currentStreakDays} {stats.currentStreakDays === 1 ? 'DAY' : 'DAYS'}
+                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold text-[#E6F1FF]">
+                  {stats.currentStreakDays} {stats.currentStreakDays === 1 ? 'day' : 'days'}
                 </p>
-                <p className="text-[10px] text-[#8A9BB8] font-mono-tabular mt-0.5">
+                <p className="text-[11px] text-[#8A9BB8] font-mono-tabular mt-0.5">
                   Longest: {formatDurationCompact(stats.longestSessionSec)}
                 </p>
               </div>
 
-              <div className="vx-stat-card vx-stat-yellow p-3.5 text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#8A9BB8]">
-                  <Gauge className="w-3.5 h-3.5 text-[#FCEE0A]" />
+              <div className="rounded-lg bg-[#070910]/70 border border-[#1E2A42] p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-[#8A9BB8]">
+                  <Gauge className="w-3.5 h-3.5 text-[#FCEE0A] shrink-0" />
                   <span>Average Speed</span>
                 </div>
-                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold vx-glow-yellow">
+                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold text-[#E6F1FF]">
                   {stats.avgPlaybackSpeed.toFixed(2)}x
                 </p>
-                <p className="text-[10px] text-[#8A9BB8] font-mono-tabular mt-0.5">
+                <p className="text-[11px] text-[#8A9BB8] font-mono-tabular mt-0.5">
                   {stats.completedCount}/{stats.totalVideos} completed ({stats.completionRatePct}%)
                 </p>
               </div>
 
-              <div className="vx-stat-card vx-stat-green p-3.5 text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#8A9BB8]">
-                  <Zap className="w-3.5 h-3.5 text-[#00FF88]" />
+              <div className="rounded-lg bg-[#070910]/70 border border-[#1E2A42] p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-[#8A9BB8]">
+                  <Zap className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
                   <span>{stats.timeSavedBySpeedSec >= 0 ? 'Time Saved' : 'Slow-Mo Added'}</span>
                 </div>
-                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold vx-glow-green">
+                <p className="mt-1.5 font-display font-mono-tabular text-2xl font-bold text-[#00F0FF]">
                   {formatDurationCompact(Math.abs(stats.timeSavedBySpeedSec))}
                 </p>
-                <p className="text-[10px] text-[#8A9BB8] font-mono-tabular mt-0.5">
+                <p className="text-[11px] text-[#8A9BB8] font-mono-tabular mt-0.5">
                   via playback speed
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
               {/* Last 7 Days Bar Strip */}
-              <div className="rounded-lg bg-[#0D111C] border border-[#23304C] p-3 space-y-2">
-                <p className="text-[11px] font-semibold text-[#C7D4EA]">Last 7 Days Activity</p>
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[#C7D4EA]">Last 7 Days Activity</p>
                 <div className="grid grid-cols-7 gap-1.5 items-end h-20 pt-2">
                   {stats.last7Days.map((day) => {
                     const heightPct = day.watchedSec > 0 ? Math.max(12, Math.round((day.watchedSec / maxDayWatchSec) * 100)) : 4;
@@ -366,12 +532,12 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
               </div>
 
               {/* Top Platforms Breakdown */}
-              <div className="rounded-lg bg-[#0D111C] border border-[#23304C] p-3 space-y-2">
-                <p className="text-[11px] font-semibold text-[#C7D4EA]">Top Platforms</p>
-                <div className="space-y-2">
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[#C7D4EA]">Top Platforms</p>
+                <div className="space-y-2.5">
                   {stats.topPlatforms.map((plat) => (
                     <div key={plat.key} className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-xs">
                         <span className="text-[#E6F1FF] font-medium truncate">{plat.label}</span>
                         <span className="font-mono-tabular text-[#8A9BB8] shrink-0">
                           {formatDurationCompact(plat.watchedSec)} · {plat.sharePercent}%
@@ -436,8 +602,8 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
           </div>
         </div>
 
-        {/* Dedicated Domain / Platform Filter Sub-Section */}
-        <div className="mt-3 rounded-lg bg-[#070910] border border-[#23304C] p-3.5 space-y-3">
+        {/* Dedicated Domain / Platform Filter */}
+        <div className="mt-4 pt-4 border-t border-[#1E2A42] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label
               htmlFor="history-domain-search"
@@ -464,9 +630,9 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
               type="text"
               value={domainQuery}
               onChange={(e) => setDomainQuery(e.target.value)}
-              placeholder="Filter by domain or platform (e.g. youtube.com, twitch.tv, vimeo.com)..."
+              placeholder="Filter by domain or platform (e.g. youtube.com, odysee.com, rumble.com, bitchute.com)..."
               aria-label="Filter watch history by domain or platform"
-              className="w-full min-h-[40px] rounded-lg bg-[#0D111C] border border-[#23304C] pl-9 pr-9 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+              className="w-full min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] pl-9 pr-9 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
             />
             {domainQuery && (
               <button
@@ -480,7 +646,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
             )}
           </div>
 
-          {/* Interactive Domain Pills */}
+          {/* Interactive Domain Filter Buttons */}
           <div
             role="group"
             aria-label="Filter watched videos by platform domain"
@@ -490,10 +656,10 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
               type="button"
               onClick={() => setSelectedDomain(null)}
               aria-pressed={selectedDomain === null}
-              className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold border transition whitespace-nowrap ${
+              className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold border transition whitespace-nowrap shrink-0 ${
                 selectedDomain === null
                   ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                  : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#00F0FF]/50'
               }`}
             >
               All Domains
@@ -510,16 +676,16 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                     setSelectedDomain((prev) => (prev === facet.key ? null : facet.key))
                   }
                   aria-pressed={isSelected}
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium border transition whitespace-nowrap ${
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium border transition whitespace-nowrap shrink-0 ${
                     isSelected
-                      ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                      ? 'bg-[#00F0FF]/14 border-[#00F0FF]/70 text-[#00F0FF]'
                       : facet.count > 0
-                        ? 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
-                        : 'bg-[#0D111C] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
+                        ? 'bg-[#070910] border-[#23304C] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                        : 'bg-transparent border-[#1E2A42] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
                   }`}
                 >
                   <span>{facet.label}</span>
-                  <span className="font-mono-tabular text-[10px] opacity-80">
+                  <span className="font-mono-tabular text-[11px] opacity-80">
                     ({facet.count})
                   </span>
                 </button>
@@ -602,11 +768,16 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                       isActive ? 'bg-[#00F0FF]/8' : 'hover:bg-[#101626]'
                     }`}
                   >
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <HistoryThumbnail
-                        entry={entry}
-                        animatedThumbnails={animatedThumbnails}
-                      />
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="relative shrink-0">
+                        <HistoryThumbnail
+                          entry={entry}
+                          animatedThumbnails={animatedThumbnails}
+                        />
+                        <div className="pointer-events-none absolute top-1 left-1 z-10">
+                          <SiteFaviconTile entry={entry} />
+                        </div>
+                      </div>
 
                       <div className="min-w-0 flex-1">
                         <p className="text-xs sm:text-sm font-medium text-[#E6F1FF] line-clamp-2 leading-snug">
@@ -667,7 +838,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                             Queue
                           </button>
                         </>
-                      ) : (
+                      ) : entry.sourceKind === 'file' ? (
                         <button
                           type="button"
                           onClick={() => localFileInputRef.current?.click()}
@@ -676,7 +847,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                           <FileVideo className="w-3.5 h-3.5 text-[#00F0FF]" />
                           Re-open File
                         </button>
-                      )}
+                      ) : null}
 
                       <button
                         type="button"

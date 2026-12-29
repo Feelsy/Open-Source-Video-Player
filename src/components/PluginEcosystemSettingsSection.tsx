@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Globe,
   Plus,
-  Puzzle,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -95,6 +94,13 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
   const [extUrl, setExtUrl] = useState('');
   const [extError, setExtError] = useState('');
   const [copiedManifest, setCopiedManifest] = useState<'mv3' | 'amo' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const toggleBool = (
     key:
@@ -157,32 +163,26 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
         kind === 'mv3' ? CHROMIUM_MV3_MANIFEST : FIREFOX_AMO_MANIFEST
       );
       setCopiedManifest(kind);
-      window.setTimeout(() => setCopiedManifest(null), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedManifest(null);
+      }, 2000);
     } catch {
       // Ignore clipboard denials
     }
   };
 
   return (
-    <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-5">
-      <div className="flex items-start gap-3">
-        <div className="w-9 h-9 rounded-lg bg-[#151B2B] border border-[#00F0FF]/30 flex items-center justify-center shrink-0">
-          <Puzzle className="w-4 h-4 text-[#00F0FF]" />
-        </div>
-        <div>
-          <h2 className="font-display text-base font-bold text-[#E6F1FF]">
-            Plugin &amp; Script Ecosystems
-          </h2>
-          <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">
-            Configure compatibility for third-party extensions from the Chrome Web Store,
-            Chromium-based browsers (Edge, Brave, Opera, Vivaldi, Arc), Firefox Add-ons (AMO), and
-            userscript managers.
-          </p>
-        </div>
-      </div>
+    <div className="p-5 sm:p-6 space-y-5">
+      <p className="text-xs sm:text-sm text-[#8A9BB8] leading-relaxed max-w-2xl">
+        Configure compatibility for third-party extensions from the Chrome Web Store,
+        Chromium-based browsers (Edge, Brave, Opera, Vivaldi, Arc), Firefox Add-ons (AMO), and
+        userscript managers.
+      </p>
 
       {/* Security Boundary Note */}
-      <div className="rounded-lg bg-[#070910] border border-[#23304C] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#8A9BB8]">
+      <div className="flex items-start gap-2.5 text-xs text-[#8A9BB8] pb-3 border-b border-[#1E2A42]">
         <ShieldCheck className="w-4 h-4 text-[#00F0FF] shrink-0 mt-0.5" />
         <p className="leading-relaxed">
           Modern browsers sandbox web pages from installing extension packages directly. These
@@ -192,7 +192,7 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
       </div>
 
       {/* Ecosystem Switches */}
-      <div className="divide-y divide-[#23304C]">
+      <div className="divide-y divide-[#1E2A42]">
         {[
           {
             key: 'pluginChromiumEnabled' as const,
@@ -213,28 +213,33 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
             checked: settings.pluginUserscriptBridgeEnabled,
           },
         ].map((row) => (
-          <div
+          <button
             key={row.key}
-            className="flex items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1"
+            type="button"
+            role="switch"
+            aria-checked={row.checked}
+            onClick={() => toggleBool(row.key)}
+            className="w-full min-h-[52px] flex items-center justify-between gap-4 py-3 text-left group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
           >
             <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">{row.title}</p>
+              <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF] group-hover:text-white transition-colors">
+                {row.title}
+              </p>
               <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">{row.desc}</p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={row.checked}
-              onClick={() => toggleBool(row.key)}
-              className={`min-h-[44px] min-w-[74px] px-3.5 rounded-lg font-mono-tabular text-xs font-bold border transition whitespace-nowrap shrink-0 ${
-                row.checked
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                row.checked ? 'bg-[#00F0FF] border-[#00F0FF]' : 'bg-[#070910] border-[#293858]'
               }`}
             >
-              {row.checked ? 'ON' : 'OFF'}
-            </button>
-          </div>
+              <span
+                className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                  row.checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+                }`}
+              />
+            </span>
+          </button>
         ))}
       </div>
 
@@ -380,13 +385,13 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
                   <button
                     type="button"
                     onClick={() => handleToggleExt(item.id)}
-                    className={`min-h-[32px] px-2.5 rounded font-mono-tabular text-[10px] font-bold border transition ${
+                    className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold border transition whitespace-nowrap ${
                       item.enabled
-                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                        : 'bg-[#151B2B] border-[#293858] text-[#8A9BB8]'
+                        ? 'bg-[#00F0FF]/14 border-[#00F0FF]/60 text-[#00F0FF]'
+                        : 'bg-[#151B2B] border-[#293858] text-[#8A9BB8] hover:text-[#E6F1FF]'
                     }`}
                   >
-                    {item.enabled ? 'ENABLED' : 'PAUSED'}
+                    {item.enabled ? 'Enabled' : 'Paused'}
                   </button>
                   <button
                     type="button"
@@ -428,6 +433,6 @@ export const PluginEcosystemSettingsSection: React.FC<PluginEcosystemSettingsSec
           />
         )}
       </div>
-    </section>
+    </div>
   );
 };

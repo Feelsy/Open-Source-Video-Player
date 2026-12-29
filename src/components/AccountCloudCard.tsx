@@ -7,10 +7,8 @@ import {
   CloudOff,
   Eye,
   EyeOff,
-  Gauge,
   LogOut,
   Mail,
-  Palette,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -94,13 +92,22 @@ export const AccountAvatar: React.FC<{
   sizeClass = 'w-11 h-11',
   textClass = 'text-sm',
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photoURL]);
+
   const preset = AVATAR_PRESETS.find((p) => p.id === avatarPresetId);
-  if (avatarPresetId === 'none' && photoURL) {
+  const canShowPhoto = Boolean(photoURL) && !imgFailed;
+
+  if (avatarPresetId === 'none' && canShowPhoto) {
     return (
       <img
         src={photoURL}
         alt={displayName || 'Account avatar'}
         referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover border border-[#00F0FF]/45 shrink-0`}
       />
     );
@@ -116,14 +123,25 @@ export const AccountAvatar: React.FC<{
       </div>
     );
   }
-  if (photoURL) {
+  if (canShowPhoto) {
     return (
       <img
         src={photoURL}
         alt={displayName || 'Account avatar'}
         referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover border border-[#00F0FF]/45 shrink-0`}
       />
+    );
+  }
+  if (displayName) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`${sizeClass} ${textClass} rounded-full bg-[#151B2B] border border-[#293858] text-[#00F0FF] font-display font-bold flex items-center justify-center shrink-0 select-none`}
+      >
+        {getInitials(displayName)}
+      </div>
     );
   }
   return <UserCircle2 className={`${sizeClass} text-[#00F0FF] shrink-0`} />;
@@ -172,7 +190,9 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
   const [draftAccent, setDraftAccent] = useState(customization.accentColor);
   const [draftSpeed, setDraftSpeed] = useState(customization.defaultSpeed || 1);
   const [savingCustom, setSavingCustom] = useState(false);
-  const [customNotice, setCustomNotice] = useState('');
+  const [customNotice, setCustomNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(
+    null
+  );
 
   useEffect(() => {
     setDraftName(customization.displayName || displayName || '');
@@ -220,11 +240,14 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
     e.preventDefault();
     const cleanedPhoto = draftPhoto.trim();
     if (cleanedPhoto && !/^https?:\/\/.+/i.test(cleanedPhoto)) {
-      setCustomNotice('Avatar image URL must start with https:// or http://.');
+      setCustomNotice({
+        text: 'Avatar image URL must start with https:// or http://.',
+        tone: 'error',
+      });
       return;
     }
     setSavingCustom(true);
-    setCustomNotice('');
+    setCustomNotice(null);
     try {
       await onSaveCustomization({
         displayName: draftName.trim() || effectiveDisplayName,
@@ -233,9 +256,12 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
         accentColor: sanitizeHexColor(draftAccent),
         defaultSpeed: sanitizeDefaultSpeed(draftSpeed),
       });
-      setCustomNotice('Profile customization saved.');
+      setCustomNotice({ text: 'Profile customization saved.', tone: 'success' });
     } catch (err) {
-      setCustomNotice(err instanceof Error ? err.message : 'Unable to save customization.');
+      setCustomNotice({
+        text: err instanceof Error ? err.message : 'Unable to save customization.',
+        tone: 'error',
+      });
     } finally {
       setSavingCustom(false);
     }
@@ -256,9 +282,23 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
               ? 'Saved locally'
               : 'Local only';
 
+  const syncIcon =
+    syncStatus === 'synced' ? (
+      <Cloud className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
+    ) : syncStatus === 'unverified' || syncStatus === 'error' ? (
+      <CloudOff className="w-3.5 h-3.5 text-[#FCEE0A] shrink-0" />
+    ) : (
+      <RefreshCw
+        className={`w-3.5 h-3.5 text-[#00F0FF] shrink-0 ${
+          syncStatus === 'syncing' || syncStatus === 'loading' ? 'animate-spin' : ''
+        }`}
+      />
+    );
+
   return (
-    <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-start gap-3.5 min-w-0">
           <AccountAvatar
             displayName={effectiveDisplayName}
@@ -267,20 +307,8 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
             sizeClass="w-11 h-11"
           />
           <div className="min-w-0">
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-base font-bold text-[#E6F1FF]">
               Account &amp; Cloud Sync
-              {email && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-[#070910] border border-[#23304C] px-2 py-0.5 text-[10px] font-mono-tabular font-semibold text-[#C7D4EA]">
-                  {syncStatus === 'synced' ? (
-                    <Cloud className="w-3 h-3 text-[#00FF88]" />
-                  ) : syncStatus === 'unverified' || syncStatus === 'error' ? (
-                    <CloudOff className="w-3 h-3 text-[#FCEE0A]" />
-                  ) : (
-                    <RefreshCw className={`w-3 h-3 text-[#00F0FF] ${syncStatus === 'syncing' || syncStatus === 'loading' ? 'animate-spin' : ''}`} />
-                  )}
-                  {syncLabel}
-                </span>
-              )}
             </h2>
             {!authReady ? (
               <div
@@ -294,32 +322,44 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 <div className="vx-skeleton h-3 w-32 rounded border border-[#22304A]/50" />
               </div>
             ) : email ? (
-              <p className="text-xs sm:text-sm text-[#8A9BB8] mt-0.5 truncate">
-                <span className="text-[#E6F1FF] font-semibold">{effectiveDisplayName}</span>
-                {' · '}
-                <span>{email}</span>
-                {' · '}
-                <span className={`font-semibold ${roleMeta.colorClass}`}>{roleMeta.label}</span>
-              </p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-[#8A9BB8]">
+                <span className="text-[#E6F1FF] font-semibold truncate max-w-[200px]">
+                  {effectiveDisplayName}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate max-w-[240px]">{email}</span>
+                <span aria-hidden="true">·</span>
+                <span className={`font-semibold whitespace-nowrap ${roleMeta.colorClass}`}>
+                  {roleMeta.label}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs text-[#C7D4EA] whitespace-nowrap">
+                  {syncIcon}
+                  {syncLabel}
+                </span>
+              </div>
             ) : (
-              <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1 max-w-xl">
-                Create an account or sign in to save your watch history, settings, speed presets, queue, theme, and custom profile across devices.
+              <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1 max-w-xl leading-relaxed">
+                Sign in to sync your watch history, settings, speed presets, queue, theme, and
+                profile across devices.
               </p>
             )}
           </div>
         </div>
 
         {email && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {emailVerified && (
               <button
                 type="button"
                 onClick={() => void onSyncNow()}
                 disabled={syncStatus === 'syncing' || syncStatus === 'loading'}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition disabled:opacity-50 whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#00F0FF] ${syncStatus === 'syncing' || syncStatus === 'loading' ? 'animate-spin' : ''}`}
+                  className={`w-3.5 h-3.5 text-[#00F0FF] ${
+                    syncStatus === 'syncing' || syncStatus === 'loading' ? 'animate-spin' : ''
+                  }`}
                 />
                 Sync Now
               </button>
@@ -327,13 +367,13 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
             <button
               type="button"
               onClick={() => {
-                setCustomNotice('');
+                setCustomNotice(null);
                 setCustomizeOpen((prev) => !prev);
               }}
               aria-expanded={customizeOpen}
-              className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition whitespace-nowrap ${
+              className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                 customizeOpen
-                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                  ? 'bg-[#00F0FF]/14 border-[#00F0FF] text-[#00F0FF]'
                   : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
               }`}
             >
@@ -349,16 +389,16 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="vx-btn-cyber vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold uppercase whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/50 px-3 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50"
               >
-                <ShieldCheck className="w-4 h-4" />
+                <ShieldCheck className="w-3.5 h-3.5" />
                 Admin
               </button>
             )}
             <button
               type="button"
               onClick={onSignOut}
-              className="vx-btn-dashed vx-chamfer-sm min-h-[40px] inline-flex items-center gap-1.5 px-3 text-xs font-bold uppercase whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#C7D4EA] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/50 transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2A6D]/40"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign Out
@@ -367,10 +407,14 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
         )}
       </div>
 
-      {/* Signed-Out Sign-In / Create Account Flow */}
+      {/* Signed-Out Auth Flow */}
       {authReady && !email && (
-        <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-4">
-          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Sign-in method">
+        <div className="pt-5 border-t border-[#1E2A42] space-y-4">
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C]"
+            role="tablist"
+            aria-label="Sign-in method"
+          >
             <button
               type="button"
               role="tab"
@@ -380,10 +424,10 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 setFormNotice('');
                 onClearAuthError?.();
               }}
-              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold border transition ${
+              className={`min-h-[36px] px-3.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                 authTab === 'google'
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                  ? 'bg-[#00F0FF] text-[#07080D]'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
               }`}
             >
               Google
@@ -397,10 +441,10 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 setFormNotice('');
                 onClearAuthError?.();
               }}
-              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg text-xs font-bold border transition ${
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                 authTab === 'email'
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                  ? 'bg-[#00F0FF] text-[#07080D]'
+                  : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
               }`}
             >
               <Mail className="w-3.5 h-3.5" />
@@ -409,11 +453,12 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
           </div>
 
           {authTab === 'google' ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[#8A9BB8] max-w-md leading-relaxed">
-                Fastest way to create your Velox account and sync your history, settings, presets, queue, and theme across devices.
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <p className="text-xs sm:text-sm text-[#8A9BB8] max-w-md leading-relaxed">
+                Fastest way to create your Velox account and sync your history, settings, presets,
+                queue, and theme across devices.
               </p>
-              <div className="w-full sm:w-auto min-w-[210px]">
+              <div className="w-full sm:w-auto min-w-[216px] shrink-0">
                 <GoogleSignInButton
                   onClick={onSignInGoogle}
                   disabled={!authReady || signingIn}
@@ -422,8 +467,8 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
               </div>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3">
-              <div className="flex flex-wrap items-center gap-3 border-b border-[#23304C] pb-2.5">
+            <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-4">
+              <div className="flex flex-wrap items-center gap-4 border-b border-[#1E2A42] pb-2">
                 {(['signin', 'signup', 'reset'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -433,7 +478,7 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                       setFormNotice('');
                       onClearAuthError?.();
                     }}
-                    className={`text-xs font-bold pb-0.5 border-b-2 transition ${
+                    className={`text-xs font-semibold pb-1 border-b-2 transition whitespace-nowrap shrink-0 ${
                       emailMode === mode
                         ? 'text-[#00F0FF] border-[#00F0FF]'
                         : 'text-[#8A9BB8] border-transparent hover:text-[#E6F1FF]'
@@ -448,22 +493,22 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {emailMode === 'signup' && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold text-[#C7D4EA]">Display Name</span>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-[#C7D4EA]">Display Name</span>
                     <input
                       type="text"
                       value={formName}
                       onChange={(e) => setFormName(e.target.value)}
                       maxLength={80}
                       placeholder="Alex Rivera"
-                      className="w-full min-h-[42px] rounded-lg bg-[#0D111C] border border-[#293858] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                      className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
                     />
                   </label>
                 )}
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-semibold text-[#C7D4EA]">Email</span>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[#C7D4EA]">Email</span>
                   <input
                     type="email"
                     required
@@ -471,12 +516,12 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                     onChange={(e) => setFormEmail(e.target.value)}
                     placeholder="you@example.com"
                     autoComplete="email"
-                    className="w-full min-h-[42px] rounded-lg bg-[#0D111C] border border-[#293858] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                    className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
                   />
                 </label>
                 {emailMode !== 'reset' && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold text-[#C7D4EA]">Password</span>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-[#C7D4EA]">Password</span>
                     <div className="relative">
                       <input
                         type={showPassword ? 'text' : 'password'}
@@ -486,7 +531,7 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                         onChange={(e) => setFormPassword(e.target.value)}
                         placeholder={emailMode === 'signup' ? 'At least 6 characters' : 'Your password'}
                         autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
-                        className="w-full min-h-[42px] rounded-lg bg-[#0D111C] border border-[#293858] pl-3 pr-10 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                        className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] pl-3 pr-10 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
                       />
                       <button
                         type="button"
@@ -501,18 +546,18 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <p className="text-[11px] text-[#8A9BB8]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-[#8A9BB8]">
                   {emailMode === 'signup'
-                    ? 'We will send a quick verification email before cloud sync starts.'
+                    ? 'A verification link will be sent before cloud sync starts.'
                     : emailMode === 'reset'
-                      ? 'Enter your account email and we will send a reset link.'
-                      : 'Sign in to load your synced history, presets, queue, and theme.'}
+                      ? 'Enter your account email to receive a reset link.'
+                      : 'Load your synced history, presets, queue, and theme.'}
                 </p>
                 <button
                   type="submit"
                   disabled={signingIn}
-                  className="min-h-[42px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:opacity-90 transition disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[40px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {signingIn
                     ? 'Working...'
@@ -528,13 +573,16 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
         </div>
       )}
 
-      {/* Email Verification Banner for unverified Email/Password accounts */}
+      {/* Email Verification Notice */}
       {email && !emailVerified && (
-        <div className="rounded-lg bg-[#FCEE0A]/10 border border-[#FCEE0A]/45 p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="pt-4 border-t border-[#1E2A42] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#FCEE0A]">Verify your email to turn on cloud sync</p>
-            <p className="text-[11px] text-[#E6F1FF]/85 mt-0.5 leading-relaxed">
-              Your local settings and history are saved on this device. Open the verification link sent to {email}, then tap Refresh.
+            <p className="text-xs font-bold text-[#FCEE0A]">
+              Verify your email to turn on cloud sync
+            </p>
+            <p className="text-xs text-[#8A9BB8] mt-0.5 leading-relaxed">
+              Your data is saved locally for now. Open the verification link sent to {email}, then
+              refresh.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -545,7 +593,7 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 const res = await onResendVerification();
                 if (res.ok) setFormNotice(`Verification email resent to ${email}.`);
               }}
-              className="min-h-[38px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#FCEE0A]/60 transition"
+              className="min-h-[38px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#FCEE0A]/60 transition whitespace-nowrap shrink-0"
             >
               Resend Email
             </button>
@@ -560,9 +608,9 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                     : 'Not verified yet. Open the link in your inbox and try again.'
                 );
               }}
-              className="min-h-[38px] px-3 rounded-lg bg-[#FCEE0A] text-xs font-bold text-[#07080D] hover:opacity-90 transition"
+              className="min-h-[38px] px-3 rounded-lg bg-[#FCEE0A] text-xs font-bold text-[#07080D] hover:opacity-90 transition whitespace-nowrap shrink-0"
             >
-              I&apos;ve Verified — Refresh
+              Refresh Status
             </button>
           </div>
         </div>
@@ -572,34 +620,34 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
       {email && customizeOpen && (
         <form
           onSubmit={(e) => void handleSaveCustom(e)}
-          className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-4"
+          className="pt-5 border-t border-[#1E2A42] space-y-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Palette className="w-4 h-4 text-[#00F0FF]" />
-              Customize Your Velox Profile
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF]">
+              Profile Customization
             </h3>
-            <span className="text-[11px] text-[#8A9BB8]">
-              {emailVerified ? 'Syncs automatically to your account' : 'Saved locally until email is verified'}
+            <span className="text-xs text-[#8A9BB8]">
+              {emailVerified ? 'Syncs across your devices' : 'Saved locally until email is verified'}
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#E6F1FF]">Display Name</span>
+              <span className="text-xs font-medium text-[#C7D4EA]">Display Name</span>
               <input
                 type="text"
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 maxLength={80}
                 placeholder="Your display name"
-                className="w-full min-h-[42px] rounded-lg bg-[#0D111C] border border-[#293858] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#E6F1FF]">
-                Custom Avatar Image URL <span className="text-[#8A9BB8] font-normal">(optional HTTPS)</span>
+              <span className="text-xs font-medium text-[#C7D4EA]">
+                Avatar Image URL{' '}
+                <span className="text-[#8A9BB8] font-normal">(optional HTTPS)</span>
               </span>
               <input
                 type="url"
@@ -609,22 +657,22 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                   if (e.target.value.trim()) setDraftAvatarPreset('none');
                 }}
                 placeholder="https://..."
-                className="w-full min-h-[42px] rounded-lg bg-[#0D111C] border border-[#293858] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
             </label>
           </div>
 
           {/* Avatar Style Selector */}
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-[#E6F1FF]">Avatar Style</p>
+          <div className="space-y-2 pt-4 border-t border-[#1E2A42]">
+            <p className="text-xs font-medium text-[#C7D4EA]">Avatar Style</p>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setDraftAvatarPreset('none')}
-                className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition ${
+                className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap shrink-0 ${
                   draftAvatarPreset === 'none'
-                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#E6F1FF]'
-                    : 'bg-[#0D111C] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                    ? 'bg-[#00F0FF]/14 border-[#00F0FF] text-[#E6F1FF]'
+                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
                 }`}
               >
                 <AccountAvatar
@@ -634,7 +682,7 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                   sizeClass="w-6 h-6"
                   textClass="text-[10px]"
                 />
-                Photo / Default
+                Photo / Initials
               </button>
               {AVATAR_PRESETS.map((preset) => {
                 const active = draftAvatarPreset === preset.id;
@@ -644,15 +692,15 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                     type="button"
                     onClick={() => setDraftAvatarPreset(preset.id)}
                     aria-pressed={active}
-                    className={`min-h-[44px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition ${
+                    className={`min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#E6F1FF]'
-                        : 'bg-[#0D111C] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                        ? 'bg-[#00F0FF]/14 border-[#00F0FF] text-[#E6F1FF]'
+                        : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
                     }`}
                   >
                     <span
                       style={{ background: preset.gradient, color: preset.textColor }}
-                      className="w-6 h-6 rounded-full text-[10px] font-display font-bold flex items-center justify-center"
+                      className="w-6 h-6 rounded-full text-[10px] font-display font-bold flex items-center justify-center shrink-0"
                     >
                       {getInitials(draftName || effectiveDisplayName)}
                     </span>
@@ -663,102 +711,107 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
             </div>
           </div>
 
-          {/* Default Playback Speed */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#E6F1FF] flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-[#00F0FF]" />
-                Default Playback Speed
-              </p>
-              <span className="font-mono-tabular text-xs font-bold text-[#00F0FF]">
-                {draftSpeed.toFixed(draftSpeed >= 10 ? 0 : 2)}x
-              </span>
+          {/* Speed & Accent side-by-side */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-[#1E2A42]">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#C7D4EA]">Default Playback Speed</p>
+                <span className="font-mono-tabular text-xs font-bold text-[#00F0FF]">
+                  {draftSpeed.toFixed(draftSpeed >= 10 ? 0 : 2)}x
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SPEED_QUICK_PICKS.map((spd) => {
+                  const active = Math.abs(draftSpeed - spd) < 0.01;
+                  return (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => setDraftSpeed(spd)}
+                      className={`min-h-[34px] px-2.5 rounded-md font-mono-tabular text-xs font-semibold border transition whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
+                          : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="range"
+                min={0.25}
+                max={20}
+                step={0.25}
+                value={draftSpeed}
+                onChange={(e) => setDraftSpeed(sanitizeDefaultSpeed(Number(e.target.value)))}
+                aria-label="Default playback speed slider"
+                className="w-full accent-[#00F0FF]"
+              />
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {SPEED_QUICK_PICKS.map((spd) => {
-                const active = Math.abs(draftSpeed - spd) < 0.01;
-                return (
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#C7D4EA]">Custom Accent Color</p>
+                {draftAccent && (
                   <button
-                    key={spd}
                     type="button"
-                    onClick={() => setDraftSpeed(spd)}
-                    className={`min-h-[36px] px-2.5 rounded-md font-mono-tabular text-xs font-bold border transition ${
-                      active
-                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                        : 'bg-[#0D111C] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                    }`}
+                    onClick={() => setDraftAccent('')}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8A9BB8] hover:text-[#E6F1FF] whitespace-nowrap shrink-0"
                   >
-                    {spd}x
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
                   </button>
-                );
-              })}
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {ACCENT_COLOR_SWATCHES.map((sw) => {
+                  const active = sanitizeHexColor(draftAccent) === sw.hex;
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      onClick={() => setDraftAccent(sw.hex)}
+                      title={sw.label}
+                      aria-label={`Select accent color ${sw.label}`}
+                      aria-pressed={active}
+                      style={{ backgroundColor: sw.hex }}
+                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition ${
+                        active ? 'border-white scale-110' : 'border-white/20 hover:scale-105'
+                      }`}
+                    >
+                      {active && <Check className="w-4 h-4 text-[#07080D]" />}
+                    </button>
+                  );
+                })}
+                <label className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-[#070910] border border-[#23304C] px-2.5 text-[11px] text-[#C7D4EA] cursor-pointer hover:border-[#293858]">
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    value={sanitizeHexColor(draftAccent) || '#00F0FF'}
+                    onChange={(e) => setDraftAccent(e.target.value.toUpperCase())}
+                    aria-label="Pick custom accent color"
+                    className="w-5 h-5 bg-transparent border-0 cursor-pointer"
+                  />
+                </label>
+              </div>
             </div>
-            <input
-              type="range"
-              min={0.25}
-              max={20}
-              step={0.25}
-              value={draftSpeed}
-              onChange={(e) => setDraftSpeed(sanitizeDefaultSpeed(Number(e.target.value)))}
-              aria-label="Default playback speed slider"
-              className="w-full accent-[#00F0FF]"
-            />
           </div>
 
-          {/* Custom Accent Color */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#E6F1FF]">Custom Accent Color</p>
-              {draftAccent && (
-                <button
-                  type="button"
-                  onClick={() => setDraftAccent('')}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#8A9BB8] hover:text-[#E6F1FF]"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset to Theme Default
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {ACCENT_COLOR_SWATCHES.map((sw) => {
-                const active = sanitizeHexColor(draftAccent) === sw.hex;
-                return (
-                  <button
-                    key={sw.hex}
-                    type="button"
-                    onClick={() => setDraftAccent(sw.hex)}
-                    title={sw.label}
-                    aria-label={`Select accent color ${sw.label}`}
-                    aria-pressed={active}
-                    style={{ backgroundColor: sw.hex }}
-                    className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition ${
-                      active ? 'border-white scale-110' : 'border-white/20 hover:scale-105'
-                    }`}
-                  >
-                    {active && <Check className="w-4 h-4 text-[#07080D] drop-shadow" />}
-                  </button>
-                );
-              })}
-              <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D111C] border border-[#293858] px-2.5 py-1 text-[11px] text-[#C7D4EA] cursor-pointer">
-                <span>Custom</span>
-                <input
-                  type="color"
-                  value={sanitizeHexColor(draftAccent) || '#00F0FF'}
-                  onChange={(e) => setDraftAccent(e.target.value.toUpperCase())}
-                  aria-label="Pick custom accent color"
-                  className="w-5 h-5 bg-transparent border-0 cursor-pointer"
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#23304C]">
-            <p className="text-xs text-[#00F0FF]">{customNotice}</p>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#1E2A42]">
+            <p
+              className={`text-xs ${
+                customNotice?.tone === 'error' ? 'text-[#FF6B9A]' : 'text-[#00F0FF]'
+              }`}
+              role={customNotice?.tone === 'error' ? 'alert' : 'status'}
+            >
+              {customNotice?.text || ''}
+            </p>
             <button
               type="submit"
               disabled={savingCustom}
-              className="min-h-[40px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:opacity-90 transition disabled:opacity-50"
+              className="min-h-[40px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {savingCustom ? 'Saving...' : 'Save Customization'}
             </button>
@@ -767,7 +820,7 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
       )}
 
       {formNotice && (
-        <p className="text-xs text-[#00F0FF] bg-[#00F0FF]/10 border border-[#00F0FF]/35 rounded-lg px-3 py-2">
+        <p className="text-xs text-[#C7D4EA] pt-3 border-t border-[#1E2A42]" role="status">
           {formNotice}
         </p>
       )}

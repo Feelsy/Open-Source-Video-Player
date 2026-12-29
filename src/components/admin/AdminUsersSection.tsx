@@ -123,7 +123,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
   return (
     <div className="space-y-6">
       {/* Directory & Role Controls */}
-      <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
@@ -158,10 +158,10 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setRoleFilter(f.id)}
-                className={`vx-chamfer-sm min-h-[36px] px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                className={`rounded-lg min-h-[36px] px-3 text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
+                    ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
+                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
                 }`}
               >
                 {f.label}
@@ -300,7 +300,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleStatusToggle(u)}
-                                className="vx-chamfer-sm min-h-[34px] px-2.5 text-xs font-bold bg-[#FF2A6D]/20 border border-[#FF2A6D] text-[#FF6B9A] whitespace-nowrap"
+                                className="rounded-lg min-h-[34px] px-2.5 text-xs font-semibold bg-[#FF2A6D]/15 border border-[#FF2A6D]/50 text-[#FF6B9A] hover:bg-[#FF2A6D]/25 whitespace-nowrap shrink-0"
                               >
                                 Confirm
                               </button>
@@ -321,10 +321,10 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                                   ? setConfirmSuspendUid(u.uid)
                                   : handleStatusToggle(u)
                               }
-                              className={`vx-chamfer-sm min-h-[34px] px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                              className={`rounded-lg min-h-[34px] px-3 text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                                 u.status === 'active'
-                                  ? 'vx-btn-dashed'
-                                  : 'vx-btn-green'
+                                  ? 'border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#293858]'
+                                  : 'border-[#00FF88]/40 bg-[#00FF88]/10 text-[#00FF88] hover:bg-[#00FF88]/18'
                               }`}
                             >
                               {u.status === 'active' ? 'Suspend' : 'Reactivate'}
@@ -345,7 +345,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
 
       {/* Pre-Authorized Email Role Invites (Admin / Owner only) */}
       {allowManage && (
-        <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
           <h3 className="font-display text-base font-bold text-[#E6F1FF]">
             Pre-Authorized Role Invites
           </h3>
@@ -383,7 +383,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
             <button
               type="submit"
               disabled={busyId === 'invite-create'}
-              className="vx-btn-cyber vx-chamfer-sm sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold uppercase whitespace-nowrap"
+              className="rounded-lg sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <UserPlus className="w-3.5 h-3.5" />
               Grant Role
@@ -429,7 +429,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteInvite(inv)}
-                        className="vx-btn-dashed vx-chamfer-sm min-h-[34px] inline-flex items-center gap-1 px-3 text-xs font-semibold whitespace-nowrap"
+                        className="rounded-lg min-h-[34px] inline-flex items-center gap-1 px-3 text-xs font-semibold border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/40 transition-colors whitespace-nowrap shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Revoke
@@ -444,7 +444,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
       )}
 
       {/* Role Permission Matrix */}
-      <section className="vx-panel rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-6">
         <h3 className="font-display text-base font-bold text-[#E6F1FF]">Role Permission Matrix</h3>
         <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1">
           Enforced identically across interface controls and Firestore database security rules.

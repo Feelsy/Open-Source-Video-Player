@@ -176,7 +176,7 @@ export const EmptyStateCard: React.FC<{
 }> = ({ visual, title, description, actions = [], compact = false, className = '' }) => {
   return (
     <div
-      className={`vx-stat-card vx-stat-cyan flex flex-col items-center justify-center text-center ${
+      className={`rounded-xl bg-[#0D111C] border border-[#23304C] flex flex-col items-center justify-center text-center ${
         compact ? 'px-4 py-5 gap-2.5' : 'px-5 py-7 gap-3'
       } ${className}`}
     >
@@ -184,7 +184,7 @@ export const EmptyStateCard: React.FC<{
         <EmptyVisualSvg kind={visual} />
       </div>
       <div className="space-y-1 max-w-md">
-        <h3 className={`font-display font-bold tracking-wide text-[#E6F1FF] ${compact ? 'text-xs' : 'text-sm'}`}>
+        <h3 className={`font-display font-bold text-[#E6F1FF] ${compact ? 'text-xs' : 'text-sm'}`}>
           {title}
         </h3>
         <p className="text-xs text-[#8A9BB8] leading-relaxed">{description}</p>
@@ -195,17 +195,17 @@ export const EmptyStateCard: React.FC<{
             const variant = action.variant || 'secondary';
             const classes =
               variant === 'primary'
-                ? 'vx-btn-cyber vx-chamfer-sm font-bold uppercase'
+                ? 'rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 font-semibold'
                 : variant === 'ghost'
-                  ? 'bg-transparent text-[#00F0FF] hover:underline px-2'
-                  : 'vx-btn-dashed vx-chamfer-sm font-semibold uppercase';
+                  ? 'bg-transparent text-[#00F0FF] hover:underline px-2 font-medium'
+                  : 'rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 font-semibold';
             return (
               <button
                 key={action.label}
                 type="button"
                 onClick={action.onClick}
                 disabled={action.disabled}
-                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 text-[11px] transition whitespace-nowrap disabled:opacity-50 ${classes}`}
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 text-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${classes}`}
               >
                 {action.icon}
                 {action.label}
@@ -380,7 +380,7 @@ export const ActionableErrorBanner: React.FC<{
   return (
     <div
       role="alert"
-      className={`vx-stat-card vx-stat-magenta bg-[#140B14] border border-[#FF2A6D]/45 ${
+      className={`rounded-xl bg-[#140B14] border border-[#FF2A6D]/40 ${
         compact ? 'p-3' : 'p-4'
       } space-y-2.5 ${className}`}
     >
@@ -410,15 +410,15 @@ export const ActionableErrorBanner: React.FC<{
               const variant = action.variant || 'secondary';
               const classes =
                 variant === 'primary'
-                  ? 'vx-btn-cyber vx-chamfer-sm font-bold uppercase'
-                  : 'vx-btn-dashed vx-chamfer-sm font-semibold uppercase';
+                  ? 'rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 font-semibold'
+                  : 'rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 font-semibold';
               return (
                 <button
                   key={action.label}
                   type="button"
                   onClick={action.onClick}
                   disabled={action.disabled}
-                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 text-[11px] transition whitespace-nowrap disabled:opacity-50 ${classes}`}
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 text-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${classes}`}
                 >
                   {action.icon}
                   {action.label}
@@ -576,7 +576,7 @@ export class TabErrorBoundary extends React.Component<
     return (
       <section
         role="alert"
-        className="vx-stat-card vx-stat-magenta bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-4"
+        className="rounded-xl border border-[#FF2A6D]/35 bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-4"
       >
         <svg viewBox="0 0 112 72" className="w-[112px] h-[72px]" aria-hidden="true">
           <rect x="10" y="10" width="92" height="52" rx="8" fill="#101626" stroke="#2D3E5E" strokeWidth="1.5" />
@@ -616,7 +616,7 @@ export class TabErrorBoundary extends React.Component<
                 showTechnical: false,
               })
             }
-            className="vx-btn-cyber vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 px-4 text-xs font-bold uppercase whitespace-nowrap"
+            className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[42px] inline-flex items-center gap-1.5 px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Retry Section
@@ -626,7 +626,7 @@ export class TabErrorBoundary extends React.Component<
               type="button"
               disabled={this.state.clearingCache}
               onClick={() => void this.handleRefreshCache()}
-              className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#121726] border border-[#FF2A6D]/55 px-4 text-xs font-semibold text-[#FF6B9A] hover:text-white transition whitespace-nowrap disabled:opacity-50"
+              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#121726] border border-[#FF2A6D]/45 px-4 text-xs font-semibold text-[#FF6B9A] hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               {this.state.clearingCache ? 'Refreshing...' : 'Refresh App Cache'}
@@ -636,7 +636,7 @@ export class TabErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.props.onGoHome}
-              className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
             >
               Return to Speed Lab
             </button>
@@ -644,7 +644,7 @@ export class TabErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="vx-chamfer-sm min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition whitespace-nowrap"
+            className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reload App

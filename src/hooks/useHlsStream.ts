@@ -49,6 +49,7 @@ export interface UseHlsStreamParams {
   setDvrRange: React.Dispatch<React.SetStateAction<DvrRangeState>>;
   setUrlError: React.Dispatch<React.SetStateAction<string>>;
   onAdsBlocked: (count: number) => void;
+  onFatalError?: () => boolean;
 }
 
 export function useHlsStream(params: UseHlsStreamParams): void {
@@ -79,6 +80,7 @@ export function useHlsStream(params: UseHlsStreamParams): void {
     setDvrRange,
     setUrlError,
     onAdsBlocked,
+    onFatalError,
   } = params;
 
   const hlsRecoveryCountRef = useRef<{ network: number; media: number }>({
@@ -87,6 +89,8 @@ export function useHlsStream(params: UseHlsStreamParams): void {
   });
   const onAdsBlockedRef = useRef(onAdsBlocked);
   onAdsBlockedRef.current = onAdsBlocked;
+  const onFatalErrorRef = useRef(onFatalError);
+  onFatalErrorRef.current = onFatalError;
 
   // Keep latest config refs without tearing down active HLS sessions
   const liveCfgRef = useRef({
@@ -265,6 +269,9 @@ export function useHlsStream(params: UseHlsStreamParams): void {
           return;
         }
         setIsBuffering(false);
+        if (onFatalErrorRef.current?.()) {
+          return;
+        }
         setUrlError('Unable to stream that HLS playlist directly due to remote restrictions.');
       });
 

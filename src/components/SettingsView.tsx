@@ -1,26 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Ban,
   BookOpen,
   Check,
   DatabaseZap,
   Eye,
-  Film,
   Gauge,
   Globe,
   HardDrive,
-  Headphones,
-  History,
   Keyboard,
   Layers,
-  Link2,
   ListTree,
-  Lock,
   Palette,
-  PictureInPicture2,
-  PlayCircle,
   Plus,
-  Radio,
   RotateCcw,
   Settings,
   ShieldAlert,
@@ -29,8 +20,6 @@ import {
   Sliders,
   Sparkles,
   Trash2,
-  Volume2,
-  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -106,35 +95,44 @@ const AI_THRESHOLD_OPTIONS: Array<{ value: number; label: string; detail: string
   { value: 70, label: '70% High AI', detail: 'Only high confidence' },
 ];
 
+const TogglePill: React.FC<{ checked: boolean }> = ({ checked }) => (
+  <span
+    aria-hidden="true"
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+      checked
+        ? 'bg-[#00F0FF] border-[#00F0FF]'
+        : 'bg-[#070910] border-[#293858]'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 rounded-full transition-transform ${
+        checked ? 'translate-x-[22px] bg-[#07080D]' : 'translate-x-1 bg-[#8A9BB8]'
+      }`}
+    />
+  </span>
+);
+
 const SettingSwitchRow: React.FC<{
   title: string;
   description: string;
   checked: boolean;
   onToggle: () => void;
-  icon?: React.ReactNode;
-}> = ({ title, description, checked, onToggle, icon }) => (
-  <div className="flex items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1">
-    <div className="flex items-start gap-2.5 min-w-0">
-      {icon && <div className="mt-0.5 shrink-0">{icon}</div>}
-      <div className="min-w-0">
-        <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">{title}</p>
-        <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">{description}</p>
-      </div>
+}> = ({ title, description, checked, onToggle }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={onToggle}
+    className="w-full min-h-[52px] flex items-center justify-between gap-4 py-3 text-left group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
+  >
+    <div className="min-w-0">
+      <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF] group-hover:text-white transition-colors">
+        {title}
+      </p>
+      <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">{description}</p>
     </div>
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={onToggle}
-      className={`min-h-[44px] min-w-[74px] px-3.5 rounded-lg font-mono-tabular text-xs font-bold border transition whitespace-nowrap shrink-0 ${
-        checked
-          ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-          : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]'
-      }`}
-    >
-      {checked ? 'ON' : 'OFF'}
-    </button>
-  </div>
+    <TogglePill checked={checked} />
+  </button>
 );
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -278,28 +276,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Header Banner */}
-      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 shadow-[0_0_24px_rgba(0,240,255,0.05)] space-y-4">
+      <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF] tracking-wide flex items-center gap-2">
-              <Settings className="w-5 h-5 text-[#00F0FF]" />
-              Velox Settings &amp; Customization
+              <Settings className="w-5 h-5 text-[#00F0FF] shrink-0" />
+              Settings &amp; Customization
             </h1>
             <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1">
-              Personalize themes, accent color, layout, text size, speed presets, shortcuts, playback, and backups.
+              Themes, accent color, shortcuts, playback behavior, and account sync.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigateTab('studio')}
-            className="min-h-[44px] inline-flex items-center gap-2 rounded-lg bg-[#00F0FF] px-4 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0"
+            className="min-h-[40px] inline-flex items-center gap-2 rounded-lg bg-[#00F0FF] px-4 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/60"
           >
             <Gauge className="w-4 h-4" />
             Back to Player
           </button>
         </div>
         <div
-          className="flex items-center gap-1.5 overflow-x-auto pb-1"
+          className="flex items-center gap-1 overflow-x-auto border-t border-[#1E2A42] pt-3 pb-0.5"
           role="tablist"
           aria-label="Filter settings sections"
         >
@@ -321,10 +319,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSettingsSection(tab.id)}
-                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 ${
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50 ${
                   active
-                    ? 'bg-[#00F0FF]/14 border-[#00F0FF] text-[#E6F1FF]'
-                    : 'bg-[#070910] border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF] hover:border-[#293858]'
+                    ? 'bg-[#00F0FF]/14 text-[#00F0FF]'
+                    : 'text-[#8A9BB8] hover:text-[#E6F1FF] hover:bg-[#151B2B]/60'
                 }`}
               >
                 {tab.label}
@@ -390,58 +388,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         defaultOpen={settingsSection !== 'all'}
         storageKey={settingsSection === 'all' ? 'velox_settings_playback_open_v1' : undefined}
       >
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-8 items-start">
         {/* 1. Thumbnails & Previews */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2 mb-3">
-            <Sparkles className="w-4 h-4 text-[#00F0FF]" />
+        <div>
+          <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+            <Sparkles className="w-4 h-4 text-[#00F0FF] shrink-0" />
             Link, Thumbnail &amp; Seek Previews
-          </h2>
-          <div className="divide-y divide-[#23304C]">
+          </h3>
+          <div className="divide-y divide-[#1E2A42]">
             <SettingSwitchRow
               title="Link Previews Before Opening"
               description="Show thumbnail, title, channel, and duration cards when pasting a link or inspecting queue items."
               checked={settings.linkPreviewsEnabled}
               onToggle={() => toggleSetting('linkPreviewsEnabled')}
-              icon={<Link2 className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Animated Thumbnail Previews"
               description="Preview videos by hovering over thumbnails in Queue, Watch History, YouTube Up Next, and Offline Queue."
               checked={settings.animatedThumbnails}
               onToggle={() => toggleSetting('animatedThumbnails')}
-              icon={<PlayCircle className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Seek Bar Preview Tooltips"
-              description="Show floating thumbnail frames, timestamps, and chapter titles while hovering or scrubbing along the timeline."
+              description="Show floating thumbnail frames, timestamps, and chapter titles while scrubbing along the timeline."
               checked={settings.scrubberPreviewsEnabled}
               onToggle={() => toggleSetting('scrubberPreviewsEnabled')}
-              icon={<Film className="w-4 h-4 text-[#00F0FF]" />}
             />
           </div>
-        </section>
+        </div>
 
         {/* 2. Data Saver & Buffering Presets */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-            <DatabaseZap className="w-4 h-4 text-[#00F0FF]" />
-            Data Saver &amp; Buffering Presets
-          </h2>
-
-          <div className="divide-y divide-[#23304C]">
-            <SettingSwitchRow
-              title="Data Saver Mode"
-              description="Caps stream resolution, disables hover video/frame preloading, pauses background link enrichment, and uses minimal buffering."
-              checked={settings.dataSaverEnabled}
-              onToggle={() => toggleSetting('dataSaverEnabled')}
-              icon={<Wifi className="w-4 h-4 text-[#00F0FF]" />}
-            />
+        <div className="space-y-4">
+          <div>
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+              <DatabaseZap className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              Data Saver &amp; Buffering Presets
+            </h3>
+            <div className="divide-y divide-[#1E2A42]">
+              <SettingSwitchRow
+                title="Data Saver Mode"
+                description="Caps stream resolution, disables hover frame preloading, pauses background enrichment, and minimizes buffering."
+                checked={settings.dataSaverEnabled}
+                onToggle={() => toggleSetting('dataSaverEnabled')}
+              />
+            </div>
           </div>
 
           {settings.dataSaverEnabled && (
-            <div className="rounded-lg bg-[#070910] border border-[#00F0FF]/35 p-3 space-y-2">
-              <p className="text-xs font-semibold text-[#E6F1FF]">Data Saver Resolution Cap</p>
+            <div className="pt-3 border-t border-[#1E2A42] space-y-2">
+              <p className="text-xs font-medium text-[#C7D4EA]">Data Saver Resolution Cap</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {DATA_SAVER_QUALITY_OPTIONS.map((opt) => {
                   const selected = settings.dataSaverMaxQuality === opt.id;
@@ -452,10 +447,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onClick={() =>
                         onUpdateSettings({ ...settings, dataSaverMaxQuality: opt.id })
                       }
-                      className={`min-h-[40px] px-2 rounded-md text-xs font-mono-tabular font-bold border transition ${
+                      className={`min-h-[38px] px-2 rounded-md text-xs font-mono-tabular font-bold border transition whitespace-nowrap ${
                         selected
                           ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                          : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+                          : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#00F0FF]/50'
                       }`}
                     >
                       {opt.id}p
@@ -467,11 +462,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#E6F1FF]">Stream Buffering Preset</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#C7D4EA]">Stream Buffering Preset</p>
               {settings.dataSaverEnabled && (
                 <span className="text-[11px] font-mono-tabular text-[#00F0FF]">
-                  Overridden by Data Saver (Low Data)
+                  Overridden by Data Saver
                 </span>
               )}
             </div>
@@ -485,14 +480,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() =>
                       onUpdateSettings({ ...settings, bufferingPreset: preset.id })
                     }
-                    className={`min-h-[68px] rounded-lg p-2.5 text-left border transition flex flex-col justify-between gap-1 ${
+                    className={`min-h-[64px] rounded-lg p-2.5 text-left border transition flex flex-col justify-between gap-1 ${
                       selected
-                        ? 'bg-[#00F0FF]/10 border-[#00F0FF] text-[#E6F1FF]'
-                        : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#293858]'
+                        ? 'bg-[#00F0FF]/10 border-[#00F0FF]/70 text-[#E6F1FF]'
+                        : 'bg-[#070910]/60 border-[#23304C] text-[#C7D4EA] hover:border-[#293858]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#E6F1FF]">{preset.label}</span>
+                      <span className="text-xs font-semibold text-[#E6F1FF]">{preset.label}</span>
                       <span className="font-mono-tabular text-[10px] text-[#00F0FF]">
                         {preset.maxBufferLength}s · {preset.maxBufferSizeMb} MB
                       </span>
@@ -503,29 +498,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
           </div>
-        </section>
+        </div>
 
         {/* 3. AI Content & Channel Filter */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-4">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-[#00F0FF]" />
-            AI Content &amp; Channel Filter
-          </h2>
-
-          <div className="divide-y divide-[#23304C]">
-            <SettingSwitchRow
-              title="Hide Likely AI-Generated Content &amp; Channels"
-              description="Queue & Up Next thumbnails always show an AI likelihood scale label (0–99%). Turn this on to hide videos exceeding your threshold or on your blocked channels list."
-              checked={settings.hideAiContent}
-              onToggle={() => toggleSetting('hideAiContent')}
-              icon={<Ban className="w-4 h-4 text-[#FF2A6D]" />}
-            />
+        <div className="space-y-4">
+          <div>
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+              <ShieldAlert className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              AI Content &amp; Channel Filter
+            </h3>
+            <div className="divide-y divide-[#1E2A42]">
+              <SettingSwitchRow
+                title="Hide Likely AI-Generated Content"
+                description="Hide Queue and Up Next videos that exceed your threshold or appear on your blocked channels list."
+                checked={settings.hideAiContent}
+                onToggle={() => toggleSetting('hideAiContent')}
+              />
+            </div>
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-semibold text-[#E6F1FF]">
-              Auto-Hide Likelihood Threshold
-            </p>
+            <p className="text-xs font-medium text-[#C7D4EA]">Auto-Hide Likelihood Threshold</p>
             <div className="grid grid-cols-3 gap-2">
               {AI_THRESHOLD_OPTIONS.map((opt) => {
                 const selected = settings.aiHideThreshold === opt.value;
@@ -536,10 +529,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() =>
                       onUpdateSettings({ ...settings, aiHideThreshold: opt.value })
                     }
-                    className={`min-h-[52px] rounded-lg px-2.5 py-2 text-left border transition ${
+                    className={`min-h-[50px] rounded-lg px-2.5 py-2 text-left border transition ${
                       selected
-                        ? 'bg-[#FF2A6D]/15 border-[#FF2A6D] text-[#E6F1FF]'
-                        : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#293858]'
+                        ? 'bg-[#FF2A6D]/15 border-[#FF2A6D]/80 text-[#E6F1FF]'
+                        : 'bg-[#070910]/60 border-[#23304C] text-[#C7D4EA] hover:border-[#293858]'
                     }`}
                   >
                     <p className="font-mono-tabular text-xs font-bold">{opt.label}</p>
@@ -551,8 +544,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-semibold text-[#E6F1FF]">
-              Hidden Channels ({settings.hiddenAiChannels.length})
+            <p className="text-xs font-medium text-[#C7D4EA]">
+              Hidden Channels{' '}
+              <span className="font-mono-tabular text-[#8A9BB8]">
+                ({settings.hiddenAiChannels.length})
+              </span>
             </p>
             <form onSubmit={handleAddHiddenChannel} className="flex items-center gap-2">
               <input
@@ -561,11 +557,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setChannelInput(e.target.value)}
                 placeholder="Channel name or @handle to hide..."
                 aria-label="Channel name to hide"
-                className="flex-1 min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+                className="flex-1 min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
               />
               <button
                 type="submit"
-                className="min-h-[42px] inline-flex items-center gap-1 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF]/50 whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Hide
@@ -576,14 +572,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {settings.hiddenAiChannels.map((ch) => (
                   <span
                     key={ch}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#070910] border border-[#FF2A6D]/35 pl-2.5 pr-1 py-1 text-xs text-[#E6F1FF]"
+                    className="inline-flex items-center gap-1 rounded-md bg-[#070910] border border-[#293858] pl-2.5 pr-1 py-0.5 text-xs text-[#E6F1FF]"
                   >
                     <span className="truncate max-w-[160px]">{ch}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveHiddenChannel(ch)}
                       aria-label={`Unhide channel ${ch}`}
-                      className="min-h-[26px] min-w-[26px] flex items-center justify-center text-[#8A9BB8] hover:text-[#FF6B9A]"
+                      className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded text-[#8A9BB8] hover:text-[#FF6B9A] transition"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -592,38 +588,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
           </div>
-        </section>
+        </div>
 
         {/* 4. Video Chapters */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2 mb-3">
-            <ListTree className="w-4 h-4 text-[#00F0FF]" />
+        <div>
+          <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+            <ListTree className="w-4 h-4 text-[#00F0FF] shrink-0" />
             Video Chapters
-          </h2>
-          <div className="divide-y divide-[#23304C]">
+          </h3>
+          <div className="divide-y divide-[#1E2A42]">
             <SettingSwitchRow
               title="Show Chapters Sidebar Panel"
-              description="Display the resizable chapters list with per-chapter loop toggles and Sync to video time button in Speed Lab."
+              description="Display the resizable chapters list with per-chapter loop toggles and Sync to video time in Speed Lab."
               checked={settings.showChaptersPanel}
               onToggle={() => toggleSetting('showChaptersPanel')}
             />
             <SettingSwitchRow
               title="Auto-Load YouTube Chapters"
-              description="Automatically detect creator chapters and description timestamps when loading a YouTube video."
+              description="Detect creator chapters and description timestamps automatically when loading a YouTube video."
               checked={settings.autoLoadYouTubeChapters}
               onToggle={() => toggleSetting('autoLoadYouTubeChapters')}
             />
             <SettingSwitchRow
               title="Allow Auto-Generated Chapters"
-              description="Show machine-generated chapters when a video description does not include timestamps. Turn off to display only creator or custom chapters."
+              description="Show machine-generated chapters when descriptions omit timestamps. Turn off for creator or custom chapters only."
               checked={settings.allowAutoGeneratedChapters}
               onToggle={() => toggleSetting('allowAutoGeneratedChapters')}
             />
             <div className="pt-3.5 flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-[#E6F1FF]">Chapters List Panel Height</p>
+                <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">
+                  Chapters List Height
+                </p>
                 <p className="text-xs text-[#8A9BB8] font-mono-tabular mt-0.5">
-                  Currently {Math.round(settings.chaptersPanelHeight)}px (drag handle in sidebar to resize)
+                  {Math.round(settings.chaptersPanelHeight)}px (drag sidebar handle to resize)
                 </p>
               </div>
               <button
@@ -634,95 +632,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     chaptersPanelHeight: DEFAULT_VELOX_SETTINGS.chaptersPanelHeight,
                   })
                 }
-                className="min-h-[40px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                className="min-h-[38px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
               >
-                Reset Height
+                Reset
               </button>
             </div>
           </div>
-        </section>
+        </div>
 
         {/* 5. Player Settings */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6 space-y-3">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-            <SkipForward className="w-4 h-4 text-[#00F0FF]" />
+        <div className="space-y-2">
+          <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+            <SkipForward className="w-4 h-4 text-[#00F0FF] shrink-0" />
             Player Settings
-          </h2>
+          </h3>
 
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold text-[#E6F1FF]">Skip Button Step</p>
-              <p className="text-[11px] text-[#8A9BB8] mt-0.5">
-                Choose how far skip back/forward buttons and arrow shortcuts jump.
-              </p>
+          <div className="divide-y divide-[#1E2A42]">
+            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">Skip Button Step</p>
+                <p className="text-xs text-[#8A9BB8] mt-0.5">
+                  Distance for skip back/forward buttons and arrow shortcuts.
+                </p>
+              </div>
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C]"
+                role="group"
+                aria-label="Skip step seconds"
+              >
+                {([5, 10] as const).map((step) => {
+                  const active = settings.skipStepSeconds === step;
+                  return (
+                    <button
+                      key={step}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, skipStepSeconds: step })}
+                      className={`min-h-[34px] min-w-[52px] px-3 rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap ${
+                        active
+                          ? 'bg-[#00F0FF] text-[#07080D]'
+                          : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                      }`}
+                    >
+                      {step}s
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5" role="group" aria-label="Skip step seconds">
-              {([5, 10] as const).map((step) => {
-                const active = settings.skipStepSeconds === step;
-                return (
-                  <button
-                    key={step}
-                    type="button"
-                    onClick={() => onUpdateSettings({ ...settings, skipStepSeconds: step })}
-                    className={`min-h-[40px] min-w-[64px] px-3 rounded-md font-mono-tabular text-xs font-bold border transition ${
-                      active
-                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                        : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                    }`}
-                  >
-                    {step}s
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          <div className="divide-y divide-[#23304C]">
             <SettingSwitchRow
               title="Resume Video Playback"
-              description="Automatically resume videos at the exact spot you left off. Finished or unstarted videos begin at 0:00."
+              description="Resume videos where you left off. Finished or unstarted videos begin at 0:00."
               checked={settings.autoResumePlayback}
               onToggle={() => toggleSetting('autoResumePlayback')}
-              icon={<PlayCircle className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Audio-Only Listening Mode"
-              description="Switch the player viewport to a focused listening deck while keeping video audio playing smoothly."
+              description="Switch the player viewport to a listening deck while keeping audio playing smoothly."
               checked={settings.audioOnlyMode}
               onToggle={() => toggleSetting('audioOnlyMode')}
-              icon={<Headphones className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Mono Audio"
-              description="Combine left and right stereo channels into mono output for local files and audio-processed streams."
+              description="Combine left and right stereo channels into mono for local files and processed streams."
               checked={settings.monoAudioEnabled}
               onToggle={() => toggleSetting('monoAudioEnabled')}
-              icon={<Radio className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Loudness Normalization"
-              description="Automatically balance quiet and loud passages to keep volume consistent across local and external videos."
+              description="Balance quiet and loud passages for consistent volume across local and external videos."
               checked={settings.loudnessNormalizeEnabled}
               onToggle={() => toggleSetting('loudnessNormalizeEnabled')}
-              icon={<Volume2 className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Show YouTube End-Screen Annotations"
-              description="Display creator end-screen video and channel cards directly inside the player during the outro."
+              description="Display creator end-screen video and channel cards inside the player during the outro."
               checked={settings.showYouTubeEndScreens}
               onToggle={() => toggleSetting('showYouTubeEndScreens')}
-              icon={<Layers className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Show Up Next Before Videos End"
-              description="In playlists and the watch queue, show an Up Next card as soon as the outro or end screen begins."
+              description="In playlists and the watch queue, show an Up Next card when the outro begins."
               checked={settings.showUpNextBeforeEnd}
               onToggle={() => toggleSetting('showUpNextBeforeEnd')}
-              icon={<SkipForward className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Auto-Picture-in-Picture on Leave"
-              description="Automatically enter floating Picture-in-Picture mode when switching tabs or leaving the app during playback."
+              description="Float the video automatically when switching tabs or leaving the app during playback."
               checked={injectorConfig.autoPictureInPicture}
               onToggle={() =>
                 onUpdateInjectorConfig({
@@ -730,149 +726,143 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   autoPictureInPicture: !injectorConfig.autoPictureInPicture,
                 })
               }
-              icon={<PictureInPicture2 className="w-4 h-4 text-[#00F0FF]" />}
             />
             <SettingSwitchRow
               title="Auto-Next Video"
-              description="Show the next video countdown on the player and automatically advance when a video finishes."
+              description="Show the next video countdown and advance automatically when playback finishes."
               checked={autoNext}
               onToggle={onToggleAutoNext}
             />
             <SettingSwitchRow
               title="Record Velox Watch History"
-              description="Save local playback timestamps and speed history to your standalone Watch History tab."
+              description="Save local playback timestamps and speed history in your Watch History tab."
               checked={recordAppHistory}
               onToggle={onToggleRecordAppHistory}
-              icon={<History className="w-4 h-4 text-[#00F0FF]" />}
             />
-          </div>
 
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold text-[#E6F1FF]">Autoplay Preview Countdown</p>
-              <p className="text-[11px] text-[#8A9BB8] mt-0.5">
-                How long to preview the next video before autoplay starts it.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5" role="group" aria-label="Autoplay countdown seconds">
-              {[5, 8, 10, 15].map((sec) => {
-                const active = settings.autoplayCountdownSec === sec;
-                return (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => onUpdateSettings({ ...settings, autoplayCountdownSec: sec })}
-                    className={`min-h-[38px] min-w-[46px] px-2 rounded-md font-mono-tabular text-xs font-bold border transition ${
-                      active
-                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                        : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* 5b. Focus Settings */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2 mb-3">
-            <Sliders className="w-4 h-4 text-[#00F0FF]" />
-            Focus Settings
-          </h2>
-          <div className="divide-y divide-[#23304C]">
-            <SettingSwitchRow
-              title="Enable End-Screen Recommendations"
-              description="Allow up to six recommended videos on the darkened poster after a video ends when autoplay is off."
-              checked={settings.showEndScreenRecommendations && !settings.hideEndScreenRecommendations}
-              onToggle={() => {
-                const currentlyShown =
-                  settings.showEndScreenRecommendations && !settings.hideEndScreenRecommendations;
-                onUpdateSettings({
-                  ...settings,
-                  showEndScreenRecommendations: !currentlyShown,
-                  hideEndScreenRecommendations: currentlyShown ? settings.hideEndScreenRecommendations : false,
-                });
-              }}
-              icon={<Sparkles className="w-4 h-4 text-[#00F0FF]" />}
-            />
-            <SettingSwitchRow
-              title="Hide End-Screen Recommendations"
-              description="Keep the player clear after videos finish by hiding the end-screen recommendation grid."
-              checked={settings.hideEndScreenRecommendations}
-              onToggle={() => {
-                const nextHide = !settings.hideEndScreenRecommendations;
-                onUpdateSettings({
-                  ...settings,
-                  hideEndScreenRecommendations: nextHide,
-                  showEndScreenRecommendations: nextHide ? false : true,
-                });
-              }}
-              icon={<Eye className="w-4 h-4 text-[#FF2A6D]" />}
-            />
-          </div>
-        </section>
-
-        {/* 6. Offline Downloads & Storage */}
-        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2 mb-3">
-            <HardDrive className="w-4 h-4 text-[#00F0FF]" />
-            Offline Library Storage
-          </h2>
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-[#8A9BB8]">Downloaded Videos Saved Locally</span>
-              <span className="font-mono-tabular text-xs font-bold text-[#E6F1FF]">
-                {offlineCount} {offlineCount === 1 ? 'video' : 'videos'} · {formatBytes(offlineTotalBytes)}
-              </span>
-            </div>
-            <p className="text-xs text-[#8A9BB8] leading-relaxed">
-              Offline videos are stored inside your browser&apos;s IndexedDB vault so they remain playable at 0.25x–20x even without internet.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('studio')}
-                className="min-h-[40px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">
+                  Autoplay Preview Countdown
+                </p>
+                <p className="text-xs text-[#8A9BB8] mt-0.5">
+                  Delay before autoplay starts the next queued video.
+                </p>
+              </div>
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#070910] border border-[#23304C]"
+                role="group"
+                aria-label="Autoplay countdown seconds"
               >
-                Open Offline Queue
-              </button>
-              {offlineCount > 0 && !confirmClearOffline && (
+                {[5, 8, 10, 15].map((sec) => {
+                  const active = settings.autoplayCountdownSec === sec;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, autoplayCountdownSec: sec })}
+                      className={`min-h-[34px] min-w-[44px] px-2 rounded-md font-mono-tabular text-xs font-bold transition whitespace-nowrap ${
+                        active
+                          ? 'bg-[#00F0FF] text-[#07080D]'
+                          : 'text-[#8A9BB8] hover:text-[#E6F1FF]'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 5b. Focus & Offline Storage column */}
+        <div className="space-y-8">
+          <div>
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+              <Sliders className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              Focus Settings
+            </h3>
+            <div className="divide-y divide-[#1E2A42]">
+              <SettingSwitchRow
+                title="Show End-Screen Recommendations"
+                description="Display up to six recommended videos after playback finishes when autoplay is off. Turn off to keep the player clear."
+                checked={
+                  settings.showEndScreenRecommendations && !settings.hideEndScreenRecommendations
+                }
+                onToggle={() => {
+                  const currentlyShown =
+                    settings.showEndScreenRecommendations && !settings.hideEndScreenRecommendations;
+                  onUpdateSettings({
+                    ...settings,
+                    showEndScreenRecommendations: !currentlyShown,
+                    hideEndScreenRecommendations: currentlyShown,
+                  });
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
+              <HardDrive className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              Offline Library Storage
+            </h3>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[#8A9BB8]">Downloaded videos saved locally</span>
+                <span className="font-mono-tabular text-xs font-bold text-[#E6F1FF]">
+                  {offlineCount} {offlineCount === 1 ? 'video' : 'videos'} ·{' '}
+                  {formatBytes(offlineTotalBytes)}
+                </span>
+              </div>
+              <p className="text-xs text-[#8A9BB8] leading-relaxed">
+                Stored inside your browser&apos;s IndexedDB vault so videos stay playable at
+                0.25x–20x offline.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setConfirmClearOffline(true)}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#8A9BB8] hover:text-[#FF6B9A] transition whitespace-nowrap"
+                  onClick={() => onNavigateTab('studio')}
+                  className="min-h-[40px] px-3.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Clear Offline Vault
+                  Open Offline Queue
                 </button>
-              )}
-              {confirmClearOffline && (
-                <div className="flex items-center gap-1.5">
+                {offlineCount > 0 && !confirmClearOffline && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onClearOfflineDownloads();
-                      setConfirmClearOffline(false);
-                    }}
-                    className="min-h-[40px] px-3 rounded-lg bg-[#FF2A6D] text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap"
+                    onClick={() => setConfirmClearOffline(true)}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#8A9BB8] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/50 transition whitespace-nowrap shrink-0"
                   >
-                    Confirm Delete All
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear Offline Vault
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearOffline(false)}
-                    className="min-h-[40px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs text-[#8A9BB8]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
+                )}
+                {confirmClearOffline && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearOfflineDownloads();
+                        setConfirmClearOffline(false);
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-lg bg-[#FF2A6D] text-xs font-bold text-white hover:bg-[#ff4781] transition whitespace-nowrap shrink-0"
+                    >
+                      Confirm Delete All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearOffline(false)}
+                      className="min-h-[40px] px-3 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#8A9BB8] hover:text-[#E6F1FF] whitespace-nowrap shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </section>
+        </div>
       </div>
       </CollapsibleSection>
       )}
@@ -890,16 +880,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Keyboard className="w-4 h-4 text-[#00F0FF]" />
-              Customizable Keyboard Shortcuts
-            </h2>
-            <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Click any shortcut button, then press your preferred key or key combination (e.g. Ctrl+Right Arrow). Press Esc to cancel.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+          <p className="text-xs text-[#8A9BB8] max-w-xl leading-relaxed">
+            Click any binding and press your preferred key or combination (e.g. Ctrl+Right Arrow).
+            Press Esc to cancel.
+          </p>
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -910,7 +895,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setRecordingAction(null);
                 setShortcutNotice('Keyboard shortcuts reset to defaults.');
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#00F0FF]" />
               Reset Defaults
@@ -919,14 +904,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               role="switch"
               aria-checked={settings.keyboardShortcutsEnabled}
+              aria-label="Enable keyboard shortcuts"
               onClick={() => toggleSetting('keyboardShortcutsEnabled')}
-              className={`min-h-[40px] min-w-[74px] px-3.5 rounded-lg font-mono-tabular text-xs font-bold border transition whitespace-nowrap ${
-                settings.keyboardShortcutsEnabled
-                  ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
-                  : 'bg-[#070910] border-[#23304C] text-[#8A9BB8]'
-              }`}
+              className="min-h-[40px] inline-flex items-center gap-2 rounded-lg px-1 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
             >
-              {settings.keyboardShortcutsEnabled ? 'ON' : 'OFF'}
+              <span>Enabled</span>
+              <TogglePill checked={settings.keyboardShortcutsEnabled} />
             </button>
           </div>
         </div>
@@ -1007,28 +990,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       >
       <div>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Palette className="w-4 h-4 text-[#00F0FF]" />
-              Dark Mode &amp; Eye-Comfort Themes
-            </h2>
-            <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Choose the built-in Cyber Dark deck or low-glare eye-friendly dark interfaces.
-            </p>
-          </div>
+          <p className="text-xs text-[#8A9BB8] max-w-xl leading-relaxed">
+            Choose the built-in Cyber Dark deck or low-glare eye-friendly dark interfaces.
+          </p>
           <button
             type="button"
             role="switch"
             aria-checked={eyeComfortDim}
             onClick={onToggleEyeComfort}
-            className={`min-h-[44px] inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border transition whitespace-nowrap ${
-              eyeComfortDim
-                ? 'bg-[#00F0FF]/10 border-[#00F0FF]/50 text-[#00F0FF]'
-                : 'bg-[#070910] border-[#23304C] text-[#C7D4EA] hover:border-[#293858]'
-            }`}
+            className="min-h-[40px] inline-flex items-center gap-2.5 rounded-lg px-2 text-xs font-semibold text-[#C7D4EA] hover:text-[#E6F1FF] transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40"
           >
-            <Eye className="w-4 h-4" />
-            Eye-Comfort Dimmer: {eyeComfortDim ? 'ON' : 'OFF'}
+            <Eye className={`w-4 h-4 ${eyeComfortDim ? 'text-[#00F0FF]' : 'text-[#8A9BB8]'}`} />
+            <span>Eye-Comfort Dimmer</span>
+            <TogglePill checked={eyeComfortDim} />
           </button>
         </div>
 
@@ -1089,43 +1063,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         storageKey={settingsSection === 'all' ? 'velox_settings_security_open_v1' : undefined}
       >
       <div className="space-y-4">
-        <div>
-          <h2 className="font-display text-base font-bold text-[#E6F1FF] flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#00F0FF]" />
-            Security &amp; Runtime Protection
-          </h2>
-          <p className="text-xs text-[#8A9BB8] mt-0.5">
-            Active safeguards protecting links, imported bookmarks, player messaging, API routes, and compiled app code.
-          </p>
-        </div>
+        <p className="text-xs text-[#8A9BB8] max-w-2xl leading-relaxed">
+          Active safeguards protecting links, imported bookmarks, player messaging, API routes, and
+          production builds.
+        </p>
 
-        <div className="divide-y divide-[#23304C]">
+        <div className="divide-y divide-[#1E2A42] border-t border-b border-[#1E2A42]">
           <SettingSwitchRow
             title="Strict HTTPS-Only External Links"
             description="Reject unencrypted http:// video links when loading or queueing streams so external connections require HTTPS."
             checked={Boolean(settings.strictHttpsOnly)}
             onToggle={() => toggleSetting('strictHttpsOnly')}
-            icon={<Lock className="w-4 h-4 text-[#00F0FF]" />}
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#1E2A42]">
+          <div className="py-3 sm:py-1 sm:pr-5">
             <p className="text-xs font-semibold text-[#E6F1FF]">Schema &amp; Input Guard</p>
-            <p className="text-[11px] text-[#8A9BB8] mt-1 leading-relaxed">
-              Validates saved queues, bookmarks, URLs, and player messages against strict schemas and blocks prototype tampering.
+            <p className="text-xs text-[#8A9BB8] mt-1 leading-relaxed">
+              Validates saved queues, bookmarks, URLs, and player messages against strict schemas
+              and blocks prototype tampering.
             </p>
           </div>
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3">
+          <div className="py-3 sm:py-1 sm:px-5">
             <p className="text-xs font-semibold text-[#E6F1FF]">API &amp; Redirect Shield</p>
-            <p className="text-[11px] text-[#8A9BB8] mt-1 leading-relaxed">
-              Checks public DNS targets across redirects, enforces payload caps, applies security headers, and throttles API bursts.
+            <p className="text-xs text-[#8A9BB8] mt-1 leading-relaxed">
+              Checks public DNS targets across redirects, enforces payload caps, applies security
+              headers, and throttles API bursts.
             </p>
           </div>
-          <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3">
+          <div className="py-3 sm:py-1 sm:pl-5">
             <p className="text-xs font-semibold text-[#E6F1FF]">Build &amp; Source Hardening</p>
-            <p className="text-[11px] text-[#8A9BB8] mt-1 leading-relaxed">
-              Strips debug logs and source maps, hashes asset chunks, and obfuscates application code for production builds.
+            <p className="text-xs text-[#8A9BB8] mt-1 leading-relaxed">
+              Strips debug logs and source maps, hashes asset chunks, and hardens application code
+              for production builds.
             </p>
           </div>
         </div>

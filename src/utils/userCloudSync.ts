@@ -370,8 +370,11 @@ export function mergeHistoryLists(
       continue;
     }
     const newer = (item.watchedAt || 0) >= (existing.watchedAt || 0) ? item : existing;
+    const older = newer === item ? existing : item;
     byKey.set(key, {
       ...newer,
+      thumbnailUrl: newer.thumbnailUrl || older.thumbnailUrl,
+      durationSec: newer.durationSec > 0 ? newer.durationSec : older.durationSec,
       watchCount: Math.max(existing.watchCount || 1, item.watchCount || 1),
     });
   }
