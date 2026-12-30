@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Film, Play } from 'lucide-react';
+import { getOptimizedImageUrl } from '../utils/imageService';
 
 interface AnimatedVideoThumbnailProps {
   animatedEnabled: boolean;
@@ -31,6 +32,7 @@ export const AnimatedVideoThumbnail: React.FC<AnimatedVideoThumbnailProps> = ({
   const [isHovering, setIsHovering] = useState(false);
   const [frameIndex, setFrameIndex] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const [useRawFallback, setUseRawFallback] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
 
   const shouldAnimate = animatedEnabled && isHovering;
@@ -50,14 +52,18 @@ export const AnimatedVideoThumbnail: React.FC<AnimatedVideoThumbnailProps> = ({
 
   useEffect(() => {
     setImgFailed(false);
+    setUseRawFallback(false);
     setVideoFailed(false);
   }, [staticSrc, videoId, videoPreviewSrc]);
 
   const encodedYtId = videoId ? encodeURIComponent(videoId) : '';
-  const activeImgSrc =
+  const rawImgSrc =
     shouldAnimate && kind === 'youtube' && encodedYtId && !imgFailed
       ? `https://i.ytimg.com/vi/${encodedYtId}/${YT_CYCLE_FRAMES[frameIndex]}`
       : staticSrc;
+  const activeImgSrc = useRawFallback
+    ? rawImgSrc
+    : getOptimizedImageUrl(rawImgSrc, 320) || rawImgSrc;
 
   const canPlayHoverVideo =
     shouldAnimate && kind === 'video' && Boolean(videoPreviewSrc) && !videoFailed;
@@ -85,8 +91,14 @@ export const AnimatedVideoThumbnail: React.FC<AnimatedVideoThumbnailProps> = ({
         <img
           src={imgFailed && staticSrc ? staticSrc : activeImgSrc}
           alt={alt}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => {
+            if (!useRawFallback && activeImgSrc?.startsWith('/api/image-proxy')) {
+              setUseRawFallback(true);
+              return;
+            }
             if (!imgFailed) setImgFailed(true);
           }}
           className={`w-full h-full object-cover transition-transform duration-300 ${

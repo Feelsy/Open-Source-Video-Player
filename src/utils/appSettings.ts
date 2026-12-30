@@ -15,12 +15,11 @@ import {
   VideoClarityPreset,
   VideoQualityTier,
 } from '../types';
-import { DEFAULT_KEYBOARD_SHORTCUTS } from './keyboardShortcuts';
+import { DEFAULT_KEYBOARD_SHORTCUTS, SHORTCUT_ACTION_LIST } from './keyboardShortcuts';
 import {
   isSafeHttpUrl,
   safeJsonParse,
   sanitizePlainText,
-  VeloxSettingsSchema,
 } from './runtimeValidation';
 
 export const VELOX_SETTINGS_STORAGE_KEY = 'velox_app_settings';
@@ -139,6 +138,7 @@ export const DEFAULT_VELOX_SETTINGS: VeloxAppSettings = {
   dataSaverEnabled: false,
   dataSaverMaxQuality: '360',
   bufferingPreset: 'balanced',
+  autoBufferControlEnabled: true,
   keyboardShortcutsEnabled: true,
   keyboardShortcuts: { ...DEFAULT_KEYBOARD_SHORTCUTS },
   strictHttpsOnly: false,
@@ -186,277 +186,265 @@ export const DEFAULT_VELOX_SETTINGS: VeloxAppSettings = {
   defaultLandingTab: 'studio',
   showMobileNavLabels: true,
   compactHeaderEnabled: false,
+  fastForwardModeEnabled: false,
 };
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Sanitizes and merges a partial/untrusted settings object onto `base` field by field,
+ * so one corrupted or legacy field never resets every other preference.
+ */
+export function normalizeVeloxSettings(
+  raw: unknown,
+  base: VeloxAppSettings = DEFAULT_VELOX_SETTINGS
+): VeloxAppSettings {
+  if (!isPlainRecord(raw)) {
+    return {
+      ...base,
+      hiddenAiChannels: [...base.hiddenAiChannels],
+      keyboardShortcuts: { ...base.keyboardShortcuts },
+      trustedExtensions: [...base.trustedExtensions],
+      pipControlIds: [...base.pipControlIds],
+    };
+  }
+
+  const parsed = raw;
+  const pickBool = (key: keyof VeloxAppSettings, fallback: boolean): boolean =>
+    typeof parsed[key] === 'boolean' ? (parsed[key] as boolean) : fallback;
+  const pickClampedNum = (
+    key: keyof VeloxAppSettings,
+    min: number,
+    max: number,
+    fallback: number,
+    precision = 0
+  ): number => {
+    const val = parsed[key];
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+    const clamped = Math.max(min, Math.min(max, val));
+    if (precision <= 0) return Math.round(clamped);
+    const factor = Math.pow(10, precision);
+    return Math.round(clamped * factor) / factor;
+  };
+
+  // Keep dual inverse end-screen recommendation flags consistent
+  const hasShowRec = typeof parsed.showEndScreenRecommendations === 'boolean';
+  const hasHideRec = typeof parsed.hideEndScreenRecommendations === 'boolean';
+  let showEndScreenRecommendations = base.showEndScreenRecommendations;
+  let hideEndScreenRecommendations = base.hideEndScreenRecommendations;
+  if (hasShowRec && hasHideRec) {
+    const shouldHide =
+      (parsed.hideEndScreenRecommendations as boolean) ||
+      !(parsed.showEndScreenRecommendations as boolean);
+    showEndScreenRecommendations = !shouldHide;
+    hideEndScreenRecommendations = shouldHide;
+  } else if (hasHideRec) {
+    hideEndScreenRecommendations = parsed.hideEndScreenRecommendations as boolean;
+    showEndScreenRecommendations = !hideEndScreenRecommendations;
+  } else if (hasShowRec) {
+    showEndScreenRecommendations = parsed.showEndScreenRecommendations as boolean;
+    hideEndScreenRecommendations = !showEndScreenRecommendations;
+  } else if (showEndScreenRecommendations === hideEndScreenRecommendations) {
+    const shouldHide = Boolean(hideEndScreenRecommendations);
+    showEndScreenRecommendations = !shouldHide;
+    hideEndScreenRecommendations = shouldHide;
+  }
+
+  const nextShortcuts = { ...base.keyboardShortcuts };
+  if (isPlainRecord(parsed.keyboardShortcuts)) {
+    for (const action of SHORTCUT_ACTION_LIST) {
+      const candidate = parsed.keyboardShortcuts[action.id];
+      if (typeof candidate === 'string' && candidate.length <= 40) {
+        nextShortcuts[action.id] = candidate;
+      }
+    }
+  }
+
+  const rawChannels = Array.isArray(parsed.hiddenAiChannels)
+    ? parsed.hiddenAiChannels
+        .filter((c): c is string => typeof c === 'string')
+        .map((c) => sanitizePlainText(c, 120))
+        .filter((c) => c.length > 0)
+        .slice(0, 200)
+    : [...base.hiddenAiChannels];
+
+  const rawExtensions = Array.isArray(parsed.trustedExtensions)
+    ? parsed.trustedExtensions
+        .map((ext): TrustedExtensionEntry | null => {
+          if (!isPlainRecord(ext)) return null;
+          if (
+            typeof ext.url !== 'string' ||
+            typeof ext.name !== 'string' ||
+            typeof ext.id !== 'string' ||
+            typeof ext.store !== 'string'
+          ) {
+            return null;
+          }
+          const safeUrl = validateExtensionStoreUrl(ext.url);
+          const safeName = sanitizePlainText(ext.name, 120);
+          const safeId = sanitizePlainText(ext.id, 120);
+          const store = ext.store as ExtensionStoreKind;
+          if (!safeUrl || !safeName || !safeId || !VALID_EXTENSION_STORES.has(store)) {
+            return null;
+          }
+          return {
+            id: safeId,
+            name: safeName,
+            store,
+            url: safeUrl,
+            enabled: Boolean(ext.enabled),
+          };
+        })
+        .filter((item): item is TrustedExtensionEntry => item !== null)
+        .slice(0, 50)
+    : [...base.trustedExtensions];
+
+  const pipControlIds = (() => {
+    if (!Array.isArray(parsed.pipControlIds)) return [...base.pipControlIds];
+    const unique = Array.from(
+      new Set(
+        parsed.pipControlIds.filter(
+          (id): id is PipControlId =>
+            typeof id === 'string' && VALID_PIP_CONTROLS.has(id as PipControlId)
+        )
+      )
+    ).slice(0, 4);
+    return unique.length >= 2 ? unique : [...base.pipControlIds];
+  })();
+
+  const rawDataSaverMax = parsed.dataSaverMaxQuality as VideoQualityTier | undefined;
+  const rawBuffering = parsed.bufferingPreset as BufferingPresetId | undefined;
+  const rawClarity = parsed.videoClarityPreset as VideoClarityPreset | undefined;
+  const rawCrop = parsed.videoAspectCrop as VideoAspectCropId | undefined;
+  const rawBgMode = parsed.backgroundTabMode as BackgroundTabThrottleMode | undefined;
+  const rawCorner = parsed.pipCornerSnap as PipCornerSnap | undefined;
+  const rawFontScale = parsed.uiFontScale as UiFontScaleId | undefined;
+  const rawDensity = parsed.uiDensity as UiDensityId | undefined;
+  const rawCornerStyle = parsed.uiCornerStyle as UiCornerStyleId | undefined;
+  const rawBackdrop = parsed.uiBackdropStyle as UiBackdropStyleId | undefined;
+  const rawLandingTab = parsed.defaultLandingTab as LandingTabId | undefined;
+
+  return {
+    animatedThumbnails: pickBool('animatedThumbnails', base.animatedThumbnails),
+    scrubberPreviewsEnabled: pickBool('scrubberPreviewsEnabled', base.scrubberPreviewsEnabled),
+    linkPreviewsEnabled: pickBool('linkPreviewsEnabled', base.linkPreviewsEnabled),
+    autoLoadYouTubeChapters: pickBool('autoLoadYouTubeChapters', base.autoLoadYouTubeChapters),
+    allowAutoGeneratedChapters: pickBool(
+      'allowAutoGeneratedChapters',
+      base.allowAutoGeneratedChapters
+    ),
+    showChaptersPanel: pickBool('showChaptersPanel', base.showChaptersPanel),
+    chaptersPanelHeight: pickClampedNum('chaptersPanelHeight', 150, 560, base.chaptersPanelHeight),
+    hideAiContent: pickBool('hideAiContent', base.hideAiContent),
+    aiHideThreshold: pickClampedNum('aiHideThreshold', 20, 90, base.aiHideThreshold),
+    hiddenAiChannels: rawChannels,
+    dataSaverEnabled: pickBool('dataSaverEnabled', base.dataSaverEnabled),
+    dataSaverMaxQuality:
+      rawDataSaverMax && VALID_SAVER_QUALITIES.has(rawDataSaverMax)
+        ? rawDataSaverMax
+        : base.dataSaverMaxQuality,
+    bufferingPreset:
+      rawBuffering && VALID_BUFFER_PRESETS.has(rawBuffering)
+        ? rawBuffering
+        : base.bufferingPreset,
+    autoBufferControlEnabled:
+      typeof parsed.autoBufferControlEnabled === 'boolean'
+        ? parsed.autoBufferControlEnabled
+        : base.autoBufferControlEnabled,
+    keyboardShortcutsEnabled: pickBool('keyboardShortcutsEnabled', base.keyboardShortcutsEnabled),
+    keyboardShortcuts: nextShortcuts,
+    strictHttpsOnly: pickBool('strictHttpsOnly', base.strictHttpsOnly ?? false),
+    skipStepSeconds:
+      parsed.skipStepSeconds === 5 || parsed.skipStepSeconds === 10
+        ? parsed.skipStepSeconds
+        : base.skipStepSeconds,
+    autoResumePlayback: pickBool('autoResumePlayback', base.autoResumePlayback),
+    audioOnlyMode: pickBool('audioOnlyMode', base.audioOnlyMode),
+    monoAudioEnabled: pickBool('monoAudioEnabled', base.monoAudioEnabled),
+    loudnessNormalizeEnabled: pickBool('loudnessNormalizeEnabled', base.loudnessNormalizeEnabled),
+    showYouTubeEndScreens: pickBool('showYouTubeEndScreens', base.showYouTubeEndScreens),
+    showEndScreenRecommendations,
+    hideEndScreenRecommendations,
+    showUpNextBeforeEnd: pickBool('showUpNextBeforeEnd', base.showUpNextBeforeEnd),
+    autoplayCountdownSec: pickClampedNum('autoplayCountdownSec', 3, 15, base.autoplayCountdownSec),
+    controlsAutoHideSec:
+      parsed.controlsAutoHideSec === 0 ||
+      parsed.controlsAutoHideSec === 2 ||
+      parsed.controlsAutoHideSec === 3 ||
+      parsed.controlsAutoHideSec === 5
+        ? parsed.controlsAutoHideSec
+        : base.controlsAutoHideSec,
+    videoClarityPreset:
+      rawClarity && VALID_CLARITY_PRESETS.has(rawClarity) ? rawClarity : base.videoClarityPreset,
+    videoBrightness: pickClampedNum('videoBrightness', 70, 140, base.videoBrightness),
+    videoContrast: pickClampedNum('videoContrast', 70, 140, base.videoContrast),
+    theaterModeEnabled: pickBool('theaterModeEnabled', base.theaterModeEnabled),
+    videoSaturation: pickClampedNum('videoSaturation', 0, 200, base.videoSaturation),
+    videoGamma: pickClampedNum('videoGamma', 0.5, 2.2, base.videoGamma, 2),
+    videoAspectCrop:
+      rawCrop && VALID_ASPECT_CROPS.has(rawCrop) ? rawCrop : base.videoAspectCrop,
+    repeatVideoEnabled: pickBool('repeatVideoEnabled', base.repeatVideoEnabled),
+    frameStepFps:
+      parsed.frameStepFps === 24 || parsed.frameStepFps === 30 || parsed.frameStepFps === 60
+        ? parsed.frameStepFps
+        : base.frameStepFps,
+    pluginChromiumEnabled: pickBool('pluginChromiumEnabled', base.pluginChromiumEnabled),
+    pluginFirefoxAmoEnabled: pickBool('pluginFirefoxAmoEnabled', base.pluginFirefoxAmoEnabled),
+    pluginUserscriptBridgeEnabled: pickBool(
+      'pluginUserscriptBridgeEnabled',
+      base.pluginUserscriptBridgeEnabled
+    ),
+    trustedExtensions: rawExtensions,
+    backgroundTabThrottleEnabled: pickBool(
+      'backgroundTabThrottleEnabled',
+      base.backgroundTabThrottleEnabled
+    ),
+    backgroundTabMode:
+      rawBgMode && VALID_BG_THROTTLE_MODES.has(rawBgMode) ? rawBgMode : base.backgroundTabMode,
+    ambilightEnabled: pickBool('ambilightEnabled', base.ambilightEnabled),
+    ambilightBlurPx: pickClampedNum('ambilightBlurPx', 12, 96, base.ambilightBlurPx),
+    ambilightBrightness: pickClampedNum('ambilightBrightness', 40, 180, base.ambilightBrightness),
+    ambilightSaturation: pickClampedNum('ambilightSaturation', 50, 250, base.ambilightSaturation),
+    pipControlIds,
+    pipCornerSnap: rawCorner && VALID_PIP_CORNERS.has(rawCorner) ? rawCorner : base.pipCornerSnap,
+    lowLatencyLiveEnabled: pickBool('lowLatencyLiveEnabled', base.lowLatencyLiveEnabled),
+    lowLatencyTargetSec: pickClampedNum('lowLatencyTargetSec', 1, 3, base.lowLatencyTargetSec, 1),
+    dynamicThreadScalingEnabled: pickBool(
+      'dynamicThreadScalingEnabled',
+      base.dynamicThreadScalingEnabled
+    ),
+    maxWorkerThreadsCap: pickClampedNum('maxWorkerThreadsCap', 0, 16, base.maxWorkerThreadsCap),
+    uiFontScale:
+      rawFontScale && VALID_FONT_SCALES.has(rawFontScale) ? rawFontScale : base.uiFontScale,
+    uiDensity:
+      rawDensity && VALID_UI_DENSITIES.has(rawDensity) ? rawDensity : base.uiDensity,
+    uiCornerStyle:
+      rawCornerStyle && VALID_CORNER_STYLES.has(rawCornerStyle)
+        ? rawCornerStyle
+        : base.uiCornerStyle,
+    uiBackdropStyle:
+      rawBackdrop && VALID_BACKDROP_STYLES.has(rawBackdrop)
+        ? rawBackdrop
+        : base.uiBackdropStyle,
+    uiReducedMotion: pickBool('uiReducedMotion', base.uiReducedMotion),
+    defaultLandingTab:
+      rawLandingTab && VALID_LANDING_TABS.has(rawLandingTab)
+        ? rawLandingTab
+        : base.defaultLandingTab,
+    showMobileNavLabels: pickBool('showMobileNavLabels', base.showMobileNavLabels),
+    compactHeaderEnabled: pickBool('compactHeaderEnabled', base.compactHeaderEnabled),
+    fastForwardModeEnabled: pickBool('fastForwardModeEnabled', base.fastForwardModeEnabled),
+  };
+}
 
 export function loadVeloxSettings(): VeloxAppSettings {
   try {
     const raw = localStorage.getItem(VELOX_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_VELOX_SETTINGS;
-    const parsed = safeJsonParse(raw, VeloxSettingsSchema);
-    if (!parsed) return DEFAULT_VELOX_SETTINGS;
-    return {
-      animatedThumbnails:
-        typeof parsed.animatedThumbnails === 'boolean'
-          ? parsed.animatedThumbnails
-          : DEFAULT_VELOX_SETTINGS.animatedThumbnails,
-      scrubberPreviewsEnabled:
-        typeof parsed.scrubberPreviewsEnabled === 'boolean'
-          ? parsed.scrubberPreviewsEnabled
-          : DEFAULT_VELOX_SETTINGS.scrubberPreviewsEnabled,
-      linkPreviewsEnabled:
-        typeof parsed.linkPreviewsEnabled === 'boolean'
-          ? parsed.linkPreviewsEnabled
-          : DEFAULT_VELOX_SETTINGS.linkPreviewsEnabled,
-      autoLoadYouTubeChapters:
-        typeof parsed.autoLoadYouTubeChapters === 'boolean'
-          ? parsed.autoLoadYouTubeChapters
-          : DEFAULT_VELOX_SETTINGS.autoLoadYouTubeChapters,
-      allowAutoGeneratedChapters:
-        typeof parsed.allowAutoGeneratedChapters === 'boolean'
-          ? parsed.allowAutoGeneratedChapters
-          : DEFAULT_VELOX_SETTINGS.allowAutoGeneratedChapters,
-      showChaptersPanel:
-        typeof parsed.showChaptersPanel === 'boolean'
-          ? parsed.showChaptersPanel
-          : DEFAULT_VELOX_SETTINGS.showChaptersPanel,
-      chaptersPanelHeight:
-        typeof parsed.chaptersPanelHeight === 'number' && Number.isFinite(parsed.chaptersPanelHeight)
-          ? Math.max(150, Math.min(560, parsed.chaptersPanelHeight))
-          : DEFAULT_VELOX_SETTINGS.chaptersPanelHeight,
-      hideAiContent:
-        typeof parsed.hideAiContent === 'boolean'
-          ? parsed.hideAiContent
-          : DEFAULT_VELOX_SETTINGS.hideAiContent,
-      aiHideThreshold:
-        typeof parsed.aiHideThreshold === 'number' && Number.isFinite(parsed.aiHideThreshold)
-          ? Math.max(20, Math.min(90, Math.round(parsed.aiHideThreshold)))
-          : DEFAULT_VELOX_SETTINGS.aiHideThreshold,
-      hiddenAiChannels: Array.isArray(parsed.hiddenAiChannels)
-        ? parsed.hiddenAiChannels
-            .map((c) => sanitizePlainText(c, 120))
-            .filter((c) => c.length > 0)
-        : DEFAULT_VELOX_SETTINGS.hiddenAiChannels,
-      dataSaverEnabled:
-        typeof parsed.dataSaverEnabled === 'boolean'
-          ? parsed.dataSaverEnabled
-          : DEFAULT_VELOX_SETTINGS.dataSaverEnabled,
-      dataSaverMaxQuality:
-        parsed.dataSaverMaxQuality && VALID_SAVER_QUALITIES.has(parsed.dataSaverMaxQuality)
-          ? parsed.dataSaverMaxQuality
-          : DEFAULT_VELOX_SETTINGS.dataSaverMaxQuality,
-      bufferingPreset:
-        parsed.bufferingPreset && VALID_BUFFER_PRESETS.has(parsed.bufferingPreset)
-          ? parsed.bufferingPreset
-          : DEFAULT_VELOX_SETTINGS.bufferingPreset,
-      keyboardShortcutsEnabled:
-        typeof parsed.keyboardShortcutsEnabled === 'boolean'
-          ? parsed.keyboardShortcutsEnabled
-          : DEFAULT_VELOX_SETTINGS.keyboardShortcutsEnabled,
-      keyboardShortcuts: {
-        ...DEFAULT_KEYBOARD_SHORTCUTS,
-        ...(parsed.keyboardShortcuts && typeof parsed.keyboardShortcuts === 'object'
-          ? parsed.keyboardShortcuts
-          : {}),
-      },
-      strictHttpsOnly:
-        typeof parsed.strictHttpsOnly === 'boolean'
-          ? parsed.strictHttpsOnly
-          : DEFAULT_VELOX_SETTINGS.strictHttpsOnly,
-      skipStepSeconds: parsed.skipStepSeconds === 5 ? 5 : 10,
-      autoResumePlayback:
-        typeof parsed.autoResumePlayback === 'boolean'
-          ? parsed.autoResumePlayback
-          : DEFAULT_VELOX_SETTINGS.autoResumePlayback,
-      audioOnlyMode:
-        typeof parsed.audioOnlyMode === 'boolean'
-          ? parsed.audioOnlyMode
-          : DEFAULT_VELOX_SETTINGS.audioOnlyMode,
-      monoAudioEnabled:
-        typeof parsed.monoAudioEnabled === 'boolean'
-          ? parsed.monoAudioEnabled
-          : DEFAULT_VELOX_SETTINGS.monoAudioEnabled,
-      loudnessNormalizeEnabled:
-        typeof parsed.loudnessNormalizeEnabled === 'boolean'
-          ? parsed.loudnessNormalizeEnabled
-          : DEFAULT_VELOX_SETTINGS.loudnessNormalizeEnabled,
-      showYouTubeEndScreens:
-        typeof parsed.showYouTubeEndScreens === 'boolean'
-          ? parsed.showYouTubeEndScreens
-          : DEFAULT_VELOX_SETTINGS.showYouTubeEndScreens,
-      showEndScreenRecommendations:
-        typeof parsed.showEndScreenRecommendations === 'boolean'
-          ? parsed.showEndScreenRecommendations
-          : DEFAULT_VELOX_SETTINGS.showEndScreenRecommendations,
-      hideEndScreenRecommendations:
-        typeof parsed.hideEndScreenRecommendations === 'boolean'
-          ? parsed.hideEndScreenRecommendations
-          : DEFAULT_VELOX_SETTINGS.hideEndScreenRecommendations,
-      showUpNextBeforeEnd:
-        typeof parsed.showUpNextBeforeEnd === 'boolean'
-          ? parsed.showUpNextBeforeEnd
-          : DEFAULT_VELOX_SETTINGS.showUpNextBeforeEnd,
-      autoplayCountdownSec:
-        typeof parsed.autoplayCountdownSec === 'number' && Number.isFinite(parsed.autoplayCountdownSec)
-          ? Math.max(3, Math.min(15, Math.round(parsed.autoplayCountdownSec)))
-          : DEFAULT_VELOX_SETTINGS.autoplayCountdownSec,
-      controlsAutoHideSec:
-        parsed.controlsAutoHideSec === 0 ||
-        parsed.controlsAutoHideSec === 2 ||
-        parsed.controlsAutoHideSec === 3 ||
-        parsed.controlsAutoHideSec === 5
-          ? parsed.controlsAutoHideSec
-          : DEFAULT_VELOX_SETTINGS.controlsAutoHideSec,
-      videoClarityPreset:
-        parsed.videoClarityPreset && VALID_CLARITY_PRESETS.has(parsed.videoClarityPreset)
-          ? parsed.videoClarityPreset
-          : DEFAULT_VELOX_SETTINGS.videoClarityPreset,
-      videoBrightness:
-        typeof parsed.videoBrightness === 'number' && Number.isFinite(parsed.videoBrightness)
-          ? Math.max(70, Math.min(140, Math.round(parsed.videoBrightness)))
-          : DEFAULT_VELOX_SETTINGS.videoBrightness,
-      videoContrast:
-        typeof parsed.videoContrast === 'number' && Number.isFinite(parsed.videoContrast)
-          ? Math.max(70, Math.min(140, Math.round(parsed.videoContrast)))
-          : DEFAULT_VELOX_SETTINGS.videoContrast,
-      theaterModeEnabled:
-        typeof parsed.theaterModeEnabled === 'boolean'
-          ? parsed.theaterModeEnabled
-          : DEFAULT_VELOX_SETTINGS.theaterModeEnabled,
-      videoSaturation:
-        typeof parsed.videoSaturation === 'number' && Number.isFinite(parsed.videoSaturation)
-          ? Math.max(0, Math.min(200, Math.round(parsed.videoSaturation)))
-          : DEFAULT_VELOX_SETTINGS.videoSaturation,
-      videoGamma:
-        typeof parsed.videoGamma === 'number' && Number.isFinite(parsed.videoGamma)
-          ? Math.max(0.5, Math.min(2.2, Math.round(parsed.videoGamma * 100) / 100))
-          : DEFAULT_VELOX_SETTINGS.videoGamma,
-      videoAspectCrop:
-        parsed.videoAspectCrop && VALID_ASPECT_CROPS.has(parsed.videoAspectCrop)
-          ? parsed.videoAspectCrop
-          : DEFAULT_VELOX_SETTINGS.videoAspectCrop,
-      repeatVideoEnabled:
-        typeof parsed.repeatVideoEnabled === 'boolean'
-          ? parsed.repeatVideoEnabled
-          : DEFAULT_VELOX_SETTINGS.repeatVideoEnabled,
-      frameStepFps:
-        parsed.frameStepFps === 24 || parsed.frameStepFps === 30 || parsed.frameStepFps === 60
-          ? parsed.frameStepFps
-          : DEFAULT_VELOX_SETTINGS.frameStepFps,
-      pluginChromiumEnabled:
-        typeof parsed.pluginChromiumEnabled === 'boolean'
-          ? parsed.pluginChromiumEnabled
-          : DEFAULT_VELOX_SETTINGS.pluginChromiumEnabled,
-      pluginFirefoxAmoEnabled:
-        typeof parsed.pluginFirefoxAmoEnabled === 'boolean'
-          ? parsed.pluginFirefoxAmoEnabled
-          : DEFAULT_VELOX_SETTINGS.pluginFirefoxAmoEnabled,
-      pluginUserscriptBridgeEnabled:
-        typeof parsed.pluginUserscriptBridgeEnabled === 'boolean'
-          ? parsed.pluginUserscriptBridgeEnabled
-          : DEFAULT_VELOX_SETTINGS.pluginUserscriptBridgeEnabled,
-      trustedExtensions: Array.isArray(parsed.trustedExtensions)
-        ? parsed.trustedExtensions
-            .map((ext): TrustedExtensionEntry | null => {
-              const safeUrl = validateExtensionStoreUrl(ext.url);
-              const safeName = sanitizePlainText(ext.name, 120);
-              const safeId = sanitizePlainText(ext.id, 120);
-              if (!safeUrl || !safeName || !safeId || !VALID_EXTENSION_STORES.has(ext.store)) {
-                return null;
-              }
-              return {
-                id: safeId,
-                name: safeName,
-                store: ext.store,
-                url: safeUrl,
-                enabled: Boolean(ext.enabled),
-              };
-            })
-            .filter((item): item is TrustedExtensionEntry => item !== null)
-        : DEFAULT_VELOX_SETTINGS.trustedExtensions,
-      backgroundTabThrottleEnabled:
-        typeof parsed.backgroundTabThrottleEnabled === 'boolean'
-          ? parsed.backgroundTabThrottleEnabled
-          : DEFAULT_VELOX_SETTINGS.backgroundTabThrottleEnabled,
-      backgroundTabMode:
-        parsed.backgroundTabMode && VALID_BG_THROTTLE_MODES.has(parsed.backgroundTabMode)
-          ? parsed.backgroundTabMode
-          : DEFAULT_VELOX_SETTINGS.backgroundTabMode,
-      ambilightEnabled:
-        typeof parsed.ambilightEnabled === 'boolean'
-          ? parsed.ambilightEnabled
-          : DEFAULT_VELOX_SETTINGS.ambilightEnabled,
-      ambilightBlurPx:
-        typeof parsed.ambilightBlurPx === 'number' && Number.isFinite(parsed.ambilightBlurPx)
-          ? Math.max(12, Math.min(96, Math.round(parsed.ambilightBlurPx)))
-          : DEFAULT_VELOX_SETTINGS.ambilightBlurPx,
-      ambilightBrightness:
-        typeof parsed.ambilightBrightness === 'number' && Number.isFinite(parsed.ambilightBrightness)
-          ? Math.max(40, Math.min(180, Math.round(parsed.ambilightBrightness)))
-          : DEFAULT_VELOX_SETTINGS.ambilightBrightness,
-      ambilightSaturation:
-        typeof parsed.ambilightSaturation === 'number' && Number.isFinite(parsed.ambilightSaturation)
-          ? Math.max(50, Math.min(250, Math.round(parsed.ambilightSaturation)))
-          : DEFAULT_VELOX_SETTINGS.ambilightSaturation,
-      pipControlIds: (() => {
-        if (!Array.isArray(parsed.pipControlIds)) return [...DEFAULT_PIP_CONTROLS];
-        const unique = Array.from(
-          new Set(parsed.pipControlIds.filter((id): id is PipControlId => VALID_PIP_CONTROLS.has(id)))
-        ).slice(0, 4);
-        return unique.length >= 2 ? unique : [...DEFAULT_PIP_CONTROLS];
-      })(),
-      pipCornerSnap:
-        parsed.pipCornerSnap && VALID_PIP_CORNERS.has(parsed.pipCornerSnap)
-          ? parsed.pipCornerSnap
-          : DEFAULT_VELOX_SETTINGS.pipCornerSnap,
-      lowLatencyLiveEnabled:
-        typeof parsed.lowLatencyLiveEnabled === 'boolean'
-          ? parsed.lowLatencyLiveEnabled
-          : DEFAULT_VELOX_SETTINGS.lowLatencyLiveEnabled,
-      lowLatencyTargetSec:
-        typeof parsed.lowLatencyTargetSec === 'number' && Number.isFinite(parsed.lowLatencyTargetSec)
-          ? Math.max(1, Math.min(3, Math.round(parsed.lowLatencyTargetSec * 10) / 10))
-          : DEFAULT_VELOX_SETTINGS.lowLatencyTargetSec,
-      dynamicThreadScalingEnabled:
-        typeof parsed.dynamicThreadScalingEnabled === 'boolean'
-          ? parsed.dynamicThreadScalingEnabled
-          : DEFAULT_VELOX_SETTINGS.dynamicThreadScalingEnabled,
-      maxWorkerThreadsCap:
-        typeof parsed.maxWorkerThreadsCap === 'number' && Number.isFinite(parsed.maxWorkerThreadsCap)
-          ? Math.max(0, Math.min(16, Math.round(parsed.maxWorkerThreadsCap)))
-          : DEFAULT_VELOX_SETTINGS.maxWorkerThreadsCap,
-      uiFontScale:
-        parsed.uiFontScale && VALID_FONT_SCALES.has(parsed.uiFontScale)
-          ? parsed.uiFontScale
-          : DEFAULT_VELOX_SETTINGS.uiFontScale,
-      uiDensity:
-        parsed.uiDensity && VALID_UI_DENSITIES.has(parsed.uiDensity)
-          ? parsed.uiDensity
-          : DEFAULT_VELOX_SETTINGS.uiDensity,
-      uiCornerStyle:
-        parsed.uiCornerStyle && VALID_CORNER_STYLES.has(parsed.uiCornerStyle)
-          ? parsed.uiCornerStyle
-          : DEFAULT_VELOX_SETTINGS.uiCornerStyle,
-      uiBackdropStyle:
-        parsed.uiBackdropStyle && VALID_BACKDROP_STYLES.has(parsed.uiBackdropStyle)
-          ? parsed.uiBackdropStyle
-          : DEFAULT_VELOX_SETTINGS.uiBackdropStyle,
-      uiReducedMotion:
-        typeof parsed.uiReducedMotion === 'boolean'
-          ? parsed.uiReducedMotion
-          : DEFAULT_VELOX_SETTINGS.uiReducedMotion,
-      defaultLandingTab:
-        parsed.defaultLandingTab && VALID_LANDING_TABS.has(parsed.defaultLandingTab)
-          ? parsed.defaultLandingTab
-          : DEFAULT_VELOX_SETTINGS.defaultLandingTab,
-      showMobileNavLabels:
-        typeof parsed.showMobileNavLabels === 'boolean'
-          ? parsed.showMobileNavLabels
-          : DEFAULT_VELOX_SETTINGS.showMobileNavLabels,
-      compactHeaderEnabled:
-        typeof parsed.compactHeaderEnabled === 'boolean'
-          ? parsed.compactHeaderEnabled
-          : DEFAULT_VELOX_SETTINGS.compactHeaderEnabled,
-    };
+    const parsed = safeJsonParse<unknown>(raw);
+    return normalizeVeloxSettings(parsed, DEFAULT_VELOX_SETTINGS);
   } catch {
     return DEFAULT_VELOX_SETTINGS;
   }

@@ -1,8 +1,10 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
   reauthenticateWithPopup,
   reload,
   sendEmailVerification,
@@ -195,6 +197,19 @@ export async function reauthenticateWithVeloxGoogle(): Promise<User> {
   return result.user;
 }
 
+export async function reauthenticateWithVeloxPassword(password: string): Promise<User> {
+  const current = firebaseAuth.currentUser;
+  if (!current || !current.email) {
+    throw new Error('No active email/password session found.');
+  }
+  if (!password) {
+    throw new Error('Enter your current password to continue.');
+  }
+  const cred = EmailAuthProvider.credential(current.email, password);
+  const result = await reauthenticateWithCredential(current, cred);
+  return result.user;
+}
+
 export function formatFriendlyAuthError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error);
   const lower = raw.toLowerCase();
@@ -211,7 +226,7 @@ export function formatFriendlyAuthError(error: unknown, fallback: string): strin
     return 'No account found for that email address.';
   }
   if (lower.includes('auth/weak-password')) {
-    return 'Choose a stronger password (at least 6 characters).';
+    return 'Choose a stronger password (at least 12 characters).';
   }
   if (lower.includes('auth/invalid-email')) {
     return 'Enter a valid email address.';
@@ -238,8 +253,8 @@ export async function signUpWithVeloxEmail(
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Enter a valid email address.');
   }
-  if (password.length < 6) {
-    throw new Error('Choose a stronger password (at least 6 characters).');
+  if (password.length < 12) {
+    throw new Error('Choose a stronger password (at least 12 characters).');
   }
   const cred = await createUserWithEmailAndPassword(firebaseAuth, cleanEmail, password);
   if (cleanName) {

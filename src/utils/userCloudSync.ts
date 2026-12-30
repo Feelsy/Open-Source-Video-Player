@@ -15,7 +15,7 @@ import {
   VeloxThemeId,
   WatchHistoryEntry,
 } from '../types';
-import { DEFAULT_VELOX_SETTINGS } from './appSettings';
+import { DEFAULT_VELOX_SETTINGS, normalizeVeloxSettings } from './appSettings';
 import {
   firebaseAuth,
   firebaseDb,
@@ -32,6 +32,179 @@ import {
 export const MAX_SYNC_PRESETS = 24;
 export const MAX_SYNC_QUEUE = 60;
 export const MAX_SYNC_HISTORY = 80;
+export const MAX_SYNC_TOMBSTONES = 120;
+
+export const ACCOUNT_USED_ON_BROWSER_KEY = 'velox_account_used_on_browser';
+export const SYNC_META_STORAGE_KEY = 'velox_cloud_sync_meta_v1';
+
+const USER_SCOPED_STORAGE_KEYS = [
+  'velox_app_settings',
+  'velox_presets',
+  'velox_rules',
+  'velox_injector_config',
+  'velox_app_watch_history',
+  'velox_app_history_recording',
+  'velox_theme_id',
+  'velox_eye_comfort_dim',
+  'velox_user_customization',
+  'velox_queue',
+  'velox_recent_links',
+  'velox_collections',
+  'velox_timestamp_notes',
+  'velox_auto_next',
+  'velox_queue_auto_advance',
+  'velox_yt_upnext_autoplay',
+  'velox_auto_pip_user_set',
+  'velox_offline_queue',
+  'velox_offline_autonext',
+  'velox_yt_register_history',
+  'velox_yt_playlist_history_sync',
+  'velox_local_shared_inbox',
+  'velox_transcript_prefs_v1',
+  'velox_video_quality',
+  'velox_volume_boost',
+  'velox_adblock_config',
+  'velox_adblock_stats',
+  'velox_watch_room_host_tokens_v1',
+  'velox_watch_room_nickname_v1',
+  'velox_trusted_link_domains_v1',
+  'velox_offline_vault_crypto_v1',
+  'velox_site_quality_memory_v1',
+  'velox_playback_health_reports_v1',
+  SYNC_META_STORAGE_KEY,
+];
+
+export interface SyncTombstone {
+  key: string;
+  deletedAt: number;
+}
+
+export interface LocalSyncMeta {
+  docUpdatedAt: Record<UserSyncDocId, number>;
+  deletedQueue: SyncTombstone[];
+  deletedHistory: SyncTombstone[];
+}
+
+export function createEmptySyncMeta(): LocalSyncMeta {
+  return {
+    docUpdatedAt: {
+      preferences: 0,
+      presets: 0,
+      queue: 0,
+      history: 0,
+    },
+    deletedQueue: [],
+    deletedHistory: [],
+  };
+}
+
+export function hasAccountEverSignedInOnBrowser(): boolean {
+  try {
+    return localStorage.getItem(ACCOUNT_USED_ON_BROWSER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markAccountUsedOnBrowser(): void {
+  try {
+    localStorage.setItem(ACCOUNT_USED_ON_BROWSER_KEY, '1');
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+export function wipeUserLocalStorageOnSignOut(): void {
+  try {
+    for (const key of USER_SCOPED_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+    // Keep browser marker set so the next account sign-in never merges leftovers
+    localStorage.setItem(ACCOUNT_USED_ON_BROWSER_KEY, '1');
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+export function sanitizeTombstones(raw: unknown): SyncTombstone[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, number>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const key = clampStr(rec.key, 600);
+    const deletedAtRaw = Number(rec.deletedAt);
+    if (!key || !Number.isFinite(deletedAtRaw) || deletedAtRaw < 0) continue;
+    const deletedAt = Math.round(deletedAtRaw);
+    const prev = byKey.get(key) ?? -1;
+    if (deletedAt > prev) {
+      byKey.set(key, deletedAt);
+    }
+  }
+  return Array.from(byKey.entries())
+    .map(([key, deletedAt]) => ({ key, deletedAt }))
+    .sort((a, b) => b.deletedAt - a.deletedAt)
+    .slice(0, MAX_SYNC_TOMBSTONES);
+}
+
+export function mergeTombstones(
+  local: SyncTombstone[],
+  cloud: SyncTombstone[]
+): SyncTombstone[] {
+  return sanitizeTombstones([...local, ...cloud]);
+}
+
+export function loadLocalSyncMeta(): LocalSyncMeta {
+  try {
+    const raw = localStorage.getItem(SYNC_META_STORAGE_KEY);
+    if (!raw) return createEmptySyncMeta();
+    const parsed = JSON.parse(raw) as Partial<LocalSyncMeta> | null;
+    if (!parsed || typeof parsed !== 'object') return createEmptySyncMeta();
+    const docs = parsed.docUpdatedAt || ({} as Record<string, unknown>);
+    const safeTs = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+    return {
+      docUpdatedAt: {
+        preferences: safeTs(docs.preferences),
+        presets: safeTs(docs.presets),
+        queue: safeTs(docs.queue),
+        history: safeTs(docs.history),
+      },
+      deletedQueue: sanitizeTombstones(parsed.deletedQueue),
+      deletedHistory: sanitizeTombstones(parsed.deletedHistory),
+    };
+  } catch {
+    return createEmptySyncMeta();
+  }
+}
+
+export function saveLocalSyncMeta(meta: LocalSyncMeta): void {
+  try {
+    localStorage.setItem(SYNC_META_STORAGE_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearLocalSyncMeta(): void {
+  try {
+    localStorage.removeItem(SYNC_META_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function queueKeyOf(item: Pick<QueueItem, 'url'>): string {
+  return (item.url || '').trim().toLowerCase().slice(0, 600);
+}
+
+export function historyKeyOf(
+  item: Pick<WatchHistoryEntry, 'id' | 'sourceKind' | 'videoId' | 'url'>
+): string {
+  if (item.videoId) return `${item.sourceKind}:${item.videoId}`.slice(0, 600);
+  if (isSafeUrl(item.url)) return item.url.trim().toLowerCase().slice(0, 600);
+  return (item.id || '').trim().slice(0, 600);
+}
 
 const VALID_THEME_IDS = new Set<VeloxThemeId>(VELOX_THEMES.map((t) => t.id));
 
@@ -57,6 +230,12 @@ function isSafeUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
   return /^https?:\/\/.+/i.test(trimmed) && trimmed.length <= 600;
+}
+
+function normalizeClientTs(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return Date.now();
+  return Math.min(9999999999999, Math.round(num));
 }
 
 export function sanitizePresetsForCloud(presets: SpeedPreset[]): SpeedPreset[] {
@@ -85,8 +264,8 @@ export function sanitizeQueueForCloud(queue: QueueItem[]): QueueItem[] {
   for (const item of queue) {
     if (out.length >= MAX_SYNC_QUEUE) break;
     if (!isSafeUrl(item.url)) continue;
-    const key = item.url.trim().toLowerCase();
-    if (seen.has(key)) continue;
+    const key = queueKeyOf(item);
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     const cleaned: QueueItem = {
       id: clampStr(item.id, 80) || `q-${out.length}`,
@@ -122,11 +301,7 @@ export function sanitizeHistoryForCloud(history: WatchHistoryEntry[]): WatchHist
     if (out.length >= MAX_SYNC_HISTORY) break;
     // Skip local ephemeral files that cannot be re-opened across devices
     if (item.sourceKind === 'file' && !isSafeUrl(item.url)) continue;
-    const key = item.videoId
-      ? `${item.sourceKind}:${item.videoId}`
-      : isSafeUrl(item.url)
-        ? item.url.trim().toLowerCase()
-        : item.id;
+    const key = historyKeyOf(item);
     if (!key || seen.has(key)) continue;
     seen.add(key);
 
@@ -170,32 +345,54 @@ export function sanitizeHistoryForCloud(history: WatchHistoryEntry[]): WatchHist
 }
 
 export function sanitizeSettingsForCloud(settings: VeloxAppSettings): Record<string, unknown> {
-  const merged = { ...DEFAULT_VELOX_SETTINGS, ...settings };
-  const safeChannels = Array.isArray(merged.hiddenAiChannels)
-    ? merged.hiddenAiChannels.map((c) => clampStr(c, 80)).filter(Boolean).slice(0, 40)
-    : [];
-  const safeExtensions = Array.isArray(merged.trustedExtensions)
-    ? merged.trustedExtensions
-        .filter((ext) => ext && isSafeUrl(ext.url))
-        .slice(0, 20)
-        .map((ext) => ({
-          id: clampStr(ext.id, 64),
-          name: clampStr(ext.name, 80),
-          store: ext.store,
-          url: ext.url.trim(),
-          enabled: Boolean(ext.enabled),
-        }))
-    : [];
-  const safePipControls = Array.isArray(merged.pipControlIds)
-    ? merged.pipControlIds.slice(0, 4)
-    : [...DEFAULT_VELOX_SETTINGS.pipControlIds];
+  const normalized = normalizeVeloxSettings(settings, DEFAULT_VELOX_SETTINGS);
+  const safeChannels = normalized.hiddenAiChannels
+    .map((c) => clampStr(c, 80))
+    .filter(Boolean)
+    .slice(0, 40);
+  const safeExtensions = normalized.trustedExtensions
+    .slice(0, 20)
+    .map((ext) => ({
+      id: clampStr(ext.id, 64),
+      name: clampStr(ext.name, 80),
+      store: ext.store,
+      url: ext.url.trim(),
+      enabled: Boolean(ext.enabled),
+    }));
 
   return stripUndefined({
-    ...merged,
+    ...normalized,
     hiddenAiChannels: safeChannels,
     trustedExtensions: safeExtensions,
-    pipControlIds: safePipControls,
   });
+}
+
+function sanitizePartialCloudSettings(raw: unknown): Partial<VeloxAppSettings> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const record = raw as Record<string, unknown>;
+  const normalized = normalizeVeloxSettings(record, DEFAULT_VELOX_SETTINGS);
+  const partial: Record<string, unknown> = {};
+  for (const key of Object.keys(normalized) as Array<keyof VeloxAppSettings>) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    if (
+      key === 'keyboardShortcuts' &&
+      record.keyboardShortcuts &&
+      typeof record.keyboardShortcuts === 'object' &&
+      !Array.isArray(record.keyboardShortcuts)
+    ) {
+      const rawMap = record.keyboardShortcuts as Record<string, unknown>;
+      const filteredMap: Record<string, string> = {};
+      for (const [k, v] of Object.entries(normalized.keyboardShortcuts)) {
+        if (Object.prototype.hasOwnProperty.call(rawMap, k)) {
+          filteredMap[k] = v;
+        }
+      }
+      partial.keyboardShortcuts = filteredMap;
+    } else {
+      partial[key] = normalized[key];
+    }
+  }
+  return partial as Partial<VeloxAppSettings>;
 }
 
 export interface UserSyncSnapshot {
@@ -204,18 +401,24 @@ export interface UserSyncSnapshot {
     themeId: VeloxThemeId;
     eyeComfortDim: boolean;
     updatedAt: number;
+    clientUpdatedAt: number;
   } | null;
   presets: {
     items: SpeedPreset[];
     updatedAt: number;
+    clientUpdatedAt: number;
   } | null;
   queue: {
     items: QueueItem[];
+    deletedItems: SyncTombstone[];
     updatedAt: number;
+    clientUpdatedAt: number;
   } | null;
   history: {
     items: WatchHistoryEntry[];
+    deletedItems: SyncTombstone[];
     updatedAt: number;
+    clientUpdatedAt: number;
   } | null;
 }
 
@@ -245,38 +448,60 @@ export async function fetchUserSyncSnapshot(uid: string): Promise<UserSyncSnapsh
   if (prefSnap?.exists()) {
     const d = prefSnap.data();
     const rawTheme = d.themeId as VeloxThemeId;
+    const serverMs = toMillis(d.updatedAt);
     preferences = {
-      settings: d.settings && typeof d.settings === 'object' ? (d.settings as Partial<VeloxAppSettings>) : {},
+      settings: sanitizePartialCloudSettings(d.settings),
       themeId: VALID_THEME_IDS.has(rawTheme) ? rawTheme : 'cyber-dark',
       eyeComfortDim: Boolean(d.eyeComfortDim),
-      updatedAt: toMillis(d.updatedAt),
+      updatedAt: serverMs,
+      clientUpdatedAt:
+        typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+          ? Math.round(d.clientUpdatedAt)
+          : serverMs,
     };
   }
 
   let presets: UserSyncSnapshot['presets'] = null;
   if (presetSnap?.exists()) {
     const d = presetSnap.data();
+    const serverMs = toMillis(d.updatedAt);
     presets = {
       items: Array.isArray(d.items) ? sanitizePresetsForCloud(d.items as SpeedPreset[]) : [],
-      updatedAt: toMillis(d.updatedAt),
+      updatedAt: serverMs,
+      clientUpdatedAt:
+        typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+          ? Math.round(d.clientUpdatedAt)
+          : serverMs,
     };
   }
 
   let queue: UserSyncSnapshot['queue'] = null;
   if (queueSnap?.exists()) {
     const d = queueSnap.data();
+    const serverMs = toMillis(d.updatedAt);
     queue = {
       items: Array.isArray(d.items) ? sanitizeQueueForCloud(d.items as QueueItem[]) : [],
-      updatedAt: toMillis(d.updatedAt),
+      deletedItems: sanitizeTombstones(d.deletedItems),
+      updatedAt: serverMs,
+      clientUpdatedAt:
+        typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+          ? Math.round(d.clientUpdatedAt)
+          : serverMs,
     };
   }
 
   let history: UserSyncSnapshot['history'] = null;
   if (histSnap?.exists()) {
     const d = histSnap.data();
+    const serverMs = toMillis(d.updatedAt);
     history = {
       items: Array.isArray(d.items) ? sanitizeHistoryForCloud(d.items as WatchHistoryEntry[]) : [],
-      updatedAt: toMillis(d.updatedAt),
+      deletedItems: sanitizeTombstones(d.deletedItems),
+      updatedAt: serverMs,
+      clientUpdatedAt:
+        typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+          ? Math.round(d.clientUpdatedAt)
+          : serverMs,
     };
   }
 
@@ -287,9 +512,11 @@ export async function saveUserPreferencesDoc(
   uid: string,
   settings: VeloxAppSettings,
   themeId: VeloxThemeId,
-  eyeComfortDim: boolean
-): Promise<void> {
+  eyeComfortDim: boolean,
+  clientUpdatedAt?: number
+): Promise<number> {
   const path = `users/${uid}/sync/preferences`;
+  const ts = normalizeClientTs(clientUpdatedAt);
   try {
     await setDoc(doc(firebaseDb, 'users', uid, 'sync', 'preferences'), {
       ownerId: uid,
@@ -298,78 +525,109 @@ export async function saveUserPreferencesDoc(
       settings: sanitizeSettingsForCloud(settings),
       themeId: VALID_THEME_IDS.has(themeId) ? themeId : 'cyber-dark',
       eyeComfortDim: Boolean(eyeComfortDim),
+      clientUpdatedAt: ts,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+  return ts;
 }
 
-export async function saveUserPresetsDoc(uid: string, presets: SpeedPreset[]): Promise<void> {
+export async function saveUserPresetsDoc(
+  uid: string,
+  presets: SpeedPreset[],
+  clientUpdatedAt?: number
+): Promise<number> {
   const path = `users/${uid}/sync/presets`;
+  const ts = normalizeClientTs(clientUpdatedAt);
   try {
     await setDoc(doc(firebaseDb, 'users', uid, 'sync', 'presets'), {
       ownerId: uid,
       kind: 'presets',
       version: 1,
       items: sanitizePresetsForCloud(presets),
+      clientUpdatedAt: ts,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+  return ts;
 }
 
-export async function saveUserQueueDoc(uid: string, queue: QueueItem[]): Promise<void> {
+export async function saveUserQueueDoc(
+  uid: string,
+  queue: QueueItem[],
+  deletedItems: SyncTombstone[] = [],
+  clientUpdatedAt?: number
+): Promise<number> {
   const path = `users/${uid}/sync/queue`;
+  const ts = normalizeClientTs(clientUpdatedAt);
   try {
     await setDoc(doc(firebaseDb, 'users', uid, 'sync', 'queue'), {
       ownerId: uid,
       kind: 'queue',
       version: 1,
       items: sanitizeQueueForCloud(queue),
+      deletedItems: sanitizeTombstones(deletedItems),
+      clientUpdatedAt: ts,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+  return ts;
 }
 
-export async function saveUserHistoryDoc(uid: string, history: WatchHistoryEntry[]): Promise<void> {
+export async function saveUserHistoryDoc(
+  uid: string,
+  history: WatchHistoryEntry[],
+  deletedItems: SyncTombstone[] = [],
+  clientUpdatedAt?: number
+): Promise<number> {
   const path = `users/${uid}/sync/history`;
+  const ts = normalizeClientTs(clientUpdatedAt);
   try {
     await setDoc(doc(firebaseDb, 'users', uid, 'sync', 'history'), {
       ownerId: uid,
       kind: 'history',
       version: 1,
       items: sanitizeHistoryForCloud(history),
+      deletedItems: sanitizeTombstones(deletedItems),
+      clientUpdatedAt: ts,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+  return ts;
 }
 
 export function mergeHistoryLists(
   local: WatchHistoryEntry[],
-  cloud: WatchHistoryEntry[]
+  cloud: WatchHistoryEntry[],
+  deletedTombstones: SyncTombstone[] = []
 ): WatchHistoryEntry[] {
-  const byKey = new Map<string, WatchHistoryEntry>();
-  const keyOf = (item: WatchHistoryEntry) =>
-    item.videoId
-      ? `${item.sourceKind}:${item.videoId}`
-      : item.url
-        ? item.url.trim().toLowerCase()
-        : item.id;
+  const tombMap = new Map<string, number>();
+  for (const t of sanitizeTombstones(deletedTombstones)) {
+    tombMap.set(t.key, t.deletedAt);
+  }
 
+  const byKey = new Map<string, WatchHistoryEntry>();
   for (const item of [...cloud, ...local]) {
-    const key = keyOf(item);
+    const key = historyKeyOf(item);
+    if (!key) continue;
+    const itemTs = item.watchedAt || 0;
+    const deletedAt = tombMap.get(key);
+    if (deletedAt !== undefined && deletedAt >= itemTs) continue;
+
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, item);
       continue;
     }
-    const newer = (item.watchedAt || 0) >= (existing.watchedAt || 0) ? item : existing;
+    const newer = itemTs >= (existing.watchedAt || 0) ? item : existing;
     const older = newer === item ? existing : item;
     byKey.set(key, {
       ...newer,
@@ -384,12 +642,26 @@ export function mergeHistoryLists(
     .slice(0, MAX_SYNC_HISTORY);
 }
 
-export function mergeQueueLists(local: QueueItem[], cloud: QueueItem[]): QueueItem[] {
+export function mergeQueueLists(
+  local: QueueItem[],
+  cloud: QueueItem[],
+  deletedTombstones: SyncTombstone[] = []
+): QueueItem[] {
+  const tombMap = new Map<string, number>();
+  for (const t of sanitizeTombstones(deletedTombstones)) {
+    tombMap.set(t.key, t.deletedAt);
+  }
+
   const byUrl = new Map<string, QueueItem>();
-  for (const item of [...local, ...cloud]) {
+  for (const item of [...cloud, ...local]) {
     if (!isSafeUrl(item.url)) continue;
-    const key = item.url.trim().toLowerCase();
-    if (!byUrl.has(key)) {
+    const key = queueKeyOf(item);
+    const itemTs = item.addedAt || 0;
+    const deletedAt = tombMap.get(key);
+    if (deletedAt !== undefined && deletedAt >= itemTs) continue;
+
+    const existing = byUrl.get(key);
+    if (!existing || itemTs > (existing.addedAt || 0)) {
       byUrl.set(key, item);
     }
   }

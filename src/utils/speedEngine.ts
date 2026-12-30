@@ -20,6 +20,7 @@ export interface AudioDSPChain {
   gain: GainNode;
   limiter: DynamicsCompressorNode;
   analyser: AnalyserNode;
+  wavelengthAnalyser: AnalyserNode;
   timeDomainBuf: Float32Array<ArrayBuffer>;
 }
 
@@ -137,6 +138,9 @@ export function attachAudioDSP(media: HTMLMediaElement): AudioDSPChain | null {
     const analyser = context.createAnalyser();
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.78;
+    const wavelengthAnalyser = context.createAnalyser();
+    wavelengthAnalyser.fftSize = 2048;
+    wavelengthAnalyser.smoothingTimeConstant = 0.72;
     const timeDomainBuf = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
 
     source
@@ -168,6 +172,8 @@ export function attachAudioDSP(media: HTMLMediaElement): AudioDSPChain | null {
       .connect(analyser)
       .connect(context.destination);
 
+    limiter.connect(wavelengthAnalyser);
+
     return {
       context,
       source,
@@ -188,6 +194,7 @@ export function attachAudioDSP(media: HTMLMediaElement): AudioDSPChain | null {
       gain,
       limiter,
       analyser,
+      wavelengthAnalyser,
       timeDomainBuf,
     };
   } catch {

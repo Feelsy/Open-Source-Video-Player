@@ -1,5 +1,5 @@
 import React from 'react';
-import type { TranscriptCue } from '../types';
+import type { SubtitleDisplayMode, TranscriptCue } from '../types';
 import type {
   SubtitleOverlayFont,
   SubtitleOverlayMaxWidth,
@@ -9,6 +9,8 @@ import type {
 
 interface SubtitleOverlayProps {
   cue: TranscriptCue | null;
+  translatedText?: string;
+  displayMode?: SubtitleDisplayMode;
   prefs: TranscriptUiPrefs;
   controlsVisible: boolean;
   isFullscreen?: boolean;
@@ -19,6 +21,13 @@ const SIZE_CLASSES: Record<SubtitleOverlaySize, string> = {
   md: 'text-sm sm:text-base leading-snug',
   lg: 'text-base sm:text-lg md:text-xl leading-snug',
   xl: 'text-lg sm:text-2xl md:text-[28px] leading-snug',
+};
+
+const TRANSLATION_SIZE_CLASSES: Record<SubtitleOverlaySize, string> = {
+  sm: 'text-[11px] sm:text-xs leading-snug',
+  md: 'text-xs sm:text-sm leading-snug',
+  lg: 'text-sm sm:text-base leading-snug',
+  xl: 'text-base sm:text-xl leading-snug',
 };
 
 const FONT_CLASSES: Record<SubtitleOverlayFont, string> = {
@@ -68,11 +77,21 @@ export function buildSubtitleSurfaceStyle(prefs: TranscriptUiPrefs): React.CSSPr
 
 export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   cue,
+  translatedText,
+  displayMode = 'both',
   prefs,
   controlsVisible,
   isFullscreen = false,
 }) => {
-  if (!prefs.overlayEnabled || !cue || !cue.text.trim()) {
+  const original = cue?.text?.trim() || '';
+  const translated = translatedText?.trim() || '';
+
+  const showOriginal =
+    Boolean(original) && (displayMode === 'original' || displayMode === 'both' || !translated);
+  const showTranslation =
+    Boolean(translated) && (displayMode === 'translated' || displayMode === 'both');
+
+  if (!prefs.overlayEnabled || (!showOriginal && !showTranslation)) {
     return null;
   }
 
@@ -104,9 +123,22 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     >
       <div
         style={surfaceStyle}
-        className={`rounded-md px-3 py-1.5 sm:px-4 sm:py-2 text-center ${SIZE_CLASSES[prefs.overlaySize]} ${FONT_CLASSES[prefs.overlayFont]} ${MAX_WIDTH_CLASSES[prefs.overlayMaxWidth]} ${prefs.overlayBold ? 'font-bold' : 'font-medium'} ${backdropClass}`}
+        className={`rounded-md px-3 py-1.5 sm:px-4 sm:py-2 text-center ${FONT_CLASSES[prefs.overlayFont]} ${MAX_WIDTH_CLASSES[prefs.overlayMaxWidth]} ${prefs.overlayBold ? 'font-bold' : 'font-medium'} ${backdropClass}`}
       >
-        {cue.text}
+        {showOriginal && (
+          <div className={SIZE_CLASSES[prefs.overlaySize]}>{original}</div>
+        )}
+        {showTranslation && (
+          <div
+            className={
+              showOriginal
+                ? `mt-1 pt-1 border-t border-white/15 text-[#7DEEFF] ${TRANSLATION_SIZE_CLASSES[prefs.overlaySize]}`
+                : SIZE_CLASSES[prefs.overlaySize]
+            }
+          >
+            {translated}
+          </div>
+        )}
       </div>
     </div>
   );

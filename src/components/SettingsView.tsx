@@ -32,6 +32,7 @@ import {
 } from '../types';
 import { normalizeChannelKey } from '../utils/aiContentDetector';
 import { DEFAULT_VELOX_SETTINGS } from '../utils/appSettings';
+import { sanitizePlainText } from '../utils/runtimeValidation';
 import {
   BUFFERING_PRESETS,
   DATA_SAVER_QUALITY_OPTIONS,
@@ -51,6 +52,7 @@ import {
   CustomizationStudioSection,
 } from './CustomizationStudioSection';
 import { SubtitleCustomizationSection } from './SubtitleCustomizationSection';
+import { PlaybackHealthHistorySection } from './PlaybackHealthHistorySection';
 
 interface SettingsViewProps {
   settings: VeloxAppSettings;
@@ -249,9 +251,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => window.removeEventListener('keydown', handleCaptureKey, true);
   }, [recordingAction, settings, onUpdateSettings]);
 
+  useEffect(() => {
+    if (recordingAction && (!settings.keyboardShortcutsEnabled || !showShortcuts)) {
+      setRecordingAction(null);
+    }
+  }, [recordingAction, settings.keyboardShortcutsEnabled, showShortcuts]);
+
   const handleAddHiddenChannel = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = channelInput.trim();
+    const cleaned = sanitizePlainText(channelInput, 120);
     if (!cleaned) return;
     const norm = normalizeChannelKey(cleaned);
     if (!norm) return;
@@ -261,7 +269,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     onUpdateSettings({
       ...settings,
-      hiddenAiChannels: [cleaned, ...settings.hiddenAiChannels],
+      hiddenAiChannels: [cleaned, ...settings.hiddenAiChannels].slice(0, 200),
     });
     setChannelInput('');
   };
@@ -461,9 +469,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
+          <SettingSwitchRow
+            title="Automatic Buffer Control"
+            description="Measure real download speed and stall frequency to tune buffer depth, start quality, and prefetch automatically. Your selected preset acts as the upper limit."
+            checked={settings.autoBufferControlEnabled}
+            onToggle={() =>
+              onUpdateSettings({
+                ...settings,
+                autoBufferControlEnabled: !settings.autoBufferControlEnabled,
+              })
+            }
+          />
+
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[#C7D4EA]">Stream Buffering Preset</p>
+              <p className="text-xs font-medium text-[#C7D4EA]">
+                {settings.autoBufferControlEnabled
+                  ? 'Stream Buffering Preset (Upper Limit)'
+                  : 'Stream Buffering Preset'}
+              </p>
               {settings.dataSaverEnabled && (
                 <span className="text-[11px] font-mono-tabular text-[#00F0FF]">
                   Overridden by Data Saver
@@ -498,6 +522,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
           </div>
+
+          <PlaybackHealthHistorySection
+            currentPresetId={settings.bufferingPreset}
+            onApplyPreset={(presetId) =>
+              onUpdateSettings({ ...settings, bufferingPreset: presetId })
+            }
+          />
         </div>
 
         {/* 3. AI Content & Channel Filter */}

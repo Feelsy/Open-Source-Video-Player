@@ -5,10 +5,46 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import {
+  acquireUserEncodeSlot,
+  checkMediaDomainPolicy,
+  checkMediaQuota,
+  createRequireMediaAuthOrTicket,
+  getMediaDomainPolicy,
+  getUserMediaQuotaSnapshot,
+  issueMediaTicket,
+  recordDownloadBytes,
+  releaseUserEncodeSlot,
+  requireFirebaseAuth,
+  requireFirebaseAuthOrMediaTicket,
+  sanitizeDomainList,
+  setRuntimeMediaDomainPolicy,
+} from './server/mediaAuth.ts';
+import type { AuthenticatedMediaRequest, MediaTicketPurpose } from './server/mediaAuth.ts';
+import {
+  consumeWebAuthnChallenge,
+  decryptTotpSecret,
+  generateRecoveryCodes,
+  generateTotpSetup,
+  hashRecoveryCode,
+  issueFreshVerificationProof,
+  issueWebAuthnChallenge,
+  verifyTotpCode,
+  verifyWebAuthnAssertionSignature,
+} from './server/staffSecurity.ts';
+import { createImageOptimizerHandler } from './server/imageOptimizer.ts';
+import { createHlsRelayHandlers } from './server/hlsRelay.ts';
+import {
+  applyStaticCacheHeaders,
+  createCompressedStaticMiddleware,
+  createResponseCompressionMiddleware,
+} from './server/staticCompression.ts';
 import { z } from 'zod';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -19,6 +55,7 @@ import {
   resolveExtendedPlatformVideo,
 } from './server/platformResolvers.ts';
 import type { FallbackEmbedInfo, ResolverDeps } from './server/platformResolvers.ts';
+import { attachWatchRoomServer } from './server/watchRooms.ts';
 import {
   ApiAiTranscriptUrlSchema,
   ApiLiveChatQuerySchema,
@@ -42,6 +79,34 @@ const audioAi = new GoogleGenAI({
       'User-Agent': 'aistudio-build',
     },
   },
+});
+
+const translateAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const TranscriptTranslateBodySchema = z.object({
+  targetLanguageCode: z
+    .string()
+    .trim()
+    .min(2)
+    .max(20)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Invalid target language code.'),
+  targetLanguageName: z.string().trim().min(1).max(60),
+  cues: z
+    .array(
+      z.object({
+        index: z.number().int().min(0).max(50000),
+        text: z.string().max(1000),
+      })
+    )
+    .min(1)
+    .max(60),
 });
 
 const MAX_TRANSCRIPT_MEDIA_BYTES = 60 * 1024 * 1024;
@@ -592,8 +657,13 @@ async function pipeUpstreamMediaStream(
   upstream: globalThis.Response,
   _req: Request,
   res: Response,
-  options: { rawMime: string; maxBytes: number; allowPartial: boolean }
-): Promise<void> {
+  options: {
+    rawMime: string;
+    maxBytes: number;
+    allowPartial: boolean;
+    onBytes?: (bytes: number) => void;
+  }
+): Promise<number> {
   if (options.allowPartial && upstream.status === 206) {
     res.status(206);
   } else {
@@ -623,7 +693,7 @@ async function pipeUpstreamMediaStream(
 
   if (!upstream.body) {
     res.end();
-    return;
+    return 0;
   }
 
   const reader = upstream.body.getReader();
@@ -685,6 +755,8 @@ async function pipeUpstreamMediaStream(
   if (!res.writableEnded) {
     res.end();
   }
+  options.onBytes?.(streamedBytes);
+  return streamedBytes;
 }
 
 function isPrivateOrBlockedIP(ip: string): boolean {
@@ -735,7 +807,15 @@ function isPrivateOrBlockedIP(ip: string): boolean {
   return true;
 }
 
-export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
+interface ValidatedPublicTarget {
+  url: URL;
+  pinnedAddress: string;
+  family: 4 | 6;
+}
+
+async function resolveAndValidatePublicHttpUrl(
+  rawUrl: string
+): Promise<ValidatedPublicTarget> {
   if (typeof rawUrl !== 'string' || !rawUrl.trim() || rawUrl.length > 2048 || hasControlChars(rawUrl)) {
     throw new Error('Provide a valid HTTP or HTTPS link.');
   }
@@ -769,11 +849,16 @@ export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
     throw new Error('Local or private hostnames are not permitted.');
   }
 
-  if (net.isIP(host)) {
+  const ipVersion = net.isIP(host);
+  if (ipVersion) {
     if (isPrivateOrBlockedIP(host)) {
       throw new Error('Private IP addresses are not permitted.');
     }
-    return parsed;
+    return {
+      url: parsed,
+      pinnedAddress: host,
+      family: ipVersion === 6 ? 6 : 4,
+    };
   }
 
   let dnsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -795,7 +880,142 @@ export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
     }
   }
 
-  return parsed;
+  const chosen = records[0];
+  return {
+    url: parsed,
+    pinnedAddress: chosen.address,
+    family: chosen.family === 6 ? 6 : 4,
+  };
+}
+
+export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
+  const validated = await resolveAndValidatePublicHttpUrl(rawUrl);
+  return validated.url;
+}
+
+function pinnedPublicRequest(
+  target: ValidatedPublicTarget,
+  opts: {
+    method: 'GET' | 'HEAD' | 'POST';
+    body?: string;
+    timeoutMs: number;
+    headers?: Record<string, string>;
+  }
+): Promise<globalThis.Response> {
+  return new Promise((resolve, reject) => {
+    const isHttps = target.url.protocol === 'https:';
+    const rawHost = target.url.hostname;
+    const sniHost =
+      rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    const transport = isHttps ? https : http;
+
+    const reqHeaders: Record<string, string> = {};
+    if (opts.headers) {
+      for (const [k, v] of Object.entries(opts.headers)) {
+        if (k.toLowerCase() === 'host') continue;
+        reqHeaders[k] = v;
+      }
+    }
+    reqHeaders.Host = target.url.host;
+    if (opts.method === 'POST' && opts.body !== undefined) {
+      const byteLen = Buffer.byteLength(opts.body, 'utf8');
+      if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-length')) {
+        reqHeaders['Content-Length'] = String(byteLen);
+      }
+    }
+
+    let settled = false;
+    const pinnedLookup = (
+      _hostname: string,
+      options: unknown,
+      callback: (...args: unknown[]) => void
+    ) => {
+      const wantAll =
+        Boolean(options) && typeof options === 'object' && (options as { all?: boolean }).all;
+      if (wantAll) {
+        callback(null, [{ address: target.pinnedAddress, family: target.family }]);
+      } else {
+        callback(null, target.pinnedAddress, target.family);
+      }
+    };
+
+    const reqOptions: https.RequestOptions = {
+      protocol: target.url.protocol,
+      hostname: sniHost,
+      port: target.url.port ? Number(target.url.port) : isHttps ? 443 : 80,
+      path: `${target.url.pathname}${target.url.search}`,
+      method: opts.method,
+      headers: reqHeaders,
+      lookup: pinnedLookup as unknown as https.RequestOptions['lookup'],
+      ...(isHttps && !net.isIP(sniHost) ? { servername: sniHost } : {}),
+    };
+
+    const req = transport.request(reqOptions, (incoming) => {
+      if (settled) {
+        incoming.destroy();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+
+      const status = incoming.statusCode || 502;
+      const webHeaders = new Headers();
+      for (const [key, val] of Object.entries(incoming.headers)) {
+        if (val === undefined) continue;
+        if (Array.isArray(val)) {
+          for (const item of val) webHeaders.append(key, item);
+        } else {
+          webHeaders.set(key, val);
+        }
+      }
+
+      const nullBodyStatus =
+        opts.method === 'HEAD' ||
+        status === 204 ||
+        status === 205 ||
+        status === 304 ||
+        (status >= 300 && status < 400);
+
+      if (nullBodyStatus) {
+        incoming.resume();
+        resolve(
+          new Response(null, {
+            status,
+            statusText: incoming.statusMessage || '',
+            headers: webHeaders,
+          })
+        );
+        return;
+      }
+
+      const webStream = Readable.toWeb(incoming) as ReadableStream<Uint8Array>;
+      resolve(
+        new Response(webStream, {
+          status,
+          statusText: incoming.statusMessage || '',
+          headers: webHeaders,
+        })
+      );
+    });
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      req.destroy(new Error('Upstream request timed out.'));
+    }, opts.timeoutMs);
+
+    req.on('error', (err) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+
+    if (opts.method === 'POST' && opts.body !== undefined) {
+      req.write(opts.body);
+    }
+    req.end();
+  });
 }
 
 async function safePublicFetch(
@@ -809,25 +1029,16 @@ async function safePublicFetch(
   }
 ): Promise<{ response: globalThis.Response; finalUrl: URL }> {
   const maxRedirects = opts.maxRedirects ?? 3;
-  let currentUrl = await validatePublicHttpUrl(initialUrl);
+  let currentTarget = await resolveAndValidatePublicHttpUrl(initialUrl);
   const method = opts.method || 'GET';
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
-
-    let response: globalThis.Response;
-    try {
-      response = await fetch(currentUrl.toString(), {
-        method,
-        body: method === 'POST' ? opts.body : undefined,
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: opts.headers,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await pinnedPublicRequest(currentTarget, {
+      method,
+      body: method === 'POST' ? opts.body : undefined,
+      timeoutMs: opts.timeoutMs,
+      headers: opts.headers,
+    });
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
@@ -842,12 +1053,12 @@ async function safePublicFetch(
       if (!location || hop === maxRedirects) {
         throw new Error('Too many or invalid redirects from remote server.');
       }
-      const nextTarget = new URL(location, currentUrl).toString();
-      currentUrl = await validatePublicHttpUrl(nextTarget);
+      const nextTargetUrl = new URL(location, currentTarget.url).toString();
+      currentTarget = await resolveAndValidatePublicHttpUrl(nextTargetUrl);
       continue;
     }
 
-    return { response, finalUrl: currentUrl };
+    return { response, finalUrl: currentTarget.url };
   }
 
   throw new Error('Unable to reach target URL safely.');
@@ -2923,6 +3134,7 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(buildSecurityHeadersMiddleware());
+  app.use(createResponseCompressionMiddleware());
   const defaultJsonParser = express.json({ limit: '16kb', strict: true });
   const pythonJsonParser = express.json({ limit: '128kb', strict: true });
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -2968,6 +3180,15 @@ async function startServer() {
     maxRequests: 30,
     keyPrefix: 'api-share-lookup',
   });
+  const publicImageLimiter = createSlidingWindowLimiter({
+    windowMs: 60_000,
+    maxRequests: 300,
+    keyPrefix: 'api-image-proxy',
+  });
+
+  // Public thumbnail & hover-preview image optimization endpoint (guests + signed-in)
+  const handleImageProxy = createImageOptimizerHandler(safePublicFetch);
+  app.get('/api/image-proxy', publicImageLimiter, handleImageProxy);
 
   app.use('/api', apiGeneralLimiter);
 
@@ -3732,16 +3953,246 @@ async function startServer() {
     }
   });
 
-  app.get('/api/proxy-download', apiHeavyLimiter, async (req, res) => {
+  const requireDownloadAuth = createRequireMediaAuthOrTicket('download');
+  const requireEncodeAuth = createRequireMediaAuthOrTicket('encode');
+  const requireHlsRelayAuth = createRequireMediaAuthOrTicket('hls-relay');
+  const hlsRelayHandlers = createHlsRelayHandlers(safePublicFetch);
+
+  app.get('/api/hls-relay/playlist', apiStreamLimiter, requireHlsRelayAuth, hlsRelayHandlers.handlePlaylist);
+  app.get('/api/hls-relay/segment', apiStreamLimiter, requireHlsRelayAuth, hlsRelayHandlers.handleSegment);
+
+  app.post(
+    '/api/auth/media-ticket',
+    apiStreamLimiter,
+    requireFirebaseAuth,
+    async (req: AuthenticatedMediaRequest, res) => {
+      const purposeRaw = typeof req.body?.purpose === 'string' ? req.body.purpose : 'stream';
+      const purpose: MediaTicketPurpose =
+        purposeRaw === 'download' || purposeRaw === 'encode' || purposeRaw === 'hls-relay'
+          ? purposeRaw
+          : 'stream';
+      if (!req.mediaUser) {
+        res.status(401).json({ error: 'Sign in required.' });
+        return;
+      }
+
+      if (purpose === 'encode') {
+        const quota = checkMediaQuota(req.mediaUser.uid, 'encode');
+        if (!quota.ok) {
+          res.status(429).json({ error: quota.error });
+          return;
+        }
+        const issued = issueMediaTicket(
+          req.mediaUser.uid,
+          'encode-clip',
+          'encode',
+          req.mediaUser.authTime
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ...issued, quota: getUserMediaQuotaSnapshot(req.mediaUser.uid) });
+        return;
+      }
+
+      const parsed = ApiUrlPayloadSchema.safeParse({
+        url: typeof req.body?.url === 'string' ? req.body.url : '',
+      });
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Provide a valid HTTP or HTTPS media URL.' });
+        return;
+      }
+      try {
+        const validated = await resolveAndValidatePublicHttpUrl(parsed.data.url);
+        const domainCheck = checkMediaDomainPolicy(validated.url.hostname);
+        if (!domainCheck.ok) {
+          res.status(403).json({ error: domainCheck.error });
+          return;
+        }
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error && err.message.length < 180
+              ? err.message
+              : 'Target URL is not allowed.',
+        });
+        return;
+      }
+      const quota = checkMediaQuota(req.mediaUser.uid, purpose);
+      if (!quota.ok) {
+        res.status(429).json({ error: quota.error });
+        return;
+      }
+      const issued = issueMediaTicket(
+        req.mediaUser.uid,
+        parsed.data.url,
+        purpose,
+        req.mediaUser.authTime
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ...issued, quota: getUserMediaQuotaSnapshot(req.mediaUser.uid) });
+    }
+  );
+
+  app.get('/api/auth/media-quota', apiStreamLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      quota: getUserMediaQuotaSnapshot(req.mediaUser.uid),
+      domainPolicy: getMediaDomainPolicy(),
+    });
+  });
+
+  app.post('/api/security/media-policy', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    const email = (req.mediaUser?.email || '').toLowerCase();
+    // Only the bootstrapped owner may mutate runtime media proxy domain overrides on Starter Tier
+    if (email !== 'thekinggb12@gmail.com') {
+      res.status(403).json({ error: 'Only the workspace owner can update runtime proxy domain rules.' });
+      return;
+    }
+    const allowed = sanitizeDomainList(req.body?.allowedDomains);
+    const blocked = sanitizeDomainList(req.body?.blockedDomains);
+    setRuntimeMediaDomainPolicy(allowed, blocked);
+    res.json({ domainPolicy: getMediaDomainPolicy() });
+  });
+
+  // --- Staff Authenticator App (TOTP) & Browser Passkey (WebAuthn) Verification Endpoints ---
+  app.post('/api/security/totp/setup', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const setup = generateTotpSetup(req.mediaUser.uid, req.mediaUser.email || req.mediaUser.uid);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(setup);
+  });
+
+  app.post('/api/security/totp/confirm-enroll', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const encryptedSecret = typeof req.body?.encryptedSecret === 'string' ? req.body.encryptedSecret : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const secret = decryptTotpSecret(req.mediaUser.uid, encryptedSecret);
+    if (!secret) {
+      res.status(400).json({ error: 'Setup session expired. Start authenticator setup again.' });
+      return;
+    }
+    if (!verifyTotpCode(secret, code)) {
+      res.status(400).json({ error: 'Invalid 6-digit code. Check your device clock and try again.' });
+      return;
+    }
+    const recovery = generateRecoveryCodes();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      encryptedSecret,
+      plainRecoveryCodes: recovery.plainCodes,
+      hashedRecoveryCodes: recovery.hashedCodes,
+      ...issueFreshVerificationProof(req.mediaUser.uid, 'totp'),
+    });
+  });
+
+  app.post('/api/security/totp/verify', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const encryptedSecret = typeof req.body?.encryptedSecret === 'string' ? req.body.encryptedSecret : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const recoveryHashes = Array.isArray(req.body?.hashedRecoveryCodes)
+      ? req.body.hashedRecoveryCodes.filter((h: unknown): h is string => typeof h === 'string')
+      : [];
+
+    const secret = encryptedSecret ? decryptTotpSecret(req.mediaUser.uid, encryptedSecret) : null;
+    if (secret && /^\d{6}$/.test(code.replace(/\s+/g, '')) && verifyTotpCode(secret, code)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...issueFreshVerificationProof(req.mediaUser.uid, 'totp') });
+      return;
+    }
+    const normalizedRecovery = hashRecoveryCode(code);
+    const matchIdx = recoveryHashes.findIndex((h: string) => h === normalizedRecovery);
+    if (matchIdx >= 0) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        usedRecoveryHash: normalizedRecovery,
+        ...issueFreshVerificationProof(req.mediaUser.uid, 'recovery'),
+      });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid verification or recovery code.' });
+  });
+
+  app.post('/api/security/webauthn/challenge', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const kind = req.body?.kind === 'register' ? 'register' : 'verify';
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const issued = issueWebAuthnChallenge(req.mediaUser.uid, kind, originHeader);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(issued);
+  });
+
+  app.post('/api/security/webauthn/verify', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+    if (!req.mediaUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
+    const entry = consumeWebAuthnChallenge(challengeId, req.mediaUser.uid, 'verify');
+    if (!entry) {
+      res.status(400).json({ error: 'Passkey verification challenge expired. Try again.' });
+      return;
+    }
+    const result = verifyWebAuthnAssertionSignature({
+      expectedChallenge: entry.challenge,
+      clientDataJSONB64: typeof req.body?.clientDataJSON === 'string' ? req.body.clientDataJSON : '',
+      authenticatorDataB64: typeof req.body?.authenticatorData === 'string' ? req.body.authenticatorData : '',
+      signatureB64: typeof req.body?.signature === 'string' ? req.body.signature : '',
+      publicKeySpkiB64: typeof req.body?.publicKeySpki === 'string' ? req.body.publicKeySpki : '',
+      expectedOrigin: entry.origin || undefined,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      signCount: result.signCount,
+      ...issueFreshVerificationProof(req.mediaUser.uid, 'passkey'),
+    });
+  });
+
+  app.get('/api/proxy-download', apiHeavyLimiter, requireDownloadAuth, async (req: AuthenticatedMediaRequest, res) => {
     const parsedQuery = ApiUrlPayloadSchema.safeParse({
       url: typeof req.query.url === 'string' ? req.query.url : '',
     });
-    if (!parsedQuery.success) {
+    if (!parsedQuery.success || !req.mediaUser) {
       res.status(400).json({ error: 'Invalid media download URL.' });
       return;
     }
 
     try {
+      const validated = await resolveAndValidatePublicHttpUrl(parsedQuery.data.url);
+      const domainCheck = checkMediaDomainPolicy(validated.url.hostname);
+      if (!domainCheck.ok) {
+        res.status(403).json({ error: domainCheck.error });
+        return;
+      }
+      if (!req.mediaTicketSessionBound) {
+        const quota = checkMediaQuota(req.mediaUser.uid, 'download');
+        if (!quota.ok) {
+          res.status(429).json({ error: quota.error });
+          return;
+        }
+      }
+
       const { response: upstream } = await safePublicFetch(parsedQuery.data.url, {
         timeoutMs: 45_000,
         maxRedirects: 3,
@@ -3776,10 +4227,12 @@ async function startServer() {
         return;
       }
 
+      const uid = req.mediaUser.uid;
       await pipeUpstreamMediaStream(upstream, req, res, {
         rawMime,
         maxBytes: MAX_PROXY_DOWNLOAD_BYTES,
         allowPartial: false,
+        onBytes: (bytes) => recordDownloadBytes(uid, bytes),
       });
     } catch (err) {
       if (!res.headersSent) {
@@ -4354,11 +4807,21 @@ async function startServer() {
   };
 
   // HEAD probe for same-origin Range-aware proxy stream (with bounded LRU metadata cache)
-  app.head('/api/proxy-stream', apiStreamLimiter, async (req, res) => {
+  app.head('/api/proxy-stream', apiStreamLimiter, requireFirebaseAuthOrMediaTicket, async (req, res) => {
     const parsedQuery = ApiUrlPayloadSchema.safeParse({
       url: typeof req.query.url === 'string' ? req.query.url : '',
     });
     if (!parsedQuery.success) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const host = new URL(parsedQuery.data.url).hostname;
+      if (!checkMediaDomainPolicy(host).ok) {
+        res.status(403).end();
+        return;
+      }
+    } catch {
       res.status(400).end();
       return;
     }
@@ -4445,11 +4908,22 @@ async function startServer() {
   });
 
   // Same-origin Range-aware proxy stream with dedicated limiter, bounded LRU seek cache, and transient retries
-  app.get('/api/proxy-stream', apiStreamLimiter, async (req, res) => {
+  app.get('/api/proxy-stream', apiStreamLimiter, requireFirebaseAuthOrMediaTicket, async (req: AuthenticatedMediaRequest, res) => {
     const parsedQuery = ApiUrlPayloadSchema.safeParse({
       url: typeof req.query.url === 'string' ? req.query.url : '',
     });
     if (!parsedQuery.success) {
+      res.status(400).json({ error: 'Invalid media stream URL.' });
+      return;
+    }
+    try {
+      const host = new URL(parsedQuery.data.url).hostname;
+      const domainCheck = checkMediaDomainPolicy(host);
+      if (!domainCheck.ok) {
+        res.status(403).json({ error: domainCheck.error });
+        return;
+      }
+    } catch {
       res.status(400).json({ error: 'Invalid media stream URL.' });
       return;
     }
@@ -4769,7 +5243,8 @@ async function startServer() {
   app.post(
     '/api/media/encode-clip',
     apiHeavyLimiter,
-    async (_req, res, next) => {
+    requireEncodeAuth,
+    async (req: AuthenticatedMediaRequest, res, next) => {
       const caps = await detectMediaCapabilities();
       if (!caps.ffmpegAvailable) {
         res.status(503).json({ error: 'Video encoding backend (ffmpeg) is unavailable.' });
@@ -4779,13 +5254,20 @@ async function startServer() {
         res.status(429).json({ error: 'Video encoder is busy. Try again in a few seconds.' });
         return;
       }
+      if (!req.mediaUser || !acquireUserEncodeSlot(req.mediaUser.uid)) {
+        res.status(429).json({ error: 'Your clip encode quota or active job limit is reached.' });
+        return;
+      }
+      res.once('close', () => {
+        if (req.mediaUser?.uid) releaseUserEncodeSlot(req.mediaUser.uid);
+      });
       next();
     },
     express.raw({
       type: ['video/*', 'audio/*', 'application/octet-stream'],
       limit: `${Math.floor(MAX_MEDIA_ENCODE_BYTES / (1024 * 1024))}mb`,
     }),
-    async (req, res) => {
+    async (req: AuthenticatedMediaRequest, res) => {
       const inputBuf = req.body;
       if (!Buffer.isBuffer(inputBuf) || inputBuf.byteLength < 64) {
         res.status(400).json({ error: 'Send a valid binary video clip payload.' });
@@ -6606,6 +7088,142 @@ async function startServer() {
     }
   );
 
+  // Subtitle & Transcript Translation via Gemini Helium (auto-detects source language)
+  app.post('/api/transcript/translate', async (req: Request, res: Response) => {
+    const parsed = TranscriptTranslateBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid translation request.',
+      });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({
+        error:
+          'Subtitle translation is unavailable because no Gemini API key is configured on the server.',
+      });
+      return;
+    }
+
+    const { targetLanguageCode, targetLanguageName, cues } = parsed.data;
+    const payloadLines = cues
+      .map((c) => ({
+        index: c.index,
+        text: sanitizePlainText(c.text, 600),
+      }))
+      .filter((c) => c.text.length > 0);
+
+    if (payloadLines.length === 0) {
+      res.json({
+        detectedLanguageCode: 'auto',
+        detectedLanguageLabel: 'Auto-detected',
+        targetLanguageCode,
+        translations: [],
+      });
+      return;
+    }
+
+    const systemInstruction = [
+      `You are a precise video subtitle translator.`,
+      `Detect the primary source language of the provided subtitle cues.`,
+      `Translate every cue naturally and concisely into ${targetLanguageName} (code: ${targetLanguageCode}), preserving tone, names, numbers, and punctuation.`,
+      `Keep translations readable at high playback speeds. Never merge, skip, or reorder cues; return exactly one entry per input index.`,
+    ].join(' ');
+
+    try {
+      const interaction = await translateAi.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        input: JSON.stringify({ cues: payloadLines }),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              detectedLanguageCode: {
+                type: 'string',
+                description: 'BCP-47 or ISO-639 language code detected from the source cues.',
+              },
+              detectedLanguageLabel: {
+                type: 'string',
+                description: 'English name of the detected source language (e.g., Japanese).',
+              },
+              translations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    index: { type: 'integer' },
+                    text: { type: 'string' },
+                  },
+                  required: ['index', 'text'],
+                },
+              },
+            },
+            required: ['detectedLanguageCode', 'detectedLanguageLabel', 'translations'],
+          },
+        },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({
+          error: 'Translation model returned an empty response. Please try again.',
+        });
+        return;
+      }
+
+      const decoded = JSON.parse(rawJson) as {
+        detectedLanguageCode?: string;
+        detectedLanguageLabel?: string;
+        translations?: Array<{ index?: number; text?: string }>;
+      };
+
+      const validIndices = new Set(payloadLines.map((c) => c.index));
+      const cleanTranslations = Array.isArray(decoded.translations)
+        ? decoded.translations
+            .filter(
+              (item): item is { index: number; text: string } =>
+                typeof item?.index === 'number' &&
+                Number.isInteger(item.index) &&
+                validIndices.has(item.index) &&
+                typeof item.text === 'string'
+            )
+            .map((item) => ({
+              index: item.index,
+              text: sanitizePlainText(item.text, 800),
+            }))
+        : [];
+
+      res.json({
+        detectedLanguageCode:
+          sanitizePlainText(decoded.detectedLanguageCode, 20) || 'auto',
+        detectedLanguageLabel:
+          sanitizePlainText(decoded.detectedLanguageLabel, 40) || 'Auto-detected',
+        targetLanguageCode,
+        translations: cleanTranslations,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+      const isKeyError = /403|400|API_KEY|PERMISSION_DENIED/i.test(msg);
+      res.status(isQuota ? 429 : isKeyError ? 502 : 502).json({
+        error: isQuota
+          ? 'Translation rate limit reached. Please wait a moment and try again.'
+          : isKeyError
+            ? 'Gemini API key issue. Verify your key in Settings > Secrets.'
+            : 'Subtitle translation failed. Please retry in a moment.',
+      });
+    }
+  });
+
+  // Shared Watch Rooms (WebSocket hub + REST creation/lookup)
+  attachWatchRoomServer(httpServer, app);
+
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
@@ -6661,8 +7279,15 @@ async function startServer() {
       }
       next();
     });
-    app.use(express.static(distDir, { dotfiles: 'deny' }));
+    app.use(createCompressedStaticMiddleware(distDir));
+    app.use(
+      express.static(distDir, {
+        dotfiles: 'deny',
+        setHeaders: (res, filePath) => applyStaticCacheHeaders(res, filePath),
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

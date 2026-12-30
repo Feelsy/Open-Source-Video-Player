@@ -1,4 +1,5 @@
 import { SavedVideoClip, VideoClipCaptureMethod } from '../types';
+import { requestMediaTicket } from './mediaAuthClient';
 import { downloadRemoteMediaToBlob, triggerDeviceFileDownload } from './offlineVault';
 
 const CLIP_DB_NAME = 'velox_clip_vault';
@@ -239,10 +240,21 @@ export async function transcodeClipViaBackend(params: {
     mono: params.monoAudio ? '1' : '0',
     normalize: params.normalizeLoudness ? '1' : '0',
   });
+  let authHeaders: Record<string, string>;
+  try {
+    const issued = await requestMediaTicket('encode-clip', 'encode');
+    authHeaders = issued.headers;
+  } catch (err) {
+    throw new Error(
+      err instanceof Error && err.message
+        ? err.message
+        : 'Sign in to your Velox account to use server-side clip encoding.'
+    );
+  }
   const rawMime = (params.blob.type || 'video/webm').split(';')[0] || 'video/webm';
   const res = await fetch(`/api/media/encode-clip?${qs.toString()}`, {
     method: 'POST',
-    headers: { 'Content-Type': rawMime },
+    headers: { 'Content-Type': rawMime, ...authHeaders },
     body: params.blob,
     signal: params.signal,
   });

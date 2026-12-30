@@ -1,4 +1,9 @@
-import type { SavedTranscript, TranscriptOverlaySize } from '../types';
+import type {
+  SavedTranscript,
+  SavedTranslation,
+  SubtitleDisplayMode,
+  TranscriptOverlaySize,
+} from '../types';
 
 const DB_NAME = 'velox-transcripts-v1';
 const DB_VERSION = 1;
@@ -33,6 +38,8 @@ export interface TranscriptUiPrefs {
   autoFetchYouTube: boolean;
   copyIncludeTimestamps: boolean;
   syncTimingOffsetSec: number;
+  subtitleDisplayMode: SubtitleDisplayMode;
+  translationTargetLang: string;
 }
 
 export const DEFAULT_TRANSCRIPT_PREFS: TranscriptUiPrefs = {
@@ -53,6 +60,8 @@ export const DEFAULT_TRANSCRIPT_PREFS: TranscriptUiPrefs = {
   autoFetchYouTube: true,
   copyIncludeTimestamps: true,
   syncTimingOffsetSec: 0,
+  subtitleDisplayMode: 'both',
+  translationTargetLang: 'en',
 };
 
 export const SUBTITLE_COLOR_SWATCHES: Array<{ label: string; hex: string }> = [
@@ -268,6 +277,17 @@ export function sanitizeTranscriptPrefs(input: Partial<TranscriptUiPrefs> | null
       Math.round(
         clampNum(src.syncTimingOffsetSec, -5, 5, DEFAULT_TRANSCRIPT_PREFS.syncTimingOffsetSec) * 4
       ) / 4,
+    subtitleDisplayMode:
+      src.subtitleDisplayMode === 'both' ||
+      src.subtitleDisplayMode === 'translated' ||
+      src.subtitleDisplayMode === 'original'
+        ? src.subtitleDisplayMode
+        : DEFAULT_TRANSCRIPT_PREFS.subtitleDisplayMode,
+    translationTargetLang:
+      typeof src.translationTargetLang === 'string' &&
+      /^[A-Za-z0-9_-]{2,20}$/.test(src.translationTargetLang.trim())
+        ? src.translationTargetLang.trim()
+        : DEFAULT_TRANSCRIPT_PREFS.translationTargetLang,
   };
 }
 
@@ -405,6 +425,24 @@ export async function saveTranscript(record: SavedTranscript): Promise<void> {
   });
 
   void pruneOverflow(db);
+}
+
+export async function saveTranscriptTranslation(
+  videoKey: string,
+  translation: SavedTranslation
+): Promise<void> {
+  if (!videoKey || !translation.targetLanguageCode) return;
+  const existing = await getSavedTranscript(videoKey);
+  if (!existing) return;
+  const next: SavedTranscript = {
+    ...existing,
+    translations: {
+      ...(existing.translations || {}),
+      [translation.targetLanguageCode]: translation,
+    },
+    savedAt: Date.now(),
+  };
+  await saveTranscript(next);
 }
 
 export async function deleteSavedTranscript(videoKey: string): Promise<void> {

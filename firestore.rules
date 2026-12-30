@@ -92,16 +92,32 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
 
+    function isValidTombstoneList(list) {
+      return list is list
+        && list.size() <= 120
+        && (
+          list.size() == 0
+          || (
+            list[0] is map
+            && list[0].keys().hasAll(['key', 'deletedAt'])
+            && list[0].keys().hasOnly(['key', 'deletedAt'])
+            && list[0].key is string && list[0].key.size() >= 1 && list[0].key.size() <= 600
+            && list[0].deletedAt is int && list[0].deletedAt >= 0 && list[0].deletedAt <= 9999999999999
+          )
+        );
+    }
+
     function isValidSyncDoc(data, userId, docId) {
       return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
         && data.kind is string && data.kind == docId
         && data.version is int && data.version == 1
         && data.updatedAt is timestamp
+        && (!('clientUpdatedAt' in data) || (data.clientUpdatedAt is int && data.clientUpdatedAt >= 0 && data.clientUpdatedAt <= 9999999999999))
         && (
           (
             docId == 'preferences'
             && data.keys().hasAll(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'updatedAt'])
-            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'clientUpdatedAt', 'updatedAt'])
             && data.settings is map && data.settings.size() <= 80
             && data.themeId is string && data.themeId in ['cyber-dark', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night']
             && data.eyeComfortDim is bool
@@ -109,23 +125,55 @@ service cloud.firestore {
           || (
             docId == 'presets'
             && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
-            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'clientUpdatedAt', 'updatedAt'])
             && data.items is list && data.items.size() <= 24
             && (data.items.size() == 0 || data.items[0] is map)
           )
           || (
             docId == 'queue'
             && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
-            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'deletedItems', 'clientUpdatedAt', 'updatedAt'])
             && data.items is list && data.items.size() <= 60
             && (data.items.size() == 0 || data.items[0] is map)
+            && (!('deletedItems' in data) || isValidTombstoneList(data.deletedItems))
           )
           || (
             docId == 'history'
             && data.keys().hasAll(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
-            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'items', 'deletedItems', 'clientUpdatedAt', 'updatedAt'])
             && data.items is list && data.items.size() <= 80
             && (data.items.size() == 0 || data.items[0] is map)
+            && (!('deletedItems' in data) || isValidTombstoneList(data.deletedItems))
+          )
+        );
+    }
+
+    function isValidSecurityDoc(data, userId, docId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.kind is string && data.kind == docId
+        && data.updatedAt is timestamp
+        && (
+          (
+            docId == 'mfa'
+            && data.keys().hasAll(['ownerId', 'kind', 'enabled', 'encryptedSecret', 'hashedRecoveryCodes', 'enrolledAt', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'enabled', 'encryptedSecret', 'hashedRecoveryCodes', 'enrolledAt', 'updatedAt'])
+            && data.enabled is bool
+            && data.encryptedSecret is string && data.encryptedSecret.size() <= 600
+            && data.hashedRecoveryCodes is list && data.hashedRecoveryCodes.size() <= 12
+            && data.enrolledAt is int && data.enrolledAt >= 0 && data.enrolledAt <= 9999999999999
+          )
+          || (
+            docId == 'passkeys'
+            && data.keys().hasAll(['ownerId', 'kind', 'items', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'items', 'updatedAt'])
+            && data.items is list && data.items.size() <= 10
+            && (data.items.size() == 0 || data.items[0] is map)
+          )
+          || (
+            docId == 'session'
+            && data.keys().hasAll(['ownerId', 'kind', 'invalidatedAtMs', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'invalidatedAtMs', 'updatedAt'])
+            && data.invalidatedAtMs is int && data.invalidatedAtMs >= 0 && data.invalidatedAtMs <= 9999999999999
           )
         );
     }
@@ -422,12 +470,52 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().kind == existing().kind
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'items', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'items', 'deletedItems', 'clientUpdatedAt', 'updatedAt'])
           && exists(userDocPath(userId));
 
         allow delete: if isValidId(userId)
           && isValidId(docId)
           && docId in ['preferences', 'presets', 'queue', 'history']
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+      }
+
+      // --- Subcollection: /users/{userId}/security/{docId} (Private MFA, passkeys, & session invalidation) ---
+      match /security/{docId} {
+        allow get: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['mfa', 'passkeys', 'session']
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+
+        allow list: if false;
+
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['mfa', 'passkeys', 'session']
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidSecurityDoc(incoming(), userId, docId)
+          && incoming().updatedAt == request.time
+          && exists(userDocPath(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['mfa', 'passkeys', 'session']
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidSecurityDoc(incoming(), userId, docId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().kind == existing().kind
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'kind', 'enabled', 'encryptedSecret', 'hashedRecoveryCodes', 'enrolledAt', 'items', 'invalidatedAtMs', 'updatedAt'])
+          && exists(userDocPath(userId));
+
+        allow delete: if isValidId(userId)
+          && isValidId(docId)
+          && docId in ['mfa', 'passkeys', 'session']
           && isEmailVerified()
           && isSelf(userId)
           && exists(userDocPath(userId));

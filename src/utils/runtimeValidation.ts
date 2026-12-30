@@ -653,6 +653,7 @@ export const VeloxSettingsSchema = z.object({
     .optional(),
   showMobileNavLabels: z.boolean().optional(),
   compactHeaderEnabled: z.boolean().optional(),
+  fastForwardModeEnabled: z.boolean().optional(),
 });
 
 export const VeloxCustomizationBackupSchema = z.object({

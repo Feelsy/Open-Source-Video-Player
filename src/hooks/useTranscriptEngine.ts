@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   SavedTranscript,
+  SavedTranslation,
   TranscriptCue,
   TranscriptTrackOption,
 } from '../types';
 import { buildTranscriptVideoKey } from '../utils/transcriptFormats';
+import { findTranslationLanguage } from '../utils/translationLanguages';
 import {
   deleteSavedTranscript,
   getSavedTranscript,
@@ -12,6 +14,7 @@ import {
   resetTranscriptPrefs,
   saveTranscript,
   saveTranscriptPrefs,
+  saveTranscriptTranslation,
   subscribeTranscriptPrefs,
   TRANSCRIPT_STYLE_PRESETS,
   type SubtitleOverlaySize,
@@ -80,7 +83,18 @@ export function useTranscriptEngine({
     total: 1,
   });
 
+  // Bilingual subtitle translation state
+  const [cachedTranslations, setCachedTranslations] = useState<Record<string, SavedTranslation>>({});
+  const [activeTranslationLang, setActiveTranslationLang] = useState<string>('');
+  const [translationStatus, setTranslationStatus] = useState<'idle' | 'translating' | 'ready' | 'error'>('idle');
+  const [translationProgress, setTranslationProgress] = useState<{ completed: number; total: number }>({
+    completed: 0,
+    total: 0,
+  });
+  const [translationError, setTranslationError] = useState<string>('');
+
   const abortRef = useRef<AbortController | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
   const autoFetchedKeyRef = useRef<string>('');
   const activeKeyRef = useRef<string>('');
 
@@ -105,12 +119,21 @@ export function useTranscriptEngine({
     return subscribeTranscriptPrefs((next) => setPrefs(next));
   }, []);
 
+  const cancelTranslation = useCallback(() => {
+    if (translateAbortRef.current) {
+      translateAbortRef.current.abort();
+      translateAbortRef.current = null;
+    }
+    setTranslationStatus((prev) => (prev === 'translating' ? 'idle' : prev));
+  }, []);
+
   const cancelActiveJob = useCallback(() => {
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
     }
-  }, []);
+    cancelTranslation();
+  }, [cancelTranslation]);
 
   const updatePrefs = useCallback((patch: Partial<TranscriptUiPrefs>) => {
     setPrefs((prev) => saveTranscriptPrefs({ ...prev, ...patch }));
@@ -429,6 +452,140 @@ export function useTranscriptEngine({
     setStatus((prev) => (prev === 'transcribing' || prev === 'fetching-youtube' ? 'idle' : prev));
   }, [cancelActiveJob]);
 
+  const clearTranslation = useCallback(() => {
+    cancelTranslation();
+    setActiveTranslationLang('');
+    setTranslationError('');
+    setTranslationStatus('idle');
+    setTranslationProgress({ completed: 0, total: 0 });
+  }, [cancelTranslation]);
+
+  const translateTranscript = useCallback(
+    async (targetCode: string, options?: { force?: boolean }) => {
+      const targetKey = videoKey;
+      const langMeta = findTranslationLanguage(targetCode);
+      const targetLanguageCode = langMeta?.code || targetCode.trim();
+      const targetLanguageName = langMeta?.name || targetCode.trim();
+      if (!targetLanguageCode || cues.length === 0) return;
+
+      // Remember preferred target language
+      setPrefs((prev) => saveTranscriptPrefs({ ...prev, translationTargetLang: targetLanguageCode }));
+
+      // Serve instantly from IndexedDB cache when available
+      const cached = cachedTranslations[targetLanguageCode];
+      if (!options?.force && cached && Object.keys(cached.lines).length > 0) {
+        cancelTranslation();
+        setActiveTranslationLang(targetLanguageCode);
+        setTranslationError('');
+        setTranslationStatus('ready');
+        return;
+      }
+
+      cancelTranslation();
+      const controller = new AbortController();
+      translateAbortRef.current = controller;
+      setTranslationStatus('translating');
+      setTranslationError('');
+      setActiveTranslationLang(targetLanguageCode);
+
+      const BATCH_SIZE = 40;
+      const totalBatches = Math.ceil(cues.length / BATCH_SIZE);
+      setTranslationProgress({ completed: 0, total: totalBatches });
+
+      const mergedLines: Record<string, string> = {};
+      let detectedCode = 'auto';
+      let detectedLabel = 'Auto-detected';
+
+      try {
+        for (let b = 0; b < totalBatches; b++) {
+          const startIdx = b * BATCH_SIZE;
+          const batch = cues.slice(startIdx, startIdx + BATCH_SIZE).map((cue, offset) => ({
+            index: startIdx + offset,
+            text: cue.text,
+          }));
+
+          const res = await fetch('/api/transcript/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              targetLanguageCode,
+              targetLanguageName,
+              cues: batch,
+            }),
+            signal: controller.signal,
+          });
+
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            detectedLanguageCode?: string;
+            detectedLanguageLabel?: string;
+            translations?: Array<{ index: number; text: string }>;
+          };
+
+          if (controller.signal.aborted || activeKeyRef.current !== targetKey) return;
+
+          if (!res.ok) {
+            setTranslationStatus('error');
+            setTranslationError(data.error || 'Subtitle translation failed. Please retry.');
+            return;
+          }
+
+          if (b === 0) {
+            detectedCode = data.detectedLanguageCode || 'auto';
+            detectedLabel = data.detectedLanguageLabel || 'Auto-detected';
+          }
+
+          if (Array.isArray(data.translations)) {
+            for (const entry of data.translations) {
+              if (typeof entry.index === 'number' && typeof entry.text === 'string') {
+                mergedLines[String(entry.index)] = entry.text;
+              }
+            }
+          }
+
+          const partialRecord: SavedTranslation = {
+            targetLanguageCode,
+            targetLanguageLabel: targetLanguageName,
+            detectedSourceCode: detectedCode,
+            detectedSourceLabel: detectedLabel,
+            lines: { ...mergedLines },
+            translatedAt: Date.now(),
+          };
+          setCachedTranslations((prev) => ({
+            ...prev,
+            [targetLanguageCode]: partialRecord,
+          }));
+          setTranslationProgress({ completed: b + 1, total: totalBatches });
+        }
+
+        const finalRecord: SavedTranslation = {
+          targetLanguageCode,
+          targetLanguageLabel: targetLanguageName,
+          detectedSourceCode: detectedCode,
+          detectedSourceLabel: detectedLabel,
+          lines: mergedLines,
+          translatedAt: Date.now(),
+        };
+        setCachedTranslations((prev) => ({
+          ...prev,
+          [targetLanguageCode]: finalRecord,
+        }));
+        setTranslationStatus('ready');
+        void saveTranscriptTranslation(targetKey, finalRecord);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        if (activeKeyRef.current !== targetKey) return;
+        setTranslationStatus('error');
+        setTranslationError('Connection interrupted while translating subtitles.');
+      } finally {
+        if (translateAbortRef.current === controller) {
+          translateAbortRef.current = null;
+        }
+      }
+    },
+    [cachedTranslations, cancelTranslation, cues, videoKey]
+  );
+
   const clearTranscript = useCallback(async () => {
     cancelActiveJob();
     await deleteSavedTranscript(videoKey);
@@ -440,6 +597,11 @@ export function useTranscriptEngine({
     setIsAutoGenerated(false);
     setAvailableTracks([]);
     setSavedFromCache(false);
+    setCachedTranslations({});
+    setActiveTranslationLang('');
+    setTranslationStatus('idle');
+    setTranslationError('');
+    setTranslationProgress({ completed: 0, total: 0 });
     setMessage('');
     setError('');
     setStatus('idle');
@@ -458,6 +620,11 @@ export function useTranscriptEngine({
     setIsAutoGenerated(false);
     setAvailableTracks([]);
     setSavedFromCache(false);
+    setCachedTranslations({});
+    setActiveTranslationLang('');
+    setTranslationStatus('idle');
+    setTranslationError('');
+    setTranslationProgress({ completed: 0, total: 0 });
     setStatus('checking-cache');
 
     void getSavedTranscript(videoKey).then((cached) => {
@@ -470,6 +637,9 @@ export function useTranscriptEngine({
         setIsAutoGenerated(cached.isAutoGenerated);
         setAvailableTracks(cached.availableTracks || []);
         setSavedFromCache(true);
+        if (cached.translations && typeof cached.translations === 'object') {
+          setCachedTranslations(cached.translations);
+        }
         setStatus('ready');
       } else {
         setStatus('idle');
@@ -496,6 +666,10 @@ export function useTranscriptEngine({
     };
   }, [cancelActiveJob]);
 
+  const activeTranslation = activeTranslationLang
+    ? cachedTranslations[activeTranslationLang] ?? null
+    : null;
+
   return {
     videoKey,
     status,
@@ -514,6 +688,15 @@ export function useTranscriptEngine({
     prefs,
     overlayEnabled: prefs.overlayEnabled,
     overlaySize: prefs.overlaySize,
+    activeTranslationLang,
+    activeTranslation,
+    cachedTranslationLangs: Object.keys(cachedTranslations),
+    translationStatus,
+    translationProgress,
+    translationError,
+    translateTranscript,
+    cancelTranslation,
+    clearTranslation,
     updatePrefs,
     applyPreset,
     resetPrefs,

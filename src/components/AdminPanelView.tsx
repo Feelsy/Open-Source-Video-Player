@@ -44,14 +44,22 @@ import {
   updateUserRoleOrStatus,
 } from '../utils/adminService';
 import {
+  firebaseAuth,
   formatFriendlyFirestoreError,
   reauthenticateWithVeloxGoogle,
+  reauthenticateWithVeloxPassword,
 } from '../utils/firebaseClient';
+import {
+  loadUserSecuritySummary,
+  UserSecuritySummary,
+  verifyTotpOrRecoveryCode,
+  verifyWithBrowserPasskey,
+} from '../utils/staffSecurityClient';
 import { ActionableErrorBanner } from './StateViews';
 import { AdminAuditSection } from './admin/AdminAuditSection';
 import { AdminFlagsSection } from './admin/AdminFlagsSection';
 import { AdminHealthSection } from './admin/AdminHealthSection';
-import { AdminReauthModal } from './admin/AdminReauthModal';
+import { AdminReauthModal, ReauthMethod } from './admin/AdminReauthModal';
 import { AdminRulesExtensionsSection } from './admin/AdminRulesExtensionsSection';
 import { AdminUsersSection } from './admin/AdminUsersSection';
 
@@ -60,6 +68,7 @@ const REAUTH_GRACE_MS = 5 * 60 * 1000;
 interface PendingSensitiveAction {
   title: string;
   description: string;
+  requireFresh?: boolean;
   run: () => Promise<void>;
 }
 
@@ -119,6 +128,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [pendingAction, setPendingAction] = useState<PendingSensitiveAction | null>(null);
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState('');
+  const [actorSecurity, setActorSecurity] = useState<UserSecuritySummary>({
+    mfa: null,
+    passkeys: [],
+    sessionInvalidatedAtMs: 0,
+  });
+
+  useEffect(() => {
+    void loadUserSecuritySummary(actorUid).then(setActorSecurity);
+  }, [actorUid]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -132,23 +150,47 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   }, [lastReauthAt]);
 
   const runSensitiveAction = useCallback(
-    async (title: string, description: string, run: () => Promise<void>) => {
-      if (isReauthFresh()) {
+    async (
+      title: string,
+      description: string,
+      run: () => Promise<void>,
+      options?: { requireFresh?: boolean }
+    ) => {
+      if (!options?.requireFresh && isReauthFresh()) {
         await run();
         return;
       }
       setReauthError('');
-      setPendingAction({ title, description, run });
+      setPendingAction({ title, description, requireFresh: options?.requireFresh, run });
     },
     [isReauthFresh]
   );
 
-  const handleConfirmReauth = async () => {
+  const handleConfirmReauth = async (method: ReauthMethod, secretInput?: string) => {
     if (!pendingAction) return;
     setReauthBusy(true);
     setReauthError('');
     try {
-      await reauthenticateWithVeloxGoogle();
+      if (method === 'passkey') {
+        const res = await verifyWithBrowserPasskey(actorUid, actorSecurity.passkeys);
+        setActorSecurity((prev) => ({ ...prev, passkeys: res.updatedPasskeys }));
+      } else if (method === 'totp') {
+        if (!actorSecurity.mfa) {
+          throw new Error('Authenticator app 2FA is not enabled on this account.');
+        }
+        const res = await verifyTotpOrRecoveryCode(
+          actorUid,
+          actorSecurity.mfa,
+          secretInput || ''
+        );
+        if (res.updatedMfa) {
+          setActorSecurity((prev) => ({ ...prev, mfa: res.updatedMfa || prev.mfa }));
+        }
+      } else if (method === 'password') {
+        await reauthenticateWithVeloxPassword(secretInput || '');
+      } else {
+        await reauthenticateWithVeloxGoogle();
+      }
       onReauthVerified(Date.now());
       const actionToRun = pendingAction.run;
       setPendingAction(null);
@@ -157,7 +199,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
         setReauthError(
-          formatFriendlyFirestoreError(err, 'Google re-verification failed. Try again.')
+          formatFriendlyFirestoreError(err, 'Identity verification failed. Try again.')
         );
       }
     } finally {
@@ -233,7 +275,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         } catch (err) {
           setCloudError(formatFriendlyFirestoreError(err, 'Failed to update account.'));
         }
-      }
+      },
+      { requireFresh: true }
     );
   };
 
@@ -590,7 +633,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         userEmail={actorEmail}
         busy={reauthBusy}
         errorMsg={reauthError}
-        onConfirm={() => void handleConfirmReauth()}
+        requireFresh={Boolean(pendingAction?.requireFresh)}
+        hasGoogleProvider={Boolean(
+          firebaseAuth.currentUser?.providerData.some((p) => p.providerId === 'google.com')
+        )}
+        hasPasswordProvider={Boolean(
+          firebaseAuth.currentUser?.providerData.some((p) => p.providerId === 'password')
+        )}
+        hasPasskey={actorSecurity.passkeys.length > 0}
+        hasTotp={Boolean(actorSecurity.mfa?.enabled)}
+        onConfirmMethod={(method, secretInput) => void handleConfirmReauth(method, secretInput)}
         onCancel={() => {
           if (!reauthBusy) {
             setPendingAction(null);

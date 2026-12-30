@@ -89,6 +89,15 @@ export const TimestampNotesPanel: React.FC<TimestampNotesPanelProps> = ({
     }
   }, [allNotes]);
 
+  useEffect(() => {
+    const onSessionReset = () => {
+      setAllNotes([]);
+      setDraftText('');
+    };
+    window.addEventListener('velox:session-reset', onSessionReset);
+    return () => window.removeEventListener('velox:session-reset', onSessionReset);
+  }, []);
+
   const videoNotes = useMemo(
     () =>
       allNotes

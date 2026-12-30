@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink } from 'lucide-react';
 import { isSafeHttpUrl } from '../../utils/runtimeValidation';
+import { requestSafeLinkOpen } from '../../utils/safeLinkGuard';
 
 export interface ResolveOriginalVideoUrlInput {
   sourceType: string;
@@ -109,7 +110,15 @@ export const ReactiveVideoTitle: React.FC<ReactiveVideoTitleProps> = ({
       href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        requestSafeLinkOpen({
+          url: safeHref,
+          source: 'external',
+          label: title,
+        });
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       title="Open original video in a new tab"
       aria-label={`Open ${title} in a new tab`}

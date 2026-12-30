@@ -12,6 +12,7 @@ import {
 import { RecommendedVideoItem, YouTubeEndScreenElement } from '../types';
 import { isSafeHttpUrl, sanitizeSafeMediaSrc } from '../utils/runtimeValidation';
 import { formatClockSec } from '../utils/appWatchHistory';
+import { requestSafeLinkOpen } from '../utils/safeLinkGuard';
 
 interface AudioOnlyDeckProps {
   title: string;
@@ -191,7 +192,20 @@ export const EndScreenAnnotationsOverlay: React.FC<EndScreenAnnotationsOverlayPr
                 {cardContent}
               </button>
             ) : safeUrl ? (
-              <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="block">
+              <a
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  requestSafeLinkOpen({
+                    url: safeUrl,
+                    source: 'external',
+                    label: el.title,
+                  });
+                }}
+                className="block"
+              >
                 <div className="relative">
                   {cardContent}
                   <ExternalLink className="w-3 h-3 text-[#00F0FF] absolute top-1.5 right-1.5" />

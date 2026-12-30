@@ -11,6 +11,7 @@ import {
   Mail,
   RefreshCw,
   RotateCcw,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
   UserCircle2,
@@ -64,7 +65,17 @@ interface AccountCloudCardProps {
   onSaveCustomization: (next: UserCustomization) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onSignOut: () => void;
+  onOpenSecurityCenter?: () => void;
   onOpenAdmin: () => void;
+  signOutNotice?: string;
+  syncCounts?: {
+    queue: number;
+    queueLimit: number;
+    history: number;
+    historyLimit: number;
+    presets: number;
+    presetsLimit: number;
+  };
 }
 
 const SPEED_QUICK_PICKS = [0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -170,7 +181,10 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
   onSaveCustomization,
   onSyncNow,
   onSignOut,
+  onOpenSecurityCenter,
   onOpenAdmin,
+  signOutNotice,
+  syncCounts,
 }) => {
   const roleMeta = ROLE_META[effectiveRole];
   const [authTab, setAuthTab] = useState<'google' | 'email'>('google');
@@ -385,6 +399,16 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                 <ChevronDown className="w-3.5 h-3.5" />
               )}
             </button>
+            {onOpenSecurityCenter && (
+              <button
+                type="button"
+                onClick={onOpenSecurityCenter}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/50"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#00F0FF]" />
+                Security
+              </button>
+            )}
             {hasAdminAccess && (
               <button
                 type="button"
@@ -526,10 +550,10 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={emailMode === 'signup' ? 12 : 6}
                         value={formPassword}
                         onChange={(e) => setFormPassword(e.target.value)}
-                        placeholder={emailMode === 'signup' ? 'At least 6 characters' : 'Your password'}
+                        placeholder={emailMode === 'signup' ? 'At least 12 characters' : 'Your password'}
                         autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
                         className="w-full min-h-[42px] rounded-lg bg-[#070910] border border-[#23304C] pl-3 pr-10 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
                       />
@@ -817,6 +841,30 @@ export const AccountCloudCard: React.FC<AccountCloudCardProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {syncCounts && email && emailVerified && (
+        <div className="pt-3 border-t border-[#1E2A42] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A9BB8]">
+          <span>
+            Cloud sync stores up to{' '}
+            <span className="font-mono-tabular text-[#C7D4EA]">{syncCounts.queueLimit}</span> queue items,{' '}
+            <span className="font-mono-tabular text-[#C7D4EA]">{syncCounts.historyLimit}</span> history items, and{' '}
+            <span className="font-mono-tabular text-[#C7D4EA]">{syncCounts.presetsLimit}</span> presets.
+          </span>
+          {(syncCounts.queue > syncCounts.queueLimit ||
+            syncCounts.history > syncCounts.historyLimit ||
+            syncCounts.presets > syncCounts.presetsLimit) && (
+            <span className="font-mono-tabular text-[#FCEE0A]">
+              Local exceeds cloud cap ({syncCounts.queue}/{syncCounts.queueLimit} queue · {syncCounts.history}/{syncCounts.historyLimit} history · {syncCounts.presets}/{syncCounts.presetsLimit} presets)
+            </span>
+          )}
+        </div>
+      )}
+
+      {signOutNotice && !email && (
+        <p className="text-xs text-[#00F0FF] pt-3 border-t border-[#1E2A42]" role="status">
+          {signOutNotice}
+        </p>
       )}
 
       {formNotice && (

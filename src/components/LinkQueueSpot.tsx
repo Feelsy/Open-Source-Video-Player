@@ -35,6 +35,7 @@ import { parseVideoLink } from '../utils/videoLinkParser';
 import { evaluateLinkCompatibilityLocal } from '../utils/fileCompatibility';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
+import { VirtualList } from './VirtualList';
 
 interface LinkQueueSpotProps {
   queue: QueueItem[];
@@ -642,8 +643,14 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
               ]}
             />
           ) : (
-            <ul className="divide-y divide-[#23304C] rounded-lg border border-[#23304C] bg-[#070910] overflow-hidden">
-              {visibleEntries.map(({ item, index, ytId, thumbSrc, isDirectVideo, assessment }) => {
+            <VirtualList
+              items={visibleEntries}
+              estimateRowHeight={92}
+              overscan={4}
+              ariaLabel="Video queue items"
+              className="max-h-[58dvh] rounded-lg border border-[#23304C] bg-[#070910]"
+              getKey={(entry) => entry.item.id}
+              renderRow={({ item, index, ytId, thumbSrc, isDirectVideo, assessment }) => {
                 const isActive = item.id === activeQueueId;
                 const scaleColors =
                   assessment.tier === 'very-likely'
@@ -831,8 +838,8 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
                     )}
                   </li>
                 );
-              })}
-            </ul>
+              }}
+            />
           )}
         </div>
       )}

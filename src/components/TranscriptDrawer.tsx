@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  Languages,
   Loader2,
   Minus,
   Plus,
@@ -16,10 +17,16 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  SavedTranslation,
+  SubtitleDisplayMode,
   TranscriptCue,
   TranscriptSourceKind,
   TranscriptTrackOption,
 } from '../types';
+import {
+  TOP_12_TRANSLATION_LANGUAGES,
+  TRANSLATION_LANGUAGES,
+} from '../utils/translationLanguages';
 import type { TranscriptProgressState, TranscriptStatus } from '../hooks/useTranscriptEngine';
 import {
   exportTranscriptToSrt,
@@ -67,6 +74,15 @@ interface TranscriptDrawerProps {
   onCancel: () => void;
   onClear: () => void;
   onClose: () => void;
+  activeTranslation?: SavedTranslation | null;
+  activeTranslationLang?: string;
+  cachedTranslationLangs?: string[];
+  translationStatus?: 'idle' | 'translating' | 'ready' | 'error';
+  translationProgress?: { completed: number; total: number };
+  translationError?: string;
+  onTranslate?: (targetCode: string, options?: { force?: boolean }) => void;
+  onCancelTranslation?: () => void;
+  onClearTranslation?: () => void;
 }
 
 function renderHighlightedText(text: string, query: string): React.ReactNode {
@@ -126,10 +142,21 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
   onCancel,
   onClear,
   onClose,
+  activeTranslation = null,
+  activeTranslationLang = '',
+  cachedTranslationLangs = [],
+  translationStatus = 'idle',
+  translationProgress = { completed: 0, total: 0 },
+  translationError = '',
+  onTranslate,
+  onCancelTranslation,
+  onClearTranslation,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [followPlayback, setFollowPlayback] = useState(prefs.autoScrollDefault);
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
+  const [translatePanelOpen, setTranslatePanelOpen] = useState(false);
+  const [langSearchQuery, setLangSearchQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -172,8 +199,22 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
     if (!q) return cues.map((cue, originalIndex) => ({ cue, originalIndex }));
     return cues
       .map((cue, originalIndex) => ({ cue, originalIndex }))
-      .filter(({ cue }) => cue.text.toLowerCase().includes(q));
-  }, [cues, searchQuery]);
+      .filter(({ cue, originalIndex }) => {
+        const translated = activeTranslation?.lines[String(originalIndex)] || '';
+        return cue.text.toLowerCase().includes(q) || translated.toLowerCase().includes(q);
+      });
+  }, [cues, searchQuery, activeTranslation]);
+
+  const matchingLanguages = useMemo(() => {
+    const q = langSearchQuery.trim().toLowerCase();
+    if (!q) return TOP_12_TRANSLATION_LANGUAGES;
+    return TRANSLATION_LANGUAGES.filter(
+      (lang) =>
+        lang.name.toLowerCase().includes(q) ||
+        lang.nativeName.toLowerCase().includes(q) ||
+        lang.code.toLowerCase().includes(q)
+    ).slice(0, 18);
+  }, [langSearchQuery]);
 
   // Smooth auto-scroll active cue into view while following playback
   useEffect(() => {
@@ -294,9 +335,35 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
             <span className="hidden sm:inline">CC</span>
           </button>
 
+          {cues.length > 0 && onTranslate && (
+            <button
+              type="button"
+              onClick={() => {
+                setTranslatePanelOpen((prev) => !prev);
+                setStylePanelOpen(false);
+              }}
+              aria-pressed={translatePanelOpen || Boolean(activeTranslationLang)}
+              title="Translate subtitles"
+              aria-label="Translate subtitles"
+              className={`min-h-[38px] lg:min-h-[32px] inline-flex items-center gap-1 rounded-lg px-2 text-[11px] font-semibold border transition whitespace-nowrap shrink-0 ${
+                translatePanelOpen || activeTranslation
+                  ? 'bg-[#00F0FF]/15 border-[#00F0FF]/60 text-[#00F0FF]'
+                  : 'bg-[#12192A] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {activeTranslation ? activeTranslation.targetLanguageCode.toUpperCase() : 'Trans'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setStylePanelOpen((prev) => !prev)}
+            onClick={() => {
+              setStylePanelOpen((prev) => !prev);
+              setTranslatePanelOpen(false);
+            }}
             aria-pressed={stylePanelOpen}
             title="Customize subtitles & transcript"
             aria-label="Customize subtitles and transcript"
@@ -319,6 +386,168 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Inline Bilingual Translation Picker */}
+      {translatePanelOpen && cues.length > 0 && onTranslate && (
+        <div className="border-b border-[#1E2A44] bg-[#0A101D] px-3 py-2.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[11px] font-semibold text-[#E6F1FF]">
+                Subtitle Translation
+              </span>
+              <p className="text-[10px] text-[#8A9BB8] truncate">
+                {activeTranslation
+                  ? `Detected: ${activeTranslation.detectedSourceLabel} → ${activeTranslation.targetLanguageLabel}`
+                  : 'Source language is auto-detected'}
+              </p>
+            </div>
+            {activeTranslationLang && onClearTranslation && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearTranslation();
+                  setLangSearchQuery('');
+                }}
+                className="text-[11px] font-medium text-[#8A9BB8] hover:text-[#00F0FF] whitespace-nowrap shrink-0"
+              >
+                Off
+              </button>
+            )}
+          </div>
+
+          {/* Display Mode Toggle */}
+          <div className="grid grid-cols-3 gap-1" role="group" aria-label="Subtitle display mode">
+            {(
+              [
+                { id: 'both', label: 'Both (Orig / Trans)' },
+                { id: 'translated', label: 'Translation' },
+                { id: 'original', label: 'Original' },
+              ] as Array<{ id: SubtitleDisplayMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onUpdatePrefs({ subtitleDisplayMode: opt.id })}
+                aria-pressed={prefs.subtitleDisplayMode === opt.id}
+                className={`min-h-[30px] rounded-md px-1.5 text-[10.5px] font-semibold border transition whitespace-nowrap ${
+                  prefs.subtitleDisplayMode === opt.id
+                    ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                    : 'bg-[#121A2C] border-[#263554] text-[#9BB0D1] hover:text-white'
+                }`}
+              >
+                {opt.id === 'both' ? 'Both' : opt.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Language Search */}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6D7E9D]" />
+            <input
+              type="text"
+              value={langSearchQuery}
+              onChange={(e) => setLangSearchQuery(e.target.value)}
+              placeholder="Search languages (e.g. Spanish, Korean, Thai)..."
+              aria-label="Search target translation language"
+              className="w-full min-h-[34px] rounded-lg bg-[#111726] border border-[#263554] pl-8 pr-7 text-xs text-[#E6F1FF] placeholder:text-[#617190] focus:outline-none focus:border-[#00F0FF]"
+            />
+            {langSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setLangSearchQuery('')}
+                aria-label="Clear language search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[#6D7E9D] hover:text-white"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Top 12 quick languages or search matches */}
+          <div className="flex flex-wrap gap-1.5 max-h-[120px] overflow-y-auto">
+            {matchingLanguages.map((lang) => {
+              const isSelected = activeTranslationLang === lang.code;
+              const isCached = cachedTranslationLangs.includes(lang.code);
+              return (
+                <button
+                  key={lang.code}
+                  type="button"
+                  disabled={translationStatus === 'translating'}
+                  onClick={() => onTranslate(lang.code)}
+                  className={`min-h-[28px] inline-flex items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]'
+                      : isCached
+                        ? 'bg-[#112232] border-[#00F0FF]/40 text-[#C8F4FF] hover:border-[#00F0FF]'
+                        : 'bg-[#121A2C] border-[#263554] text-[#C7D4EA] hover:border-[#00F0FF]/50 hover:text-white'
+                  } disabled:opacity-60`}
+                >
+                  <span>{lang.name}</span>
+                  {isCached && <Check className="w-2.5 h-2.5 text-[#00F0FF]" />}
+                </button>
+              );
+            })}
+            {matchingLanguages.length === 0 && (
+              <p className="text-[11px] text-[#8A9BB8] py-1">
+                No languages match “{langSearchQuery.trim()}”.
+              </p>
+            )}
+          </div>
+
+          {/* Translation progress bar */}
+          {translationStatus === 'translating' && (
+            <div className="rounded-lg bg-[#0B1221] border border-[#1E2A44] p-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 text-[#E6F1FF] font-medium">
+                  <Loader2 className="w-3 h-3 text-[#00F0FF] animate-spin" />
+                  Translating batch {Math.min(translationProgress.completed + 1, Math.max(1, translationProgress.total))}/
+                  {Math.max(1, translationProgress.total)}...
+                </span>
+                {onCancelTranslation && (
+                  <button
+                    type="button"
+                    onClick={onCancelTranslation}
+                    className="text-[10.5px] font-semibold text-[#C7D4EA] hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5 h-1 w-full rounded-full bg-[#182238] overflow-hidden">
+                <div
+                  className="h-full bg-[#00F0FF] transition-all duration-300"
+                  style={{
+                    width: `${Math.max(
+                      8,
+                      translationProgress.total > 0
+                        ? Math.round((translationProgress.completed / translationProgress.total) * 100)
+                        : 8
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {translationStatus === 'error' && translationError && (
+            <ActionableErrorBanner
+              compact
+              kind="media"
+              error={translationError}
+              actions={
+                activeTranslationLang
+                  ? [
+                      {
+                        label: 'Retry',
+                        onClick: () => onTranslate(activeTranslationLang, { force: true }),
+                      },
+                    ]
+                  : []
+              }
+            />
+          )}
+        </div>
+      )}
 
       {/* Inline Quick Customization Panel */}
       {stylePanelOpen && (
@@ -731,6 +960,15 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
 
         {filteredCues.map(({ cue, originalIndex }) => {
           const isActive = originalIndex === activeCueIndex;
+          const translatedLine = activeTranslation?.lines[String(originalIndex)] || '';
+          const showOrig =
+            prefs.subtitleDisplayMode === 'original' ||
+            prefs.subtitleDisplayMode === 'both' ||
+            !translatedLine;
+          const showTrans =
+            Boolean(translatedLine) &&
+            (prefs.subtitleDisplayMode === 'translated' || prefs.subtitleDisplayMode === 'both');
+
           return (
             <button
               key={cue.id}
@@ -755,8 +993,23 @@ export const TranscriptDrawer: React.FC<TranscriptDrawerProps> = ({
                   {formatCueTimestamp(cue.startSec, prefs.timestampFormat)}
                 </span>
               )}
-              <span className={`${TEXT_SIZE_CLASSES[prefs.transcriptTextSize]} break-words`}>
-                {renderHighlightedText(cue.text, searchQuery)}
+              <span className="min-w-0 flex-1 space-y-1">
+                {showOrig && (
+                  <span className={`block ${TEXT_SIZE_CLASSES[prefs.transcriptTextSize]} break-words`}>
+                    {renderHighlightedText(cue.text, searchQuery)}
+                  </span>
+                )}
+                {showTrans && (
+                  <span
+                    className={`block break-words ${
+                      showOrig
+                        ? 'text-[11.5px] leading-snug text-[#7DEEFF]/90'
+                        : TEXT_SIZE_CLASSES[prefs.transcriptTextSize]
+                    }`}
+                  >
+                    {renderHighlightedText(translatedLine, searchQuery)}
+                  </span>
+                )}
               </span>
             </button>
           );

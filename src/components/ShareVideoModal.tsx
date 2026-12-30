@@ -17,6 +17,7 @@ import {
   Send,
   Share2,
   Trash2,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ import { isSafeHttpUrl, sanitizeSafeMediaSrc } from '../utils/runtimeValidation'
 import { evaluateLinkCompatibilityLocal } from '../utils/fileCompatibility';
 import { sendLinkShareToUser } from '../utils/linkShareService';
 import { formatFriendlyFirestoreError } from '../utils/firebaseClient';
+import { requestSafeLinkOpen } from '../utils/safeLinkGuard';
 
 interface ShareAuthUserSummary {
   uid: string;
@@ -76,6 +78,8 @@ interface ShareVideoModalProps {
   onAcceptCloudShare: (item: LinkShareRequest, action: 'play' | 'queue') => Promise<void>;
   onDeclineCloudShare: (item: LinkShareRequest) => Promise<void>;
   onDeleteCloudShare: (item: LinkShareRequest) => Promise<void>;
+  onOpenWatchRoom?: () => void;
+  watchRoomCode?: string;
 }
 
 export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
@@ -109,6 +113,8 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
   onAcceptCloudShare,
   onDeclineCloudShare,
   onDeleteCloudShare,
+  onOpenWatchRoom,
+  watchRoomCode,
 }) => {
   const [tab, setTab] = useState<'share' | 'receive'>(initialTab);
   const [sendSourceMode, setSendSourceMode] = useState<'current' | 'custom'>('current');
@@ -543,6 +549,34 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
             )}
           </button>
         </div>
+
+        {onOpenWatchRoom && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-[#090D16] border border-[#23304C] px-3 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Users className="w-4 h-4 text-[#00F0FF] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#E6F1FF] truncate">
+                  {watchRoomCode
+                    ? `Active Watch Room · ${watchRoomCode}`
+                    : 'Watch together in real time'}
+                </p>
+                <p className="text-[11px] text-[#8A9BB8] truncate">
+                  Share one link so guests sync to your play, pause &amp; speed.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenWatchRoom();
+              }}
+              className="min-h-[34px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/60 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/25 transition whitespace-nowrap shrink-0"
+            >
+              {watchRoomCode ? 'Open Room' : 'Start Room'}
+            </button>
+          </div>
+        )}
 
         {tab === 'share' ? (
           <div className="space-y-4">
@@ -1137,15 +1171,21 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
                               Play
                             </button>
                             {safeHost && (
-                              <a
-                                href={safeHost}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  requestSafeLinkOpen({
+                                    url: safeHost,
+                                    source: 'share',
+                                    savedOriginUrl: item.sourceUrl,
+                                    label: item.title,
+                                  })
+                                }
                                 aria-label="Open on host website"
                                 className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#00F0FF]"
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
+                              </button>
                             )}
                             <button
                               type="button"

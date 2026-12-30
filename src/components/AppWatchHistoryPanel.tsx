@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -37,7 +37,11 @@ import {
 import { fetchLinkPreview } from '../utils/linkPreview';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
-import { PythonToolboxPanel } from './PythonToolboxPanel';
+import { VirtualList } from './VirtualList';
+
+const PythonToolboxPanel = lazy(() =>
+  import('./PythonToolboxPanel').then((m) => ({ default: m.PythonToolboxPanel }))
+);
 
 interface AppWatchHistoryPanelProps {
   entries: WatchHistoryEntry[];
@@ -755,8 +759,14 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
               ]}
             />
           ) : (
-            <ul className="max-h-[65dvh] overflow-y-auto divide-y divide-[#23304C] rounded-lg border border-[#23304C] bg-[#070910]">
-              {filteredEntries.map((entry) => {
+            <VirtualList
+              items={filteredEntries}
+              estimateRowHeight={92}
+              overscan={5}
+              ariaLabel="Watch history entries"
+              className="max-h-[65dvh] rounded-lg border border-[#23304C] bg-[#070910]"
+              getKey={(entry) => entry.id}
+              renderRow={(entry) => {
                 const isActive = activeHistoryId === entry.id;
                 const resumable = canResumeEntry(entry);
                 const platform = getHistoryEntryPlatform(entry);
@@ -860,13 +870,15 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                     </div>
                   </li>
                 );
-              })}
-            </ul>
+              }}
+            />
           )}
         </div>
       </section>
 
-      <PythonToolboxPanel entries={entries} />
+      <Suspense fallback={null}>
+        <PythonToolboxPanel entries={entries} />
+      </Suspense>
     </div>
   );
 };

@@ -6,16 +6,24 @@ import {
   FileVideo,
   HardDriveDownload,
   Loader2,
+  Lock,
   Play,
   Plus,
   SkipForward,
   Trash2,
+  Unlock,
   WifiOff,
   X,
 } from 'lucide-react';
 import { OfflineVideoRecord } from '../types';
 import { formatClockSec } from '../utils/appWatchHistory';
 import { getOfflineVideoBlob, triggerDeviceFileDownload, suggestDownloadFilename } from '../utils/offlineVault';
+import {
+  getVaultLockState,
+  lockVaultNow,
+  unlockVaultWithPassphrase,
+  VaultLockState,
+} from '../utils/vaultCrypto';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
 
@@ -139,18 +147,40 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   const [isOfflineNetwork, setIsOfflineNetwork] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
+  const [vaultState, setVaultState] = useState<VaultLockState>(getVaultLockState);
+  const [vaultPassphrase, setVaultPassphrase] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultError, setVaultError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onOffline = () => setIsOfflineNetwork(true);
     const onOnline = () => setIsOfflineNetwork(false);
+    const onVaultChange = () => setVaultState(getVaultLockState());
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener('velox:vault-lock-change', onVaultChange);
     return () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('velox:vault-lock-change', onVaultChange);
     };
   }, []);
+
+  const handleUnlockVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultPassphrase) return;
+    setVaultBusy(true);
+    setVaultError('');
+    try {
+      await unlockVaultWithPassphrase(vaultPassphrase);
+      setVaultPassphrase('');
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Unable to unlock offline vault.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
 
   const recordById = new Map(records.map((r) => [r.id, r]));
   const queuedRecords = offlineQueue
@@ -254,6 +284,56 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
         <p className="text-[11px] text-[#8A9BB8]">
           Direct .mp4/.webm streams, local files, and reference clips can be saved directly to your device and Offline Queue. Embedded YouTube/Vimeo streams stay online-only inside their iframe.
         </p>
+      )}
+
+      {vaultState === 'locked' && (
+        <form
+          onSubmit={(e) => void handleUnlockVault(e)}
+          className="rounded-lg bg-[#070910] border border-[#FFC857]/45 p-3 flex flex-col sm:flex-row sm:items-center gap-2.5"
+        >
+          <div className="flex items-center gap-2 text-xs text-[#FFC857] shrink-0">
+            <Lock className="w-4 h-4" />
+            <span className="font-semibold">Offline Vault Locked</span>
+          </div>
+          <input
+            type="password"
+            value={vaultPassphrase}
+            onChange={(e) => setVaultPassphrase(e.target.value)}
+            placeholder="Enter vault passphrase to decrypt titles & media"
+            aria-label="Offline vault passphrase"
+            className="flex-1 min-h-[38px] rounded-md bg-[#0D111C] border border-[#23304C] px-3 text-xs text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF]"
+          />
+          <button
+            type="submit"
+            disabled={vaultBusy || !vaultPassphrase}
+            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-md bg-[#FFC857] px-3.5 text-xs font-bold text-[#07080D] hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            {vaultBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlock className="w-3.5 h-3.5" />}
+            Unlock Vault
+          </button>
+          {vaultError && (
+            <p className="text-[11px] text-[#FF6B9A] sm:ml-2" role="alert">
+              {vaultError}
+            </p>
+          )}
+        </form>
+      )}
+
+      {vaultState === 'unlocked' && (
+        <div className="rounded-lg bg-[#070910] border border-[#00F0FF]/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 text-[#00F0FF]">
+            <Unlock className="w-3.5 h-3.5" />
+            Encrypted offline vault unlocked
+          </span>
+          <button
+            type="button"
+            onClick={() => lockVaultNow()}
+            className="min-h-[32px] inline-flex items-center gap-1.5 rounded-md bg-[#151B2B] border border-[#293858] px-2.5 text-[11px] font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 whitespace-nowrap"
+          >
+            <Lock className="w-3 h-3 text-[#00F0FF]" />
+            Lock Now
+          </button>
+        </div>
       )}
 
       {isDownloading && (

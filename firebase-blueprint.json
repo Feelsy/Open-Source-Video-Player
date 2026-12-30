@@ -116,6 +116,14 @@
           "type": "array",
           "description": "Bounded list of presets, queue items, or watch history entries."
         },
+        "deletedItems": {
+          "type": "array",
+          "description": "Bounded list of deletion tombstones ({ key, deletedAt }) for queue and history docs."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client-side millisecond timestamp for conflict resolution across devices."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -123,6 +131,31 @@
         }
       },
       "required": ["ownerId", "kind", "version", "updatedAt"]
+    },
+    "UserSecurityDocument": {
+      "title": "UserSecurityDocument",
+      "description": "Private per-user security record storing encrypted TOTP secret, recovery code hashes, WebAuthn passkey public keys, or session invalidation timestamp.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["mfa", "passkeys", "session"]
+        },
+        "enabled": { "type": "boolean" },
+        "encryptedSecret": { "type": "string", "maxLength": 600 },
+        "hashedRecoveryCodes": { "type": "array" },
+        "enrolledAt": { "type": "number" },
+        "items": { "type": "array" },
+        "invalidatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "updatedAt"]
     },
     "RoleInvite": {
       "title": "RoleInvite",
@@ -409,6 +442,10 @@
     "/users/{userId}/sync/{docId}": {
       "schema": { "$ref": "#/entities/UserSyncDocument" },
       "description": "Private per-user cloud sync documents for preferences, speed presets, watch queue, and watch history."
+    },
+    "/users/{userId}/security/{docId}": {
+      "schema": { "$ref": "#/entities/UserSecurityDocument" },
+      "description": "Private per-user security documents for staff TOTP 2FA, WebAuthn passkeys, and session sign-out invalidation."
     },
     "/roleInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/RoleInvite" },

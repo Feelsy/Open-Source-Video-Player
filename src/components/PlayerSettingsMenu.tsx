@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   EyeOff,
+  FileText,
   FlipHorizontal2,
   FlipVertical2,
   Gauge,
@@ -93,6 +94,9 @@ interface PlayerSettingsMenuProps {
   onToggleCustomShader: (enabled: boolean) => void;
   isEmbedSource: boolean;
   isFullscreen?: boolean;
+  transcriptOpen?: boolean;
+  transcriptLineCount?: number;
+  onToggleTranscript?: () => void;
 }
 
 const AUTO_HIDE_OPTIONS: Array<{ value: 0 | 2 | 3 | 5; label: string; desc: string }> = [
@@ -161,6 +165,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   onToggleCustomShader,
   isEmbedSource,
   isFullscreen = false,
+  transcriptOpen = false,
+  transcriptLineCount = 0,
+  onToggleTranscript,
 }) => {
   const [page, setPage] = useState<MenuPage>('root');
   const [shaderDraft, setShaderDraft] = useState<string>(customShaderSource);
@@ -464,6 +471,24 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                   onClick={() => setPage('transform')}
                   highlight={transformModified}
                 />
+                {onToggleTranscript && (
+                  <NavRow
+                    icon={<FileText className="w-3.5 h-3.5" />}
+                    label="Transcript & Subtitles"
+                    value={
+                      transcriptOpen
+                        ? 'Open'
+                        : transcriptLineCount > 0
+                          ? `${transcriptLineCount} lines`
+                          : 'T'
+                    }
+                    onClick={() => {
+                      onOpenChange(false);
+                      onToggleTranscript();
+                    }}
+                    highlight={transcriptOpen || transcriptLineCount > 0}
+                  />
+                )}
                 <NavRow
                   icon={<Timer className="w-3.5 h-3.5" />}
                   label="Controls Auto-Hide"
@@ -1297,6 +1322,18 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
             {page === 'buffering' && (
               <div className="space-y-1 p-1">
+                <ToggleRow
+                  label="Automatic Buffer Control"
+                  detail="Tunes buffer depth dynamically; preset below sets upper limit"
+                  checked={appSettings.autoBufferControlEnabled}
+                  onToggle={() =>
+                    onUpdateAppSettings((prev) => ({
+                      ...prev,
+                      autoBufferControlEnabled: !prev.autoBufferControlEnabled,
+                    }))
+                  }
+                />
+                <div className="my-1 border-t border-[#23304C]" />
                 {BUFFERING_PRESETS.map((preset) => {
                   const selected = appSettings.bufferingPreset === preset.id;
                   return (
@@ -1316,9 +1353,14 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">{preset.label}</span>
+                        <span className="text-xs font-semibold">
+                          {preset.label}
+                          {appSettings.autoBufferControlEnabled && selected ? ' · Limit' : ''}
+                        </span>
                         <span className="text-[10px] font-mono-tabular text-[#8A9BB8]">
-                          {preset.maxBufferLength}s
+                          {appSettings.autoBufferControlEnabled
+                            ? `up to ${preset.maxBufferLength}s`
+                            : `${preset.maxBufferLength}s`}
                         </span>
                       </div>
                       <p className="text-[10px] text-[#8A9BB8] mt-0.5 leading-snug">

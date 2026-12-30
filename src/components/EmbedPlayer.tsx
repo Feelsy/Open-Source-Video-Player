@@ -63,9 +63,10 @@ interface EmbedPlayerProps {
   onSponsorSkip?: (segment: SponsorSegment) => void;
   initialSeekSec?: number;
   onInitialSeekApplied?: () => void;
+  fastForwardEnabled?: boolean;
 }
 
-interface YTPlayerInstance {
+export interface YTPlayerInstance {
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
@@ -114,7 +115,7 @@ declare global {
 
 let ytApiPromise: Promise<void> | null = null;
 
-function loadYouTubeApi(): Promise<void> {
+export function loadYouTubeApi(): Promise<void> {
   if (window.YT && window.YT.Player) return Promise.resolve();
   if (ytApiPromise) return ytApiPromise;
 
@@ -182,6 +183,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   onSponsorSkip,
   initialSeekSec,
   onInitialSeekApplied,
+  fastForwardEnabled = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
@@ -193,6 +195,8 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
   });
   const speedRef = useRef(speed);
   speedRef.current = speed;
+  const fastForwardEnabledRef = useRef(Boolean(fastForwardEnabled));
+  fastForwardEnabledRef.current = Boolean(fastForwardEnabled);
   const qualityRef = useRef(quality);
   qualityRef.current = quality;
   const onEndedRef = useRef(onEnded);
@@ -526,14 +530,25 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
             sponsorMutedRef.current = false;
           }
 
-          // Speed bridge above YouTube's 2x native ceiling
-          if (state === 1 && speedRef.current > 2 && dur > 0 && dt > 0 && dt < 0.8) {
+          // Opt-in Fast-Forward (Skip-Ahead) preview above YouTube's 2x native ceiling
+          if (
+            fastForwardEnabledRef.current &&
+            state === 1 &&
+            speedRef.current > 2 &&
+            dur > 0 &&
+            dt > 0 &&
+            dt < 0.8
+          ) {
             const extra = speedRef.current - 2;
             const rawTarget = cur + extra * dt;
             if (loop?.enabled && loop.end > loop.start && rawTarget >= loop.end) {
               player.seekTo(loop.start, true);
+            } else if (rawTarget >= dur - 0.15) {
+              player.seekTo(dur, true);
+              player.pauseVideo();
+              onEndedRef.current?.();
             } else {
-              const target = Math.min(dur - 0.25, rawTarget);
+              const target = Math.min(dur - 0.15, rawTarget);
               if (target > cur + 0.15) {
                 player.seekTo(target, true);
               }
@@ -807,6 +822,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
       const dt = (now - lastTick) / 1000;
       lastTick = now;
       if (
+        fastForwardEnabledRef.current &&
         vimeoTimeRef.current.playing &&
         speedRef.current > 2 &&
         vimeoTimeRef.current.duration > 0 &&
@@ -817,14 +833,23 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
         const rawNext = vimeoTimeRef.current.currentTime + extra * dt;
         const loop = loopRangeRef.current;
         const isLoopWrap = Boolean(loop?.enabled && loop.end > loop.start && rawNext >= loop.end);
-        const next = isLoopWrap
-          ? loop!.start
-          : Math.min(vimeoTimeRef.current.duration - 0.25, rawNext);
-        if (isLoopWrap || next > vimeoTimeRef.current.currentTime + 0.05) {
+        if (!isLoopWrap && rawNext >= vimeoTimeRef.current.duration - 0.15) {
+          vimeoTimeRef.current.playing = false;
           vimeoIframeRef.current?.contentWindow?.postMessage(
-            JSON.stringify({ method: 'setCurrentTime', value: next }),
+            JSON.stringify({ method: 'pause' }),
             'https://player.vimeo.com'
           );
+          onEndedRef.current?.();
+        } else {
+          const next = isLoopWrap
+            ? loop!.start
+            : Math.min(vimeoTimeRef.current.duration - 0.15, rawNext);
+          if (isLoopWrap || next > vimeoTimeRef.current.currentTime + 0.05) {
+            vimeoIframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ method: 'setCurrentTime', value: next }),
+              'https://player.vimeo.com'
+            );
+          }
         }
       }
     }, 250);

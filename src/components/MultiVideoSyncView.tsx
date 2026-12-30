@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Columns2,
   FolderOpen,
@@ -11,12 +11,14 @@ import {
   RefreshCw,
   Rows2,
   Trash2,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { isSafeHttpUrl } from '../utils/runtimeValidation';
 import { extractYouTubeId } from '../utils/videoLinkParser';
 import { formatClockSec } from '../utils/appWatchHistory';
+import { loadYouTubeApi, YTPlayerInstance } from './EmbedPlayer';
 
 type SplitLayoutMode = '2-side' | '2-stack' | '3-focus' | '4-grid';
 
@@ -51,7 +53,142 @@ function createInitialSlots(): SyncSlot[] {
   ];
 }
 
-export const MultiVideoSyncView: React.FC = () => {
+function clampYoutubeSpeed(rate: number): number {
+  return Math.min(2, Math.max(0.25, rate));
+}
+
+interface YouTubeSyncSlotProps {
+  slotId: string;
+  videoId: string;
+  label: string;
+  muted: boolean;
+  speed: number;
+  onRegister: (slotId: string, player: YTPlayerInstance | null, ready: boolean) => void;
+  onDuration: (duration: number) => void;
+  onError: (msg: string) => void;
+}
+
+const YouTubeSyncSlot: React.FC<YouTubeSyncSlotProps> = ({
+  slotId,
+  videoId,
+  label,
+  muted,
+  speed,
+  onRegister,
+  onDuration,
+  onError,
+}) => {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const mutedRef = useRef(muted);
+  const speedRef = useRef(speed);
+  const onRegisterRef = useRef(onRegister);
+  const onDurationRef = useRef(onDuration);
+  const onErrorRef = useRef(onError);
+
+  mutedRef.current = muted;
+  speedRef.current = speed;
+  onRegisterRef.current = onRegister;
+  onDurationRef.current = onDuration;
+  onErrorRef.current = onError;
+
+  useEffect(() => {
+    let cancelled = false;
+    let player: YTPlayerInstance | null = null;
+    const container = outerRef.current;
+    if (!container) return;
+
+    const mountTarget = document.createElement('div');
+    mountTarget.className = 'w-full h-full';
+    container.innerHTML = '';
+    container.appendChild(mountTarget);
+
+    loadYouTubeApi()
+      .then(() => {
+        if (cancelled || !window.YT?.Player) return;
+        player = new window.YT.Player(mountTarget, {
+          videoId,
+          host: 'https://www.youtube-nocookie.com',
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            rel: 0,
+            modestbranding: 1,
+            enablejsapi: 1,
+            playsinline: 1,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: (e) => {
+              if (cancelled) return;
+              const target = e.target;
+              try {
+                if (mutedRef.current) target.mute?.();
+                else target.unMute?.();
+                target.setPlaybackRate(clampYoutubeSpeed(speedRef.current));
+                const dur = target.getDuration();
+                if (Number.isFinite(dur) && dur > 0) {
+                  onDurationRef.current(dur);
+                }
+              } catch {
+                // Ignore early API race
+              }
+              onRegisterRef.current(slotId, target, true);
+            },
+            onStateChange: (e) => {
+              if (cancelled) return;
+              if (e.data === 1) {
+                try {
+                  const dur = e.target.getDuration();
+                  if (Number.isFinite(dur) && dur > 0) {
+                    onDurationRef.current(dur);
+                  }
+                } catch {
+                  // Ignore
+                }
+              }
+            },
+            onError: () => {
+              if (cancelled) return;
+              onErrorRef.current(`Could not load YouTube slot "${label}" for synchronized playback.`);
+            },
+          },
+        });
+        onRegisterRef.current(slotId, player, false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          onErrorRef.current('Could not initialize the YouTube player API for Multi-Sync.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      onRegisterRef.current(slotId, null, false);
+      try {
+        player?.destroy();
+      } catch {
+        // Ignore destroy errors
+      }
+      if (container) {
+        container.innerHTML = '';
+      }
+    };
+  }, [slotId, videoId, label]);
+
+  return (
+    <div
+      ref={outerRef}
+      aria-label={label}
+      className="w-full h-full bg-black [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0"
+    />
+  );
+};
+
+interface MultiVideoSyncViewProps {
+  onOpenWatchRoom?: () => void;
+}
+
+export const MultiVideoSyncView: React.FC<MultiVideoSyncViewProps> = ({ onOpenWatchRoom }) => {
   const [layout, setLayout] = useState<SplitLayoutMode>('2-side');
   const [slots, setSlots] = useState<SyncSlot[]>(createInitialSlots);
   const [urlDrafts, setUrlDrafts] = useState<Record<string, string>>({});
@@ -64,8 +201,12 @@ export const MultiVideoSyncView: React.FC = () => {
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const ytPlayersRef = useRef<Record<string, YTPlayerInstance | null>>({});
+  const ytReadyRef = useRef<Record<string, boolean>>({});
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const blobUrlsRef = useRef<Record<string, string>>({});
+  const masterSpeedRef = useRef(masterSpeed);
+  masterSpeedRef.current = masterSpeed;
 
   useEffect(() => {
     const urls = blobUrlsRef.current;
@@ -80,8 +221,39 @@ export const MultiVideoSyncView: React.FC = () => {
     };
   }, []);
 
+  const handleRegisterYouTubePlayer = useCallback(
+    (slotId: string, player: YTPlayerInstance | null, ready: boolean) => {
+      if (!player) {
+        delete ytPlayersRef.current[slotId];
+        delete ytReadyRef.current[slotId];
+        return;
+      }
+      ytPlayersRef.current[slotId] = player;
+      ytReadyRef.current[slotId] = ready;
+    },
+    []
+  );
+
+  const handleSlotDuration = useCallback((dur: number) => {
+    if (Number.isFinite(dur) && dur > 0) {
+      setMasterDuration((prev) => Math.max(prev, dur));
+    }
+  }, []);
+
   const visibleCount = LAYOUT_OPTIONS.find((l) => l.id === layout)?.count ?? 2;
   const visibleSlots = slots.slice(0, visibleCount);
+  const hasYouTubeSlot = visibleSlots.some((s) => s.kind === 'youtube' && Boolean(s.youtubeId));
+  const hasAnyPlayable = visibleSlots.some(
+    (s) =>
+      ((s.kind === 'file' || s.kind === 'url') && Boolean(s.src)) ||
+      (s.kind === 'youtube' && Boolean(s.youtubeId))
+  );
+
+  useEffect(() => {
+    if (!hasAnyPlayable && isPlaying) {
+      setIsPlaying(false);
+    }
+  }, [hasAnyPlayable, isPlaying]);
 
   const loadFileIntoSlot = (slotId: string, file: File | null) => {
     if (!file) return;
@@ -178,13 +350,25 @@ export const MultiVideoSyncView: React.FC = () => {
     );
   };
 
-  // Apply master playback rate and mute state
+  // Apply master playback rate and mute state across native and YouTube slots
   useEffect(() => {
+    const ytSpeed = clampYoutubeSpeed(masterSpeed);
     for (const slot of visibleSlots) {
       const vid = videoRefs.current[slot.id];
-      if (!vid) continue;
-      vid.playbackRate = masterSpeed;
-      vid.muted = slot.muted;
+      if (vid) {
+        vid.playbackRate = masterSpeed;
+        vid.muted = slot.muted;
+      }
+      const yt = ytPlayersRef.current[slot.id];
+      if (yt && ytReadyRef.current[slot.id]) {
+        try {
+          yt.setPlaybackRate(ytSpeed);
+          if (slot.muted) yt.mute?.();
+          else yt.unMute?.();
+        } catch {
+          // Ignore transient player state error
+        }
+      }
     }
   }, [masterSpeed, visibleSlots]);
 
@@ -192,31 +376,86 @@ export const MultiVideoSyncView: React.FC = () => {
   useEffect(() => {
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
-      const primary = visibleSlots.find(
+      const primaryNative = visibleSlots.find(
         (s) => (s.kind === 'file' || s.kind === 'url') && videoRefs.current[s.id]
       );
+      const primaryYouTube = !primaryNative
+        ? visibleSlots.find(
+            (s) =>
+              s.kind === 'youtube' &&
+              ytPlayersRef.current[s.id] &&
+              ytReadyRef.current[s.id]
+          )
+        : undefined;
+
+      const primary = primaryNative || primaryYouTube;
       if (!primary) return;
-      const pVid = videoRefs.current[primary.id];
-      if (!pVid) return;
-      const baseTime = Math.max(0, pVid.currentTime - primary.offsetSec);
-      setMasterTime(baseTime);
-      if (Number.isFinite(pVid.duration) && pVid.duration > 0) {
-        setMasterDuration(Math.max(1, pVid.duration));
+
+      let baseTime = 0;
+      if (primaryNative) {
+        const pVid = videoRefs.current[primaryNative.id];
+        if (!pVid) return;
+        baseTime = Math.max(0, pVid.currentTime - primaryNative.offsetSec);
+        if (Number.isFinite(pVid.duration) && pVid.duration > 0) {
+          setMasterDuration(Math.max(1, pVid.duration));
+        }
+      } else if (primaryYouTube) {
+        const pYt = ytPlayersRef.current[primaryYouTube.id];
+        if (!pYt) return;
+        try {
+          const cur = pYt.getCurrentTime();
+          const dur = pYt.getDuration();
+          if (Number.isFinite(cur)) {
+            baseTime = Math.max(0, cur - primaryYouTube.offsetSec);
+          }
+          if (Number.isFinite(dur) && dur > 0) {
+            setMasterDuration((prev) => Math.max(1, Math.max(prev, dur)));
+          }
+        } catch {
+          return;
+        }
       }
+
+      setMasterTime(baseTime);
       if (!syncLock) return;
+
+      const currentSpeed = masterSpeedRef.current;
       for (const slot of visibleSlots) {
         if (slot.id === primary.id) continue;
-        const vid = videoRefs.current[slot.id];
-        if (!vid || vid.readyState < 1) continue;
-        const target = Math.max(
-          0,
-          Math.min(
-            Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 99999,
-            baseTime + slot.offsetSec
-          )
-        );
-        if (Math.abs(vid.currentTime - target) > 0.25) {
-          vid.currentTime = target;
+
+        if (slot.kind === 'file' || slot.kind === 'url') {
+          const vid = videoRefs.current[slot.id];
+          if (!vid || vid.readyState < 1) continue;
+          const target = Math.max(
+            0,
+            Math.min(
+              Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 99999,
+              baseTime + slot.offsetSec
+            )
+          );
+          if (Math.abs(vid.currentTime - target) > 0.25) {
+            vid.currentTime = target;
+          }
+        } else if (slot.kind === 'youtube') {
+          // Skip drift correction while master speed exceeds YouTube's 2x ceiling
+          if (currentSpeed > 2) continue;
+          const yt = ytPlayersRef.current[slot.id];
+          if (!yt || !ytReadyRef.current[slot.id]) continue;
+          try {
+            // Avoid interrupting buffering (state 3)
+            if (yt.getPlayerState() === 3) continue;
+            const dur = yt.getDuration();
+            const cur = yt.getCurrentTime();
+            const target = Math.max(
+              0,
+              Math.min(Number.isFinite(dur) && dur > 0 ? dur : 99999, baseTime + slot.offsetSec)
+            );
+            if (Number.isFinite(cur) && Math.abs(cur - target) > 0.5) {
+              yt.seekTo(target, true);
+            }
+          } catch {
+            // Ignore transient player API error
+          }
         }
       }
     }, 600);
@@ -226,22 +465,44 @@ export const MultiVideoSyncView: React.FC = () => {
   const handleMasterPlayPause = () => {
     const next = !isPlaying;
     setIsPlaying(next);
+    const ytSpeed = clampYoutubeSpeed(masterSpeed);
+
     for (const slot of visibleSlots) {
       const vid = videoRefs.current[slot.id];
-      if (!vid) continue;
-      if (next) {
-        const target = Math.max(0, masterTime + slot.offsetSec);
-        if (Math.abs(vid.currentTime - target) > 0.35) {
-          try {
-            vid.currentTime = target;
-          } catch {
-            // Ignore unready seeks
+      if (vid) {
+        if (next) {
+          const target = Math.max(0, masterTime + slot.offsetSec);
+          if (Math.abs(vid.currentTime - target) > 0.35) {
+            try {
+              vid.currentTime = target;
+            } catch {
+              // Ignore unready seeks
+            }
           }
+          vid.playbackRate = masterSpeed;
+          vid.play().catch(() => {});
+        } else {
+          vid.pause();
         }
-        vid.playbackRate = masterSpeed;
-        vid.play().catch(() => {});
-      } else {
-        vid.pause();
+      }
+
+      const yt = ytPlayersRef.current[slot.id];
+      if (yt && ytReadyRef.current[slot.id]) {
+        try {
+          if (next) {
+            const target = Math.max(0, masterTime + slot.offsetSec);
+            const cur = yt.getCurrentTime();
+            if (!Number.isFinite(cur) || Math.abs(cur - target) > 0.5) {
+              yt.seekTo(target, true);
+            }
+            yt.setPlaybackRate(ytSpeed);
+            yt.playVideo();
+          } else {
+            yt.pauseVideo();
+          }
+        } catch {
+          // Ignore transient player API error
+        }
       }
     }
   };
@@ -250,18 +511,42 @@ export const MultiVideoSyncView: React.FC = () => {
     setMasterTime(sec);
     for (const slot of visibleSlots) {
       const vid = videoRefs.current[slot.id];
-      if (!vid) continue;
-      const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : sec + 10;
-      vid.currentTime = Math.max(0, Math.min(maxDur, sec + slot.offsetSec));
+      if (vid) {
+        const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : sec + 10;
+        vid.currentTime = Math.max(0, Math.min(maxDur, sec + slot.offsetSec));
+      }
+
+      const yt = ytPlayersRef.current[slot.id];
+      if (yt && ytReadyRef.current[slot.id]) {
+        try {
+          const dur = yt.getDuration();
+          const maxDur = Number.isFinite(dur) && dur > 0 ? dur : sec + 10;
+          yt.seekTo(Math.max(0, Math.min(maxDur, sec + slot.offsetSec)), true);
+        } catch {
+          // Ignore transient player API error
+        }
+      }
     }
   };
 
   const handleResyncNow = () => {
     for (const slot of visibleSlots) {
       const vid = videoRefs.current[slot.id];
-      if (!vid) continue;
-      const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : masterTime + 10;
-      vid.currentTime = Math.max(0, Math.min(maxDur, masterTime + slot.offsetSec));
+      if (vid) {
+        const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : masterTime + 10;
+        vid.currentTime = Math.max(0, Math.min(maxDur, masterTime + slot.offsetSec));
+      }
+
+      const yt = ytPlayersRef.current[slot.id];
+      if (yt && ytReadyRef.current[slot.id]) {
+        try {
+          const dur = yt.getDuration();
+          const maxDur = Number.isFinite(dur) && dur > 0 ? dur : masterTime + 10;
+          yt.seekTo(Math.max(0, Math.min(maxDur, masterTime + slot.offsetSec)), true);
+        } catch {
+          // Ignore transient player API error
+        }
+      }
     }
   };
 
@@ -282,8 +567,6 @@ export const MultiVideoSyncView: React.FC = () => {
         : layout === '3-focus'
           ? 'grid-cols-1 md:grid-cols-2'
           : 'grid-cols-1 sm:grid-cols-2';
-
-  const hasDirectPlayable = visibleSlots.some((s) => s.kind === 'file' || s.kind === 'url');
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -317,12 +600,36 @@ export const MultiVideoSyncView: React.FC = () => {
         </div>
       </div>
 
+      {onOpenWatchRoom && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#0D111C] border border-[#23304C] px-4 py-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Users className="w-4 h-4 text-[#00F0FF] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#E6F1FF]">
+                Watch with friends across devices
+              </p>
+              <p className="text-[11px] text-[#8A9BB8] truncate">
+                Start a Shared Watch Room so a host controls play, pause, and speed while guests suggest the next video.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenWatchRoom}
+            className="min-h-[36px] px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/60 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/25 transition whitespace-nowrap shrink-0"
+          >
+            <Users className="w-3.5 h-3.5" />
+            Open Watch Room
+          </button>
+        </div>
+      )}
+
       {/* Master Sync Transport Bar */}
       <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={!hasDirectPlayable}
+            disabled={!hasAnyPlayable}
             onClick={handleMasterPlayPause}
             className="min-h-[40px] px-4 inline-flex items-center gap-2 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] disabled:opacity-40 transition whitespace-nowrap shrink-0"
           >
@@ -332,7 +639,7 @@ export const MultiVideoSyncView: React.FC = () => {
 
           <button
             type="button"
-            disabled={!hasDirectPlayable}
+            disabled={!hasAnyPlayable}
             onClick={handleResyncNow}
             className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 disabled:opacity-40 transition whitespace-nowrap shrink-0"
           >
@@ -378,6 +685,11 @@ export const MultiVideoSyncView: React.FC = () => {
                 {spd}x
               </button>
             ))}
+            {hasYouTubeSlot && masterSpeed > 2 && (
+              <span className="text-[11px] font-medium text-[#FFC857] whitespace-nowrap">
+                YouTube: 2x max
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -403,7 +715,7 @@ export const MultiVideoSyncView: React.FC = () => {
             step={0.1}
             value={Math.min(masterTime, masterDuration)}
             onChange={(e) => handleMasterSeek(parseFloat(e.target.value))}
-            disabled={!hasDirectPlayable}
+            disabled={!hasAnyPlayable}
             aria-label="Master synchronized timeline"
             className="flex-1 accent-[#00F0FF]"
           />
@@ -449,12 +761,15 @@ export const MultiVideoSyncView: React.FC = () => {
                   }}
                 />
               ) : slot.kind === 'youtube' && slot.youtubeId ? (
-                <iframe
-                  title={slot.label}
-                  src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(slot.youtubeId)}?rel=0&modestbranding=1`}
-                  allow="autoplay; fullscreen; picture-in-picture"
-                  allowFullScreen
-                  className="w-full h-full border-0"
+                <YouTubeSyncSlot
+                  slotId={slot.id}
+                  videoId={slot.youtubeId}
+                  label={slot.label}
+                  muted={slot.muted}
+                  speed={masterSpeed}
+                  onRegister={handleRegisterYouTubePlayer}
+                  onDuration={handleSlotDuration}
+                  onError={setSyncError}
                 />
               ) : (
                 <div className="p-4 text-center space-y-2">
@@ -487,7 +802,16 @@ export const MultiVideoSyncView: React.FC = () => {
             {/* Slot Controls */}
             <div className="p-2.5 space-y-2 border-t border-[#23304C]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#E6F1FF] truncate">{slot.label}</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-semibold text-[#E6F1FF] truncate">
+                    {slot.label}
+                  </span>
+                  {slot.kind === 'youtube' && masterSpeed > 2 && (
+                    <span className="text-[10px] font-medium text-[#FFC857] shrink-0">
+                      2x max
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"

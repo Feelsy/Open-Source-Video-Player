@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Columns2, Gauge, Globe, History, Layers, MoreHorizontal, Settings, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, Columns2, Gauge, Globe, History, Layers, MoreHorizontal, Settings, Shield, ShieldCheck, X } from 'lucide-react';
 import {
   AppTab,
   CloudSyncStatus,
@@ -17,7 +17,12 @@ import {
   APP_WATCH_HISTORY_RECORDING_KEY,
   APP_WATCH_HISTORY_STORAGE_KEY,
 } from './utils/appWatchHistory';
-import { DEFAULT_VELOX_SETTINGS, loadVeloxSettings, saveVeloxSettings } from './utils/appSettings';
+import {
+  DEFAULT_VELOX_SETTINGS,
+  loadVeloxSettings,
+  normalizeVeloxSettings,
+  saveVeloxSettings,
+} from './utils/appSettings';
 import {
   applyUiCustomizationToDocument,
   applyUserAccentColor,
@@ -29,15 +34,29 @@ import {
 } from './utils/userCustomization';
 import type { CustomizationBackupPayload } from './components/CustomizationStudioSection';
 import {
+  createEmptySyncMeta,
   fetchUserSyncSnapshot,
+  hasAccountEverSignedInOnBrowser,
+  historyKeyOf,
+  loadLocalSyncMeta,
+  markAccountUsedOnBrowser,
+  MAX_SYNC_HISTORY,
+  MAX_SYNC_PRESETS,
+  MAX_SYNC_QUEUE,
   mergeHistoryLists,
   mergeQueueLists,
+  mergeTombstones,
+  queueKeyOf,
+  sanitizeTombstones,
+  saveLocalSyncMeta,
   saveUserCustomizationProfile,
   saveUserHistoryDoc,
   saveUserPreferencesDoc,
   saveUserPresetsDoc,
   saveUserQueueDoc,
+  wipeUserLocalStorageOnSignOut,
 } from './utils/userCloudSync';
+import type { LocalSyncMeta } from './utils/userCloudSync';
 import {
   OFFLINE_QUEUE_STORAGE_KEY,
   clearAllOfflineVideos,
@@ -60,11 +79,13 @@ import {
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { OfflineBanner } from './components/OfflineBanner';
-import { SpeedLab } from './components/SpeedLab';
 import { ActionableErrorBanner, TabErrorBoundary } from './components/StateViews';
 import { TabContentSkeleton } from './components/CyberSkeletons';
 import { AccountAvatar, AccountCloudCard } from './components/AccountCloudCard';
 import { AdminAccessGate } from './components/admin/AdminAccessGate';
+import { SafeLinkGuardModal } from './components/SafeLinkGuardModal';
+import { lockVaultNow } from './utils/vaultCrypto';
+import { subscribeSessionInvalidation } from './utils/staffSecurityClient';
 
 // Lazy-load secondary workspace views to keep initial boot lean and fast
 const AppWatchHistoryPanel = lazy(() =>
@@ -87,6 +108,14 @@ const SetupGuideView = lazy(() =>
 );
 const AdminPanelView = lazy(() =>
   import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
+);
+const AccountSecurityCenterView = lazy(() =>
+  import('./components/AccountSecurityCenterView').then((m) => ({
+    default: m.AccountSecurityCenterView,
+  }))
+);
+const SpeedLab = lazy(() =>
+  import('./components/SpeedLab').then((m) => ({ default: m.SpeedLab }))
 );
 import { useVeloxAdminAuth } from './hooks/useVeloxAdminAuth';
 import { isStaffRole } from './utils/adminService';
@@ -369,8 +398,24 @@ export default function App() {
   } | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('signed-out');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [signOutNotice, setSignOutNotice] = useState<string>('');
   const cloudHydratedUidRef = useRef<string | null>(null);
   const suppressSyncRef = useRef<boolean>(false);
+  const syncMetaRef = useRef<LocalSyncMeta>(loadLocalSyncMeta());
+  const dirtyDocsRef = useRef<Set<'preferences' | 'presets' | 'queue' | 'history'>>(new Set());
+  const syncTimersRef = useRef<{
+    preferences: number | null;
+    presets: number | null;
+    queue: number | null;
+    history: number | null;
+  }>({
+    preferences: null,
+    presets: null,
+    queue: null,
+    history: null,
+  });
+  const profileSyncTimerRef = useRef<number | null>(null);
+  const prevQueueMapRef = useRef<Map<string, QueueItem>>(new Map());
   const latestLocalStateRef = useRef({
     appSettings,
     themeId,
@@ -442,64 +487,293 @@ export default function App() {
     }));
   }, [adminProfile]);
 
-  const hydrateAndMergeCloudData = useCallback(async (uid: string) => {
-    setSyncStatus('loading');
-    try {
-      const snap = await fetchUserSyncSnapshot(uid);
-      const local = latestLocalStateRef.current;
-      suppressSyncRef.current = true;
-
-      if (snap.preferences) {
-        setAppSettings((prev) => ({
-          ...DEFAULT_VELOX_SETTINGS,
-          ...prev,
-          ...snap.preferences?.settings,
-        }));
-        setThemeId(snap.preferences.themeId);
-        setEyeComfortDim(snap.preferences.eyeComfortDim);
-      } else {
-        await saveUserPreferencesDoc(uid, local.appSettings, local.themeId, local.eyeComfortDim);
-      }
-
-      if (snap.presets && snap.presets.items.length > 0) {
-        setPresets(snap.presets.items);
-      } else {
-        await saveUserPresetsDoc(uid, local.presets);
-      }
-
-      if (snap.history) {
-        const mergedHistory = mergeHistoryLists(local.appHistory, snap.history.items);
-        setAppHistory(mergedHistory);
-        if (mergedHistory.length !== snap.history.items.length) {
-          await saveUserHistoryDoc(uid, mergedHistory);
-        }
-      } else if (local.appHistory.length > 0) {
-        await saveUserHistoryDoc(uid, local.appHistory);
-      }
-
-      const localQueue = local.syncedQueueSnapshot || [];
-      if (snap.queue) {
-        const mergedQueue = mergeQueueLists(localQueue, snap.queue.items);
-        setSyncedQueueSnapshot(mergedQueue);
-        setCloudQueuePayload({ items: mergedQueue, nonce: Date.now() });
-        if (mergedQueue.length !== snap.queue.items.length) {
-          await saveUserQueueDoc(uid, mergedQueue);
-        }
-      } else if (localQueue.length > 0) {
-        await saveUserQueueDoc(uid, localQueue);
-      }
-
-      cloudHydratedUidRef.current = uid;
-      setSyncStatus('synced');
-      setLastSyncedAt(Date.now());
-      window.setTimeout(() => {
-        suppressSyncRef.current = false;
-      }, 300);
-    } catch {
-      suppressSyncRef.current = false;
-      setSyncStatus('error');
+  const clearSyncTimer = useCallback((docId: 'preferences' | 'presets' | 'queue' | 'history') => {
+    const existing = syncTimersRef.current[docId];
+    if (existing !== null) {
+      window.clearTimeout(existing);
+      syncTimersRef.current[docId] = null;
     }
   }, []);
+
+  const clearAllSyncTimers = useCallback(() => {
+    clearSyncTimer('preferences');
+    clearSyncTimer('presets');
+    clearSyncTimer('queue');
+    clearSyncTimer('history');
+  }, [clearSyncTimer]);
+
+  const flushDirtyDocsForUid = useCallback(
+    async (uid: string) => {
+      const pending = Array.from(dirtyDocsRef.current);
+      if (pending.length === 0) return;
+      clearAllSyncTimers();
+      dirtyDocsRef.current.clear();
+
+      const local = latestLocalStateRef.current;
+      const meta = syncMetaRef.current;
+      setSyncStatus('syncing');
+      try {
+        await Promise.all(
+          pending.map(async (docId) => {
+            if (docId === 'preferences') {
+              await saveUserPreferencesDoc(
+                uid,
+                local.appSettings,
+                local.themeId,
+                local.eyeComfortDim,
+                meta.docUpdatedAt.preferences || Date.now()
+              );
+            } else if (docId === 'presets') {
+              await saveUserPresetsDoc(
+                uid,
+                local.presets,
+                meta.docUpdatedAt.presets || Date.now()
+              );
+            } else if (docId === 'history') {
+              await saveUserHistoryDoc(
+                uid,
+                local.appHistory,
+                meta.deletedHistory,
+                meta.docUpdatedAt.history || Date.now()
+              );
+            } else if (docId === 'queue' && local.syncedQueueSnapshot) {
+              await saveUserQueueDoc(
+                uid,
+                local.syncedQueueSnapshot,
+                meta.deletedQueue,
+                meta.docUpdatedAt.queue || Date.now()
+              );
+            }
+          })
+        );
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } catch {
+        // Re-mark dirty if flush failed so retry happens on next edit or Sync Now
+        for (const docId of pending) dirtyDocsRef.current.add(docId);
+        setSyncStatus('error');
+      }
+    },
+    [clearAllSyncTimers]
+  );
+
+  const scheduleDocSave = useCallback(
+    (
+      uid: string,
+      docId: 'preferences' | 'presets' | 'queue' | 'history',
+      delayMs: number
+    ) => {
+      const now = Date.now();
+      syncMetaRef.current.docUpdatedAt[docId] = now;
+      saveLocalSyncMeta(syncMetaRef.current);
+      dirtyDocsRef.current.add(docId);
+      clearSyncTimer(docId);
+
+      syncTimersRef.current[docId] = window.setTimeout(async () => {
+        syncTimersRef.current[docId] = null;
+        if (!dirtyDocsRef.current.has(docId)) return;
+        dirtyDocsRef.current.delete(docId);
+        const local = latestLocalStateRef.current;
+        const meta = syncMetaRef.current;
+        setSyncStatus('syncing');
+        try {
+          if (docId === 'preferences') {
+            await saveUserPreferencesDoc(
+              uid,
+              local.appSettings,
+              local.themeId,
+              local.eyeComfortDim,
+              meta.docUpdatedAt.preferences
+            );
+          } else if (docId === 'presets') {
+            await saveUserPresetsDoc(uid, local.presets, meta.docUpdatedAt.presets);
+          } else if (docId === 'history') {
+            await saveUserHistoryDoc(
+              uid,
+              local.appHistory,
+              meta.deletedHistory,
+              meta.docUpdatedAt.history
+            );
+          } else if (docId === 'queue' && local.syncedQueueSnapshot) {
+            await saveUserQueueDoc(
+              uid,
+              local.syncedQueueSnapshot,
+              meta.deletedQueue,
+              meta.docUpdatedAt.queue
+            );
+          }
+          setSyncStatus('synced');
+          setLastSyncedAt(Date.now());
+        } catch {
+          dirtyDocsRef.current.add(docId);
+          setSyncStatus('error');
+        }
+      }, delayMs);
+    },
+    [clearSyncTimer]
+  );
+
+  const hydrateAndMergeCloudData = useCallback(
+    async (uid: string, mode: 'signin' | 'refresh' = 'signin') => {
+      setSyncStatus('loading');
+      setSignOutNotice('');
+      try {
+        if (mode === 'refresh' && dirtyDocsRef.current.size > 0) {
+          await flushDirtyDocsForUid(uid);
+        }
+        const snap = await fetchUserSyncSnapshot(uid);
+        const local = latestLocalStateRef.current;
+        const meta = syncMetaRef.current;
+        const isFreshGuestMerge =
+          mode === 'signin' && !hasAccountEverSignedInOnBrowser();
+        const allowMergeLocal = mode === 'refresh' || isFreshGuestMerge;
+        suppressSyncRef.current = true;
+
+        // Preferences: compare clientUpdatedAt on refresh/guest-merge; strict replace on account switch
+        if (snap.preferences) {
+          const localTs = allowMergeLocal ? meta.docUpdatedAt.preferences : 0;
+          if (allowMergeLocal && localTs > snap.preferences.clientUpdatedAt) {
+            await saveUserPreferencesDoc(
+              uid,
+              local.appSettings,
+              local.themeId,
+              local.eyeComfortDim,
+              localTs
+            );
+          } else {
+            setAppSettings((prev) =>
+              normalizeVeloxSettings(
+                snap.preferences?.settings,
+                allowMergeLocal ? prev : DEFAULT_VELOX_SETTINGS
+              )
+            );
+            setThemeId(snap.preferences.themeId);
+            setEyeComfortDim(snap.preferences.eyeComfortDim);
+            meta.docUpdatedAt.preferences = snap.preferences.clientUpdatedAt;
+          }
+        } else if (allowMergeLocal) {
+          const ts = meta.docUpdatedAt.preferences || Date.now();
+          await saveUserPreferencesDoc(uid, local.appSettings, local.themeId, local.eyeComfortDim, ts);
+          meta.docUpdatedAt.preferences = ts;
+        } else {
+          // Switched account has no cloud prefs yet: reset to clean defaults instead of leaking previous user
+          setAppSettings(DEFAULT_VELOX_SETTINGS);
+          setThemeId('cyber-dark');
+          setEyeComfortDim(false);
+          const ts = Date.now();
+          await saveUserPreferencesDoc(uid, DEFAULT_VELOX_SETTINGS, 'cyber-dark', false, ts);
+          meta.docUpdatedAt.preferences = ts;
+        }
+
+        // Presets: compare clientUpdatedAt on refresh/guest-merge; strict replace on account switch
+        if (snap.presets) {
+          const localTs = allowMergeLocal ? meta.docUpdatedAt.presets : 0;
+          if (allowMergeLocal && localTs > snap.presets.clientUpdatedAt) {
+            await saveUserPresetsDoc(uid, local.presets, localTs);
+          } else {
+            setPresets(snap.presets.items.length > 0 ? snap.presets.items : DEFAULT_PRESETS);
+            meta.docUpdatedAt.presets = snap.presets.clientUpdatedAt;
+          }
+        } else if (allowMergeLocal) {
+          const ts = meta.docUpdatedAt.presets || Date.now();
+          await saveUserPresetsDoc(uid, local.presets, ts);
+          meta.docUpdatedAt.presets = ts;
+        } else {
+          setPresets(DEFAULT_PRESETS);
+          const ts = Date.now();
+          await saveUserPresetsDoc(uid, DEFAULT_PRESETS, ts);
+          meta.docUpdatedAt.presets = ts;
+        }
+
+        // Watch history: merge tombstones + items by watchedAt on refresh/guest-merge; strict replace on account switch
+        if (snap.history) {
+          const mergedDeletedHistory = allowMergeLocal
+            ? mergeTombstones(meta.deletedHistory, snap.history.deletedItems)
+            : sanitizeTombstones(snap.history.deletedItems);
+          meta.deletedHistory = mergedDeletedHistory;
+          const mergedHistory = allowMergeLocal
+            ? mergeHistoryLists(local.appHistory, snap.history.items, mergedDeletedHistory)
+            : mergeHistoryLists([], snap.history.items, mergedDeletedHistory);
+          setAppHistory(mergedHistory);
+          const cloudDeletedChanged =
+            mergedDeletedHistory.length !== snap.history.deletedItems.length;
+          const itemsChanged =
+            mergedHistory.length !== snap.history.items.length ||
+            mergedHistory.some((item, i) => {
+              const other = snap.history?.items[i];
+              return !other || other.id !== item.id || other.watchedAt !== item.watchedAt;
+            });
+          if (allowMergeLocal && (itemsChanged || cloudDeletedChanged)) {
+            const ts = Math.max(meta.docUpdatedAt.history, snap.history.clientUpdatedAt, Date.now());
+            await saveUserHistoryDoc(uid, mergedHistory, mergedDeletedHistory, ts);
+            meta.docUpdatedAt.history = ts;
+          } else {
+            meta.docUpdatedAt.history = snap.history.clientUpdatedAt;
+          }
+        } else if (allowMergeLocal && (local.appHistory.length > 0 || meta.deletedHistory.length > 0)) {
+          const ts = meta.docUpdatedAt.history || Date.now();
+          await saveUserHistoryDoc(uid, local.appHistory, meta.deletedHistory, ts);
+          meta.docUpdatedAt.history = ts;
+        } else if (!allowMergeLocal) {
+          meta.deletedHistory = [];
+          setAppHistory([]);
+        }
+
+        // Watch queue: merge tombstones + items by addedAt on refresh/guest-merge; strict replace on account switch
+        const localQueue = local.syncedQueueSnapshot || [];
+        if (snap.queue) {
+          const mergedDeletedQueue = allowMergeLocal
+            ? mergeTombstones(meta.deletedQueue, snap.queue.deletedItems)
+            : sanitizeTombstones(snap.queue.deletedItems);
+          meta.deletedQueue = mergedDeletedQueue;
+          const mergedQueue = allowMergeLocal
+            ? mergeQueueLists(localQueue, snap.queue.items, mergedDeletedQueue)
+            : mergeQueueLists([], snap.queue.items, mergedDeletedQueue);
+          prevQueueMapRef.current = new Map(mergedQueue.map((item) => [queueKeyOf(item), item]));
+          setSyncedQueueSnapshot(mergedQueue);
+          setCloudQueuePayload({ items: mergedQueue, nonce: Date.now() });
+          const cloudDeletedChanged =
+            mergedDeletedQueue.length !== snap.queue.deletedItems.length;
+          const itemsChanged =
+            mergedQueue.length !== snap.queue.items.length ||
+            mergedQueue.some((item, i) => {
+              const other = snap.queue?.items[i];
+              return !other || other.url !== item.url || other.addedAt !== item.addedAt;
+            });
+          if (allowMergeLocal && (itemsChanged || cloudDeletedChanged)) {
+            const ts = Math.max(meta.docUpdatedAt.queue, snap.queue.clientUpdatedAt, Date.now());
+            await saveUserQueueDoc(uid, mergedQueue, mergedDeletedQueue, ts);
+            meta.docUpdatedAt.queue = ts;
+          } else {
+            meta.docUpdatedAt.queue = snap.queue.clientUpdatedAt;
+          }
+        } else if (allowMergeLocal && (localQueue.length > 0 || meta.deletedQueue.length > 0)) {
+          const ts = meta.docUpdatedAt.queue || Date.now();
+          await saveUserQueueDoc(uid, localQueue, meta.deletedQueue, ts);
+          meta.docUpdatedAt.queue = ts;
+        } else if (!allowMergeLocal) {
+          meta.deletedQueue = [];
+          prevQueueMapRef.current = new Map();
+          setSyncedQueueSnapshot([]);
+          setCloudQueuePayload({ items: [], nonce: Date.now() });
+        }
+
+        dirtyDocsRef.current.clear();
+        saveLocalSyncMeta(meta);
+        markAccountUsedOnBrowser();
+        cloudHydratedUidRef.current = uid;
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+        window.setTimeout(() => {
+          suppressSyncRef.current = false;
+        }, 300);
+      } catch {
+        suppressSyncRef.current = false;
+        setSyncStatus('error');
+      }
+    },
+    [flushDirtyDocsForUid]
+  );
 
   // Trigger initial cloud sync once a verified user signs in
   useEffect(() => {
@@ -515,8 +789,32 @@ export default function App() {
       return;
     }
     if (cloudHydratedUidRef.current === adminUser.uid) return;
-    void hydrateAndMergeCloudData(adminUser.uid);
+    void hydrateAndMergeCloudData(adminUser.uid, 'signin');
   }, [adminUser, hydrateAndMergeCloudData]);
+
+  // Flush pending cloud writes when the user leaves, backgrounds, or closes the tab
+  useEffect(() => {
+    const flushNow = () => {
+      if (
+        !adminUser ||
+        !adminUser.emailVerified ||
+        cloudHydratedUidRef.current !== adminUser.uid ||
+        dirtyDocsRef.current.size === 0
+      ) {
+        return;
+      }
+      void flushDirtyDocsForUid(adminUser.uid);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [adminUser, flushDirtyDocsForUid]);
 
   // Debounced outbound sync: preferences (settings + theme + eye comfort)
   useEffect(() => {
@@ -528,19 +826,8 @@ export default function App() {
     ) {
       return;
     }
-    const uid = adminUser.uid;
-    const timer = window.setTimeout(async () => {
-      setSyncStatus('syncing');
-      try {
-        await saveUserPreferencesDoc(uid, appSettings, themeId, eyeComfortDim);
-        setSyncStatus('synced');
-        setLastSyncedAt(Date.now());
-      } catch {
-        setSyncStatus('error');
-      }
-    }, 1600);
-    return () => window.clearTimeout(timer);
-  }, [adminUser, appSettings, themeId, eyeComfortDim]);
+    scheduleDocSave(adminUser.uid, 'preferences', 1600);
+  }, [adminUser, appSettings, themeId, eyeComfortDim, scheduleDocSave]);
 
   // Debounced outbound sync: speed presets
   useEffect(() => {
@@ -552,19 +839,8 @@ export default function App() {
     ) {
       return;
     }
-    const uid = adminUser.uid;
-    const timer = window.setTimeout(async () => {
-      setSyncStatus('syncing');
-      try {
-        await saveUserPresetsDoc(uid, presets);
-        setSyncStatus('synced');
-        setLastSyncedAt(Date.now());
-      } catch {
-        setSyncStatus('error');
-      }
-    }, 1600);
-    return () => window.clearTimeout(timer);
-  }, [adminUser, presets]);
+    scheduleDocSave(adminUser.uid, 'presets', 1600);
+  }, [adminUser, presets, scheduleDocSave]);
 
   // Debounced outbound sync: watch history
   useEffect(() => {
@@ -576,19 +852,8 @@ export default function App() {
     ) {
       return;
     }
-    const uid = adminUser.uid;
-    const timer = window.setTimeout(async () => {
-      setSyncStatus('syncing');
-      try {
-        await saveUserHistoryDoc(uid, appHistory);
-        setSyncStatus('synced');
-        setLastSyncedAt(Date.now());
-      } catch {
-        setSyncStatus('error');
-      }
-    }, 2000);
-    return () => window.clearTimeout(timer);
-  }, [adminUser, appHistory]);
+    scheduleDocSave(adminUser.uid, 'history', 2000);
+  }, [adminUser, appHistory, scheduleDocSave]);
 
   // Debounced outbound sync: watch queue
   useEffect(() => {
@@ -601,19 +866,100 @@ export default function App() {
     ) {
       return;
     }
-    const uid = adminUser.uid;
-    const timer = window.setTimeout(async () => {
-      setSyncStatus('syncing');
-      try {
-        await saveUserQueueDoc(uid, syncedQueueSnapshot);
-        setSyncStatus('synced');
-        setLastSyncedAt(Date.now());
-      } catch {
-        setSyncStatus('error');
-      }
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [adminUser, syncedQueueSnapshot]);
+    scheduleDocSave(adminUser.uid, 'queue', 1800);
+  }, [adminUser, syncedQueueSnapshot, scheduleDocSave]);
+
+  const handleSignOutAndWipe = useCallback(async () => {
+    // 1. Flush any dirty cloud writes for the departing user before clearing Firebase auth
+    if (
+      adminUser &&
+      adminUser.emailVerified &&
+      cloudHydratedUidRef.current === adminUser.uid &&
+      dirtyDocsRef.current.size > 0
+    ) {
+      await flushDirtyDocsForUid(adminUser.uid);
+    }
+    clearAllSyncTimers();
+    dirtyDocsRef.current.clear();
+    if (profileSyncTimerRef.current) {
+      window.clearTimeout(profileSyncTimerRef.current);
+      profileSyncTimerRef.current = null;
+    }
+
+    // 2. Suppress outbound sync while resetting local state & wiping storage
+    suppressSyncRef.current = true;
+    cloudHydratedUidRef.current = null;
+    await handleVeloxSignOut();
+
+    // 3. Wipe every user-scoped browser storage key for privacy (keeping browser account-used flag)
+    wipeUserLocalStorageOnSignOut();
+    syncMetaRef.current = createEmptySyncMeta();
+    prevQueueMapRef.current = new Map();
+
+    // 4. Reset all in-memory user states to clean guest defaults
+    setAppSettings(DEFAULT_VELOX_SETTINGS);
+    setPresets(DEFAULT_PRESETS);
+    setRules(DEFAULT_RULES);
+    setInjectorConfig(DEFAULT_CONFIG);
+    setAppHistory([]);
+    setRecordAppHistory(true);
+    setActiveHistoryId(null);
+    setThemeId('cyber-dark');
+    setEyeComfortDim(false);
+    setUserCustomization({
+      displayName: '',
+      photoURL: '',
+      avatarPresetId: 'none',
+      accentColor: '',
+      defaultSpeed: 1,
+    });
+    setAutoNext(true);
+    setOfflineQueue([]);
+    setSyncedQueueSnapshot([]);
+    setCloudQueuePayload({ items: [], nonce: Date.now() });
+    setSyncStatus('signed-out');
+    setLastSyncedAt(null);
+    setSignOutNotice('Signed out and cleared cached history, queue, presets, and settings from this browser.');
+
+    // 5. Notify mounted panels (SpeedLab queue/recent links/collections, timestamp notes) to clear memory
+    window.dispatchEvent(new CustomEvent('velox:session-reset'));
+    window.setTimeout(() => {
+      suppressSyncRef.current = false;
+    }, 350);
+  }, [adminUser, clearAllSyncTimers, flushDirtyDocsForUid, handleVeloxSignOut]);
+
+  const handleClearAllLocalData = useCallback(async () => {
+    clearAllSyncTimers();
+    dirtyDocsRef.current.clear();
+    lockVaultNow();
+    await clearAllOfflineVideos();
+    wipeUserLocalStorageOnSignOut();
+    syncMetaRef.current = createEmptySyncMeta();
+    prevQueueMapRef.current = new Map();
+    setAppSettings(DEFAULT_VELOX_SETTINGS);
+    setPresets(DEFAULT_PRESETS);
+    setRules(DEFAULT_RULES);
+    setInjectorConfig(DEFAULT_CONFIG);
+    setAppHistory([]);
+    setRecordAppHistory(true);
+    setActiveHistoryId(null);
+    setThemeId('cyber-dark');
+    setEyeComfortDim(false);
+    setOfflineRecords([]);
+    setOfflineQueue([]);
+    setSyncedQueueSnapshot([]);
+    setCloudQueuePayload({ items: [], nonce: Date.now() });
+    window.dispatchEvent(new CustomEvent('velox:session-reset'));
+  }, [clearAllSyncTimers]);
+
+  // Listen for cross-device "Sign Out Everywhere" signals
+  useEffect(() => {
+    if (!adminUser || !adminUser.emailVerified) return;
+    const sessionMountMs = Date.now();
+    return subscribeSessionInvalidation(adminUser.uid, sessionMountMs, () => {
+      void handleSignOutAndWipe();
+    });
+  }, [adminUser, handleSignOutAndWipe]);
 
   const handleSaveUserCustomization = useCallback(
     async (next: UserCustomization) => {
@@ -638,7 +984,6 @@ export default function App() {
     [adminUser, setAdminProfile]
   );
 
-  const profileSyncTimerRef = useRef<number | null>(null);
   const queueProfileCustomizationSync = useCallback(
     (next: UserCustomization) => {
       if (!adminUser || !adminUser.emailVerified) return;
@@ -695,11 +1040,7 @@ export default function App() {
         setEyeComfortDim(payload.eyeComfortDim);
       }
       if (payload.settings) {
-        setAppSettings((prev) => ({
-          ...DEFAULT_VELOX_SETTINGS,
-          ...prev,
-          ...payload.settings,
-        }));
+        setAppSettings((prev) => normalizeVeloxSettings(payload.settings, prev));
       }
       if (Array.isArray(payload.presets) && payload.presets.length >= 2) {
         setPresets(payload.presets);
@@ -748,10 +1089,37 @@ export default function App() {
 
   const handleSyncNow = useCallback(async () => {
     if (!adminUser || !adminUser.emailVerified) return;
-    await hydrateAndMergeCloudData(adminUser.uid);
+    await hydrateAndMergeCloudData(adminUser.uid, 'refresh');
   }, [adminUser, hydrateAndMergeCloudData]);
 
   const handleQueueSnapshotFromPlayer = useCallback((items: QueueItem[]) => {
+    if (!suppressSyncRef.current) {
+      const nextMap = new Map<string, QueueItem>();
+      for (const item of items) {
+        const key = queueKeyOf(item);
+        if (key) nextMap.set(key, item);
+      }
+      const prevMap = prevQueueMapRef.current;
+      if (prevMap.size > 0) {
+        const now = Date.now();
+        const removed = [];
+        for (const [key] of prevMap.entries()) {
+          if (!nextMap.has(key)) {
+            removed.push({ key, deletedAt: now });
+          }
+        }
+        if (removed.length > 0) {
+          syncMetaRef.current.deletedQueue = mergeTombstones(
+            syncMetaRef.current.deletedQueue,
+            removed
+          );
+          saveLocalSyncMeta(syncMetaRef.current);
+        }
+      }
+      prevQueueMapRef.current = nextMap;
+    } else {
+      prevQueueMapRef.current = new Map(items.map((item) => [queueKeyOf(item), item]));
+    }
     setSyncedQueueSnapshot(items);
   }, []);
 
@@ -850,14 +1218,14 @@ export default function App() {
   const handleSwitchAdminAccount = useCallback(async () => {
     setAdminGateError('');
     try {
-      await handleVeloxSignOut();
+      await handleSignOutAndWipe();
       await handleVeloxSignIn();
     } catch (err) {
       setAdminGateError(
         formatFriendlyFirestoreError(err, 'Unable to switch Google accounts right now.')
       );
     }
-  }, [handleVeloxSignOut, handleVeloxSignIn]);
+  }, [handleSignOutAndWipe, handleVeloxSignIn]);
 
   // Inactivity auto-lock while viewing unlocked Admin Access Panel
   useEffect(() => {
@@ -963,6 +1331,11 @@ export default function App() {
 
   useEffect(() => {
     void refreshOfflineRecords();
+    const onVaultChange = () => {
+      void refreshOfflineRecords();
+    };
+    window.addEventListener('velox:vault-lock-change', onVaultChange);
+    return () => window.removeEventListener('velox:vault-lock-change', onVaultChange);
   }, [refreshOfflineRecords]);
 
   useEffect(() => {
@@ -1175,6 +1548,12 @@ export default function App() {
       icon: <BookOpen className="w-5 h-5" />,
     },
     {
+      id: 'security',
+      label: 'Security',
+      mobileLabel: 'Security',
+      icon: <Shield className="w-5 h-5" />,
+    },
+    {
       id: 'settings',
       label: 'Settings',
       mobileLabel: 'Settings',
@@ -1316,49 +1695,51 @@ export default function App() {
 
         <div className={activeTab === 'studio' ? 'block' : 'hidden'}>
           <TabErrorBoundary sectionName="Speed Lab" resetKey={activeTab}>
-            <SpeedLab
-              isActiveTab={activeTab === 'studio'}
-              presets={presets}
-              onSavePreset={handleSavePreset}
-              onDeletePreset={handleDeletePreset}
-              onRestoreDefaultPresets={handleRestoreDefaultPresets}
-              onApplyPresetBundle={handleApplyPresetBundle}
-              onOpenBridge={() => setActiveTab('bridge')}
-              onOpenSettings={() => setActiveTab('settings')}
-              autoPictureInPicture={injectorConfig.autoPictureInPicture}
-              onToggleAutoPictureInPicture={handleToggleAutoPictureInPicture}
-              autoNext={autoNext}
-              onToggleAutoNext={() => setAutoNext((prev) => !prev)}
-              appSettings={appSettings}
-              onUpdateAppSettings={setAppSettings}
-              offlineRecords={offlineRecords}
-              offlineQueue={offlineQueue}
-              onSetOfflineQueue={setOfflineQueue}
-              onRefreshOfflineRecords={refreshOfflineRecords}
-              onUpdateAppHistory={setAppHistory}
-              appHistory={appHistory}
-              recordAppHistory={recordAppHistory}
-              activeHistoryId={activeHistoryId}
-              onSetActiveHistoryId={setActiveHistoryId}
-              historyPlayRequest={historyPlayRequest}
-              historyQueueRequest={historyQueueRequest}
-              historyFileRequest={historyFileRequest}
-              defaultUserSpeed={userCustomization.defaultSpeed}
-              onQueueChange={handleQueueSnapshotFromPlayer}
-              cloudQueuePayload={cloudQueuePayload}
-              authUser={
-                adminUser
-                  ? {
-                      uid: adminUser.uid,
-                      email: adminUser.email,
-                      emailVerified: adminUser.emailVerified,
-                      displayName: adminUser.displayName,
-                    }
-                  : null
-              }
-              senderDisplayName={userCustomization.displayName}
-              onSignIn={() => void handleVeloxSignIn()}
-            />
+            <Suspense fallback={<TabContentSkeleton label="Loading player workspace" />}>
+              <SpeedLab
+                isActiveTab={activeTab === 'studio'}
+                presets={presets}
+                onSavePreset={handleSavePreset}
+                onDeletePreset={handleDeletePreset}
+                onRestoreDefaultPresets={handleRestoreDefaultPresets}
+                onApplyPresetBundle={handleApplyPresetBundle}
+                onOpenBridge={() => setActiveTab('bridge')}
+                onOpenSettings={() => setActiveTab('settings')}
+                autoPictureInPicture={injectorConfig.autoPictureInPicture}
+                onToggleAutoPictureInPicture={handleToggleAutoPictureInPicture}
+                autoNext={autoNext}
+                onToggleAutoNext={() => setAutoNext((prev) => !prev)}
+                appSettings={appSettings}
+                onUpdateAppSettings={setAppSettings}
+                offlineRecords={offlineRecords}
+                offlineQueue={offlineQueue}
+                onSetOfflineQueue={setOfflineQueue}
+                onRefreshOfflineRecords={refreshOfflineRecords}
+                onUpdateAppHistory={setAppHistory}
+                appHistory={appHistory}
+                recordAppHistory={recordAppHistory}
+                activeHistoryId={activeHistoryId}
+                onSetActiveHistoryId={setActiveHistoryId}
+                historyPlayRequest={historyPlayRequest}
+                historyQueueRequest={historyQueueRequest}
+                historyFileRequest={historyFileRequest}
+                defaultUserSpeed={userCustomization.defaultSpeed}
+                onQueueChange={handleQueueSnapshotFromPlayer}
+                cloudQueuePayload={cloudQueuePayload}
+                authUser={
+                  adminUser
+                    ? {
+                        uid: adminUser.uid,
+                        email: adminUser.email,
+                        emailVerified: adminUser.emailVerified,
+                        displayName: adminUser.displayName,
+                      }
+                    : null
+                }
+                senderDisplayName={userCustomization.displayName}
+                onSignIn={() => void handleVeloxSignIn()}
+              />
+            </Suspense>
           </TabErrorBoundary>
         </div>
 
@@ -1389,10 +1770,32 @@ export default function App() {
                 }}
                 onOpenSpeedLab={() => setActiveTab('studio')}
                 onDeleteEntry={(id) => {
+                  const target = appHistory.find((item) => item.id === id);
+                  if (target) {
+                    const key = historyKeyOf(target);
+                    if (key) {
+                      syncMetaRef.current.deletedHistory = mergeTombstones(
+                        syncMetaRef.current.deletedHistory,
+                        [{ key, deletedAt: Date.now() }]
+                      );
+                      saveLocalSyncMeta(syncMetaRef.current);
+                    }
+                  }
                   setAppHistory((prev) => prev.filter((item) => item.id !== id));
                   if (activeHistoryId === id) setActiveHistoryId(null);
                 }}
                 onClearHistory={() => {
+                  const now = Date.now();
+                  const tombstones = appHistory
+                    .map((item) => ({ key: historyKeyOf(item), deletedAt: now }))
+                    .filter((t) => Boolean(t.key));
+                  if (tombstones.length > 0) {
+                    syncMetaRef.current.deletedHistory = mergeTombstones(
+                      syncMetaRef.current.deletedHistory,
+                      tombstones
+                    );
+                    saveLocalSyncMeta(syncMetaRef.current);
+                  }
                   setAppHistory([]);
                   setActiveHistoryId(null);
                 }}
@@ -1435,7 +1838,14 @@ export default function App() {
             onGoHome={() => setActiveTab('studio')}
           >
             <Suspense fallback={<TabContentSkeleton variant="multisync" label="Loading multi-sync" />}>
-              <MultiVideoSyncView />
+              <MultiVideoSyncView
+                onOpenWatchRoom={() => {
+                  setActiveTab('studio');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('velox:open-watch-room'));
+                  }, 60);
+                }}
+              />
             </Suspense>
           </TabErrorBoundary>
           </div>
@@ -1553,10 +1963,46 @@ export default function App() {
                     onCheckVerification={handleVeloxCheckVerification}
                     onSaveCustomization={handleSaveUserCustomization}
                     onSyncNow={handleSyncNow}
-                    onSignOut={() => void handleVeloxSignOut()}
+                    onSignOut={() => void handleSignOutAndWipe()}
+                    onOpenSecurityCenter={() => setActiveTab('security')}
                     onOpenAdmin={() => setActiveTab('admin')}
+                    signOutNotice={signOutNotice}
+                    syncCounts={{
+                      queue: (syncedQueueSnapshot || []).length,
+                      queueLimit: MAX_SYNC_QUEUE,
+                      history: appHistory.length,
+                      historyLimit: MAX_SYNC_HISTORY,
+                      presets: presets.length,
+                      presetsLimit: MAX_SYNC_PRESETS,
+                    }}
                   />
                 }
+              />
+            </Suspense>
+          </TabErrorBoundary>
+          </div>
+        )}
+
+        {activeTab === 'security' && (
+          <div className="vx-view-enter">
+          <TabErrorBoundary
+            sectionName="Account Security Center"
+            resetKey={activeTab}
+            onGoHome={() => setActiveTab('studio')}
+          >
+            <Suspense fallback={<TabContentSkeleton variant="settings" label="Loading security center" />}>
+              <AccountSecurityCenterView
+                userUid={adminUser?.uid ?? null}
+                email={adminUser?.email ?? null}
+                emailVerified={Boolean(adminUser?.emailVerified)}
+                displayName={userCustomization.displayName || adminUser?.displayName || null}
+                effectiveRole={effectiveRole}
+                onResendVerification={handleVeloxResendVerification}
+                onCheckVerification={handleVeloxCheckVerification}
+                onSignOutEverywhere={handleSignOutAndWipe}
+                onClearAllLocalData={handleClearAllLocalData}
+                onOpenAdmin={hasAdminAccess ? () => setActiveTab('admin') : undefined}
+                onVaultChanged={() => void refreshOfflineRecords()}
               />
             </Suspense>
           </TabErrorBoundary>
@@ -1580,7 +2026,7 @@ export default function App() {
                 onSignIn={() => void handleVeloxSignIn()}
                 onUnlock={() => void handleUnlockAdmin()}
                 onSwitchAccount={() => void handleSwitchAdminAccount()}
-                onSignOut={() => void handleVeloxSignOut()}
+                onSignOut={() => void handleSignOutAndWipe()}
                 onReturnToPlayer={() => setActiveTab('studio')}
               />
             ) : !adminUser ? (
@@ -1593,7 +2039,7 @@ export default function App() {
                 onSignIn={() => void handleVeloxSignIn()}
                 onUnlock={() => void handleUnlockAdmin()}
                 onSwitchAccount={() => void handleSwitchAdminAccount()}
-                onSignOut={() => void handleVeloxSignOut()}
+                onSignOut={() => void handleSignOutAndWipe()}
                 onReturnToPlayer={() => setActiveTab('studio')}
               />
             ) : !hasAdminAccess || !isStaffRole(effectiveRole) ? (
@@ -1606,7 +2052,7 @@ export default function App() {
                 onSignIn={() => void handleVeloxSignIn()}
                 onUnlock={() => void handleUnlockAdmin()}
                 onSwitchAccount={() => void handleSwitchAdminAccount()}
-                onSignOut={() => void handleVeloxSignOut()}
+                onSignOut={() => void handleSignOutAndWipe()}
                 onReturnToPlayer={() => setActiveTab('studio')}
               />
             ) : adminLocked ? (
@@ -1620,7 +2066,7 @@ export default function App() {
                 onSignIn={() => void handleVeloxSignIn()}
                 onUnlock={() => void handleUnlockAdmin()}
                 onSwitchAccount={() => void handleSwitchAdminAccount()}
-                onSignOut={() => void handleVeloxSignOut()}
+                onSignOut={() => void handleSignOutAndWipe()}
                 onReturnToPlayer={() => setActiveTab('studio')}
               />
             ) : (
@@ -1746,6 +2192,7 @@ export default function App() {
           </button>
         </div>
       </nav>
+      <SafeLinkGuardModal />
     </div>
   );
 }
