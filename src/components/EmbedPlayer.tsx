@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { SponsorSegment, VideoQualityTier, YouTubeEmbedErrorInfo } from '../types';
+import { reportStreamEvent } from '../utils/telemetryClient';
+import { markUpdateFirstPlaybackHealthy } from '../utils/updateHealthGuard';
 import {
   fromYouTubeQuality,
   toVimeoQuality,
@@ -355,7 +357,14 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
               if (cancelled) return;
               // YouTube state 3 = BUFFERING
               onBufferingChangeRef.current?.(e.data === 3);
+              if (e.data === 3) {
+                reportStreamEvent({ host: 'youtube.com', mode: 'embed', event: 'stall' });
+              }
               const playing = e.data === 1;
+              if (playing && lastYtState !== 1) {
+                reportStreamEvent({ host: 'youtube.com', mode: 'embed', event: 'first_frame' });
+                markUpdateFirstPlaybackHealthy();
+              }
               lastYtState = e.data;
               if (e.data === 0 && loopRangeRef.current?.enabled) {
                 try {
@@ -408,6 +417,7 @@ export const EmbedPlayer: React.FC<EmbedPlayerProps> = ({
                     'This YouTube video restricts embedded playback. Open it on YouTube directly or use the Velox Floating HUD from the Bridge tab.',
                 };
               }
+              reportStreamEvent({ host: 'youtube.com', mode: 'embed', event: 'fatal_error' });
               onEmbedErrorRef.current?.(info);
               onErrorRef.current(info.message);
             },

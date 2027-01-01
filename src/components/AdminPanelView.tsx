@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   FileText,
   Flag,
   Globe,
@@ -10,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  AdminDiagnosticsSnapshot,
   AdminRole,
   AdminSectionId,
   AdminServerHealthSnapshot,
@@ -24,12 +26,16 @@ import {
   VeloxUserProfile,
 } from '../types';
 import {
+  acknowledgeAdminAlert,
+  acknowledgeAllAdminAlerts,
   canManageUsers,
+  clearAdminCrashes,
   createRoleInvite,
   deleteAuditLogEntry,
   deleteExtensionEntry,
   deleteGlobalSiteRule,
   deleteRoleInvite,
+  fetchAdminDiagnostics,
   fetchAdminServerHealth,
   fetchAuditLogs,
   fetchExtensionAllowlist,
@@ -118,6 +124,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [extensions, setExtensions] = useState<ExtensionAllowRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [health, setHealth] = useState<AdminServerHealthSnapshot | null>(null);
+  const [diagnostics, setDiagnostics] = useState<AdminDiagnosticsSnapshot | null>(null);
 
   const [loadingCloud, setLoadingCloud] = useState(true);
   const [loadingHealth, setLoadingHealth] = useState(false);
@@ -236,14 +243,50 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     setLoadingHealth(true);
     setHealthError('');
     try {
-      const snap = await fetchAdminServerHealth();
+      const [snap, diag] = await Promise.all([
+        fetchAdminServerHealth(),
+        fetchAdminDiagnostics().catch(() => null),
+      ]);
       setHealth(snap);
+      if (diag) setDiagnostics(diag);
     } catch (err) {
       setHealthError(err instanceof Error ? err.message : 'Unable to reach server health route.');
     } finally {
       setLoadingHealth(false);
     }
   }, []);
+
+  const handleAckAlert = useCallback(
+    async (id: string) => {
+      try {
+        await acknowledgeAdminAlert(id);
+        await loadHealth();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not acknowledge alert.');
+      }
+    },
+    [loadHealth, showToast]
+  );
+
+  const handleAckAllAlerts = useCallback(async () => {
+    try {
+      await acknowledgeAllAdminAlerts();
+      await loadHealth();
+      showToast('All alerts acknowledged.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not acknowledge alerts.');
+    }
+  }, [loadHealth, showToast]);
+
+  const handleClearCrashes = useCallback(async () => {
+    try {
+      await clearAdminCrashes();
+      await loadHealth();
+      showToast('Crash reports cleared.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not clear crash reports.');
+    }
+  }, [loadHealth, showToast]);
 
   useEffect(() => {
     void loadCloudData();
@@ -515,6 +558,48 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         />
       )}
 
+      {/* In-app Admin Alert Banner (from 1-minute background self-check) */}
+      {diagnostics && diagnostics.unacknowledgedAlertCount > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#FF6B9A]/50 bg-[#FF6B9A]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-[#FF6B9A] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">
+                {diagnostics.unacknowledgedAlertCount}{' '}
+                {diagnostics.unacknowledgedAlertCount === 1
+                  ? 'active server health alert'
+                  : 'active server health alerts'}
+              </p>
+              <p className="text-xs text-[#C7D4EA] truncate">
+                {diagnostics.alerts.find((a) => !a.acknowledgedAt)?.title ||
+                  'Threshold crossed during background self-check.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeSection !== 'health' && (
+              <button
+                type="button"
+                onClick={() => setActiveSection('health')}
+                className="min-h-[34px] px-3 rounded-lg bg-[#FF6B9A] text-[#07080D] text-xs font-bold hover:opacity-90"
+              >
+                Inspect Health
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleAckAllAlerts()}
+              className="min-h-[34px] px-3 rounded-lg border border-[#293858] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50"
+            >
+              Acknowledge all
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 4-Card KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="rounded-xl bg-[#0D111C] border border-[#23304C] p-4 sm:p-5">
@@ -607,12 +692,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           {activeSection === 'health' && (
             <AdminHealthSection
               health={health}
+              diagnostics={diagnostics}
               loading={loadingHealth}
               reprobing={reprobing}
               errorMsg={healthError}
               actorRole={actorRole}
               onRefresh={loadHealth}
               onReprobe={handleReprobe}
+              onAckAlert={(id) => void handleAckAlert(id)}
+              onAckAllAlerts={() => void handleAckAllAlerts()}
+              onClearCrashes={() => void handleClearCrashes()}
             />
           )}
           {activeSection === 'audit' && (

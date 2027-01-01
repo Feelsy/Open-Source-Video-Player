@@ -9,8 +9,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { VideoTimestampNote } from '../types';
-import { loadValidatedStorage, TimestampNotesArraySchema } from '../utils/runtimeValidation';
+import {
+  loadValidatedStorage,
+  safeSetStorageItem,
+  TimestampNotesArraySchema,
+} from '../utils/runtimeValidation';
 import { formatClockSec } from '../utils/appWatchHistory';
+import { createRestorePoint } from '../utils/restorePoints';
+import { runWithUndo } from '../utils/undoAction';
 import { EmptyStateCard } from './StateViews';
 
 const NOTES_STORAGE_KEY = 'velox_timestamp_notes';
@@ -82,11 +88,7 @@ export const TimestampNotesPanel: React.FC<TimestampNotesPanelProps> = ({
   const hasSketchStrokeRef = useRef(false);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(allNotes));
-    } catch {
-      // Ignore quota errors
-    }
+    safeSetStorageItem(NOTES_STORAGE_KEY, JSON.stringify(allNotes));
   }, [allNotes]);
 
   useEffect(() => {
@@ -94,8 +96,22 @@ export const TimestampNotesPanel: React.FC<TimestampNotesPanelProps> = ({
       setAllNotes([]);
       setDraftText('');
     };
+    const onSnapshotRestored = () => {
+      setAllNotes(loadValidatedStorage(NOTES_STORAGE_KEY, TimestampNotesArraySchema, []));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === NOTES_STORAGE_KEY) {
+        setAllNotes(loadValidatedStorage(NOTES_STORAGE_KEY, TimestampNotesArraySchema, []));
+      }
+    };
     window.addEventListener('velox:session-reset', onSessionReset);
-    return () => window.removeEventListener('velox:session-reset', onSessionReset);
+    window.addEventListener('velox:snapshot-restored', onSnapshotRestored);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('velox:session-reset', onSessionReset);
+      window.removeEventListener('velox:snapshot-restored', onSnapshotRestored);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const videoNotes = useMemo(
@@ -139,6 +155,24 @@ export const TimestampNotesPanel: React.FC<TimestampNotesPanelProps> = ({
 
   const handleDeleteNote = (id: string) => {
     setAllNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleClearVideoNotes = () => {
+    if (videoNotes.length === 0) return;
+    const removedSnapshot = [...allNotes];
+    const removedCount = videoNotes.length;
+    void createRestorePoint('Pre-clear notes');
+    runWithUndo({
+      id: `clear-notes-${videoKey}`,
+      title: `Cleared ${removedCount} note${removedCount === 1 ? '' : 's'}`,
+      description: 'Notes for this video were removed.',
+      onApply: () => {
+        setAllNotes((prev) => prev.filter((n) => n.videoKey !== videoKey));
+      },
+      onUndo: () => {
+        setAllNotes(removedSnapshot);
+      },
+    });
   };
 
   const handleExport = () => {
@@ -453,15 +487,27 @@ export const TimestampNotesPanel: React.FC<TimestampNotesPanelProps> = ({
                 <option value="txt">Plain Text (.txt)</option>
               </select>
             </div>
-            <button
-              type="button"
-              disabled={videoNotes.length === 0}
-              onClick={handleExport}
-              className="min-h-[36px] px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF] disabled:opacity-40 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export Notes ({videoNotes.length})
-            </button>
+            <div className="flex items-center gap-2">
+              {videoNotes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearVideoNotes}
+                  className="min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#FF6B9A] hover:border-[#FF4D7D] transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Notes
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={videoNotes.length === 0}
+                onClick={handleExport}
+                className="min-h-[36px] px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF] disabled:opacity-40 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Notes ({videoNotes.length})
+              </button>
+            </div>
           </div>
         </div>
       )}

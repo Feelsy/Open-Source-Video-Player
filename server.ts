@@ -58,6 +58,7 @@ import {
   isAllowedEmbedUrl,
   resolveExtendedPlatformVideo,
 } from './server/platformResolvers.ts';
+import { observabilityStore } from './server/observabilityStore.ts';
 import type { FallbackEmbedInfo, ResolverDeps } from './server/platformResolvers.ts';
 import { attachWatchRoomServer } from './server/watchRooms.ts';
 import {
@@ -3210,6 +3211,187 @@ async function startServer() {
 
   app.use('/api', apiGeneralLimiter);
 
+  // Record request-level 5xx error and slow-route counters (1h and 24h rolling windows)
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const startMs = Date.now();
+    const rawPath = `${req.baseUrl || '/api'}${req.path || '/'}`;
+    res.on('finish', () => {
+      observabilityStore.recordRouteRequest(req.method, rawPath, res.statusCode, Date.now() - startMs);
+    });
+    next();
+  });
+
+  // Initialize bounded diagnostics snapshot store & 1-minute background self-check timer
+  void observabilityStore.init();
+
+  const runBackgroundSelfCheck = async () => {
+    try {
+      const snap = await buildAdminHealthSnapshot('owner', false);
+      const memPct =
+        snap.memory.totalBytes > 0
+          ? Math.min(100, Math.round((snap.memory.usedBytes / snap.memory.totalBytes) * 100))
+          : 0;
+      let diskFreePct: number | null = null;
+      let diskFreeBytes: number | null = null;
+      let diskTotalBytes: number | null = null;
+      try {
+        const statfsFn = (fs as unknown as { statfs?: (p: string) => Promise<{ bavail: number; blocks: number; bsize: number }> }).statfs;
+        if (typeof statfsFn === 'function') {
+          const st = await statfsFn(process.cwd());
+          if (st && st.blocks > 0 && st.bsize > 0) {
+            diskTotalBytes = st.blocks * st.bsize;
+            diskFreeBytes = st.bavail * st.bsize;
+            diskFreePct = Math.round((diskFreeBytes / diskTotalBytes) * 1000) / 10;
+          }
+        }
+      } catch {
+        // Ignore statfs failures on constrained sandboxes
+      }
+      observabilityStore.recordHealthSample({
+        checkedAt: snap.checkedAt,
+        status: snap.status === 'healthy' ? 'healthy' : 'degraded',
+        memoryPct: memPct,
+        rssBytes: snap.memory.rssBytes,
+        cpuLoad1m: snap.loadAvg[0] ?? 0,
+        activeJobs: snap.media.activeJobs,
+        maxJobs: snap.media.maxConcurrentJobs,
+        diskFreePct,
+        diskFreeBytes,
+        diskTotalBytes,
+      });
+    } catch {
+      // Keep background self-check resilient
+    }
+  };
+  void runBackgroundSelfCheck();
+  const selfCheckTimer = setInterval(() => {
+    void runBackgroundSelfCheck();
+  }, 60_000);
+  selfCheckTimer.unref();
+
+  // Public lightweight connectivity ping (zero auth, zero DB reads, used by header status watcher)
+  app.get('/api/health/ping', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, ts: Date.now() });
+  });
+
+  // Rate-limited, strictly validated telemetry ingestion routes (privacy-scrubbed)
+  const telemetryLimiter = createSlidingWindowLimiter({
+    windowMs: 60_000,
+    maxRequests: 60,
+    keyPrefix: 'api-telemetry',
+  });
+
+  const CrashTelemetrySchema = z.object({
+    appVersion: z.string().max(40).optional().default('1.0.0'),
+    screen: z.string().max(64).optional().default('unknown'),
+    source: z.string().max(40).optional().default('runtime'),
+    errorText: z.string().min(1).max(400),
+    stack: z.string().max(2400).optional().default(''),
+    trail: z
+      .array(
+        z.object({
+          ts: z.number().finite().min(0),
+          category: z.string().max(32),
+          message: z.string().max(180),
+        })
+      )
+      .max(30)
+      .optional()
+      .default([]),
+  });
+
+  app.post('/api/telemetry/crash', telemetryLimiter, (req, res) => {
+    const parsed = CrashTelemetrySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const group = observabilityStore.recordCrash(parsed.data);
+    res.status(202).json({ ok: true, fingerprint: group.fingerprint, count: group.count });
+  });
+
+  const StreamTelemetrySchema = z.object({
+    host: z.string().min(1).max(120),
+    mode: z.enum(['direct', 'proxy', 'relay', 'embed']),
+    event: z.enum(['start', 'first_frame', 'stall', 'fatal_error']),
+  });
+
+  app.post('/api/telemetry/stream', telemetryLimiter, (req, res) => {
+    const parsed = StreamTelemetrySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    observabilityStore.recordStreamEvent(parsed.data.host, parsed.data.mode, parsed.data.event);
+    res.status(202).json({ ok: true });
+  });
+
+  const OutageTelemetrySchema = z.object({
+    endpoint: z.enum(['server', 'firebase']),
+    status: z.enum(['slow', 'offline']),
+    startedAt: z.number().finite().min(0),
+    endedAt: z.number().finite().min(0).nullable().optional().default(null),
+    durationMs: z.number().finite().min(0).max(86_400_000 * 7),
+    latencyMs: z.number().finite().min(0).max(120_000).nullable().optional().default(null),
+  });
+
+  app.post('/api/telemetry/outage', telemetryLimiter, (req, res) => {
+    const parsed = OutageTelemetrySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    observabilityStore.recordOutage(parsed.data);
+    res.status(202).json({ ok: true });
+  });
+
+  const PerfTelemetrySchema = z.object({
+    screen: z.string().min(1).max(48),
+    deviceType: z.enum(['mobile', 'tablet', 'desktop']),
+    pageLoadMs: z.number().finite().min(0).max(120_000).optional(),
+    inputDelayMs: z.number().finite().min(0).max(30_000).optional(),
+    cls: z.number().finite().min(0).max(10).optional(),
+    longTaskCount: z.number().int().min(0).max(500).optional(),
+    ttffMs: z.number().finite().min(0).max(120_000).optional(),
+  });
+
+  app.post('/api/telemetry/perf', telemetryLimiter, (req, res) => {
+    const parsed = PerfTelemetrySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    observabilityStore.recordPerfSample(parsed.data);
+    res.status(202).json({ ok: true });
+  });
+
+  const FeatureTelemetrySchema = z.object({
+    feature: z.enum([
+      'cloud_sync',
+      'offline_download',
+      'share_code',
+      'transcript_generation',
+      'casting',
+    ]),
+    ok: z.boolean(),
+    errorMessage: z.string().max(240).optional(),
+  });
+
+  app.post('/api/telemetry/feature', telemetryLimiter, (req, res) => {
+    const parsed = FeatureTelemetrySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    observabilityStore.recordFeatureOutcome(
+      parsed.data.feature,
+      parsed.data.ok,
+      parsed.data.errorMessage
+    );
+    res.status(202).json({ ok: true });
+  });
+
   app.post('/api/check-link-compatibility', apiHeavyLimiter, async (req, res) => {
     const parsedBody = ApiUrlPayloadSchema.safeParse(req.body);
     if (!parsedBody.success) {
@@ -6143,6 +6325,51 @@ async function startServer() {
     const snapshot = await buildAdminHealthSnapshot(caller.role, true);
     res.setHeader('Cache-Control', 'no-store');
     res.json(snapshot);
+  });
+
+  app.get('/api/admin/diagnostics', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(observabilityStore.getSnapshot());
+  });
+
+  app.post('/api/admin/alerts/ack-all', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    const count = observabilityStore.acknowledgeAllAlerts(caller.email || caller.uid);
+    res.json({ ok: true, count });
+  });
+
+  app.post('/api/admin/alerts/:id/ack', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    const alertId = String(req.params.id || '').slice(0, 80);
+    const ok = observabilityStore.acknowledgeAlert(alertId, caller.email || caller.uid);
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  app.delete('/api/admin/crashes', apiHeavyLimiter, async (req, res) => {
+    const caller = await resolveAdminCallerRole(req);
+    if ('status' in caller) {
+      res.status(caller.status).json({ error: caller.error });
+      return;
+    }
+    if (caller.role !== 'owner' && caller.role !== 'admin') {
+      res.status(403).json({ error: 'Only Owner or Admin accounts can clear crash reports.' });
+      return;
+    }
+    observabilityStore.clearCrashes();
+    res.json({ ok: true });
   });
 
   // Safe isolated Python 3.11 helper engine (stdlib-only, no shell, stdin/stdout JSON)

@@ -125,6 +125,7 @@ import {
   resolveEffectiveStreamQuality,
 } from '../utils/bufferingPresets';
 import {
+  formatShortcutDisplay,
   isEditableEventTarget,
   matchShortcutAction,
 } from '../utils/keyboardShortcuts';
@@ -201,6 +202,9 @@ import {
   subscribeSentLinkShares,
 } from '../utils/linkShareService';
 import { requestSafeLinkOpen } from '../utils/safeLinkGuard';
+import { recordVideoFirstFramePerf } from '../utils/perfWatch';
+import { reportStreamEvent } from '../utils/telemetryClient';
+import { markUpdateFirstPlaybackHealthy } from '../utils/updateHealthGuard';
 import {
   SAMPLE_REFERENCE_CHAPTERS,
   fetchYouTubeVideoChapters,
@@ -274,7 +278,21 @@ import {
 } from './player/ReactiveVideoTitle';
 import { useHlsStream } from '../hooks/useHlsStream';
 import { useAudioClipSync } from '../hooks/useAudioClipSync';
-import { PlayerSettingsMenu } from './PlayerSettingsMenu';
+import { useWakeLock } from '../hooks/useWakeLock';
+import {
+  addBreadcrumb,
+  extractSafeHost,
+  setDiagnosticContext,
+} from '../utils/reliabilityLog';
+import { saveSessionPatch } from '../utils/sessionRestore';
+import {
+  deleteDownloadJob,
+  ResumableDownloadJob,
+  runResumableDownloadJob,
+} from '../utils/resumableDownload';
+import { runWithUndo } from '../utils/undoAction';
+import { notifyToast } from './ToastProvider';
+import { PlayerMenuPage, PlayerSettingsMenu } from './PlayerSettingsMenu';
 import { PlaybackHealthCard } from './PlaybackHealthCard';
 import { ScrubberPreview, ScrubberPreviewState } from './ScrubberPreview';
 import { ShaderCanvasOverlay } from './ShaderCanvasOverlay';
@@ -362,6 +380,7 @@ interface SpeedLabProps {
   activeHistoryId: string | null;
   onSetActiveHistoryId: (id: string | null) => void;
   historyPlayRequest: { entry: WatchHistoryEntry; resumeFromSaved: boolean; nonce: number } | null;
+  historyPlayNextRequest?: { entry: WatchHistoryEntry; nonce: number } | null;
   historyQueueRequest: { entry: WatchHistoryEntry; nonce: number } | null;
   historyFileRequest: { file: File; nonce: number } | null;
   defaultUserSpeed?: number;
@@ -387,6 +406,12 @@ interface SpeedLabProps {
     playbackSpeed: number;
   }) => Promise<void>;
   onDismissHandoff?: (sentAtMs: number) => void;
+  initialSessionVideo?: {
+    url: string;
+    title?: string;
+    positionSec: number;
+    speed: number;
+  } | null;
 }
 
 type MediaSourceType =
@@ -438,6 +463,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   activeHistoryId,
   onSetActiveHistoryId,
   historyPlayRequest,
+  historyPlayNextRequest = null,
   historyQueueRequest,
   historyFileRequest,
   defaultUserSpeed = 1,
@@ -452,6 +478,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   incomingHandoff = null,
   onSendToDevice,
   onDismissHandoff,
+  initialSessionVideo = null,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const samplePipVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -536,6 +563,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   );
   const [isPanningVideo, setIsPanningVideo] = useState<boolean>(false);
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState<boolean>(false);
+  const [settingsMenuPageRequest, setSettingsMenuPageRequest] = useState<{
+    page: PlayerMenuPage;
+    nonce: number;
+  } | null>(null);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [hudInteracting, setHudInteracting] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -545,6 +576,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     deltaSec: number;
     direction: 'forward' | 'back';
     nonce: number;
+  } | null>(null);
+  const [gestureFeedback, setGestureFeedback] = useState<{
+    label: string;
+    nonce: number;
+  } | null>(null);
+  const gestureFeedbackTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ ts: number; side: 'left' | 'right' } | null>(null);
+  const touchGestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startVolume: number;
+    rectWidth: number;
+    rectHeight: number;
+    mode: 'pending' | 'volume' | 'cancelled';
+    moved: boolean;
   } | null>(null);
   const [drawMode, setDrawMode] = useState<boolean>(false);
   const [overlayImage, setOverlayImage] = useState<TempOverlayImage | null>(null);
@@ -599,11 +646,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const togglePlayerPanel = (key: 'speed' | 'audio' | 'chapters' | 'wavelength') => {
     setPlayerPanelsOpen((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem('velox_speedlab_player_panels_v2', JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
+      safeSetStorageItem('velox_speedlab_player_panels_v2', JSON.stringify(next));
       return next;
     });
   };
@@ -627,11 +670,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const toggleLibraryPanel = (key: 'queue' | 'offline') => {
     setLibraryPanelsOpen((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem('velox_speedlab_library_panels_v1', JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
+      safeSetStorageItem('velox_speedlab_library_panels_v1', JSON.stringify(next));
       return next;
     });
   };
@@ -1143,8 +1182,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       setLatestHealthReport(null);
       clearPreloadedNextItem();
     };
+    const onSnapshotRestored = () => {
+      applyingCloudQueueRef.current = true;
+      setQueue(loadValidatedStorage('velox_queue', QueueItemsArraySchema, []));
+    };
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === 'velox_queue') {
+        applyingCloudQueueRef.current = true;
+        setQueue(loadValidatedStorage('velox_queue', QueueItemsArraySchema, []));
+      }
+    };
     window.addEventListener('velox:session-reset', onSessionReset);
-    return () => window.removeEventListener('velox:session-reset', onSessionReset);
+    window.addEventListener('velox:snapshot-restored', onSnapshotRestored);
+    window.addEventListener('storage', onStorageSync);
+    return () => {
+      window.removeEventListener('velox:session-reset', onSessionReset);
+      window.removeEventListener('velox:snapshot-restored', onSnapshotRestored);
+      window.removeEventListener('storage', onStorageSync);
+    };
   }, []);
 
   // Clear YouTube recovery overlay whenever the loaded source changes
@@ -2559,6 +2614,131 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
+  // Keep the device screen awake during active visible playback
+  useWakeLock(isPlaying);
+
+  // Sleep Timer state with optional 30-second volume fade-out
+  const [sleepTimerMode, setSleepTimerMode] = useState<'off' | 'duration' | 'end-of-video'>('off');
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null);
+  const [sleepTimerFadeEnabled, setSleepTimerFadeEnabled] = useState<boolean>(true);
+  const sleepTimerEndsAtRef = useRef<number | null>(null);
+  const sleepPreFadeVolumeRef = useRef<number | null>(null);
+
+  const restoreSleepFadeVolume = useCallback(() => {
+    if (sleepPreFadeVolumeRef.current !== null) {
+      const saved = sleepPreFadeVolumeRef.current;
+      sleepPreFadeVolumeRef.current = null;
+      setVolumeBoost(saved);
+    }
+  }, []);
+
+  const cancelSleepTimer = useCallback(() => {
+    sleepTimerEndsAtRef.current = null;
+    setSleepTimerMode('off');
+    setSleepTimerRemainingSec(null);
+    restoreSleepFadeVolume();
+  }, [restoreSleepFadeVolume]);
+
+  const setSleepTimerMinutes = useCallback(
+    (minutes: number) => {
+      const safeMins = Math.max(1, Math.min(480, Math.round(minutes)));
+      restoreSleepFadeVolume();
+      sleepTimerEndsAtRef.current = Date.now() + safeMins * 60_000;
+      setSleepTimerMode('duration');
+      setSleepTimerRemainingSec(safeMins * 60);
+      addBreadcrumb('timer', `Sleep timer set for ${safeMins}m`);
+      notifyToast({
+        kind: 'info',
+        title: `Sleep timer set for ${safeMins} min`,
+        description: sleepTimerFadeEnabled
+          ? 'Volume will fade out over the final 30 seconds.'
+          : 'Playback will pause when time runs out.',
+        durationMs: 3200,
+      });
+    },
+    [restoreSleepFadeVolume, sleepTimerFadeEnabled]
+  );
+
+  const setSleepTimerEndOfVideo = useCallback(() => {
+    restoreSleepFadeVolume();
+    sleepTimerEndsAtRef.current = null;
+    setSleepTimerMode('end-of-video');
+    setSleepTimerRemainingSec(null);
+    addBreadcrumb('timer', 'Sleep timer set for end of video');
+    notifyToast({
+      kind: 'info',
+      title: 'Sleep timer: End of video',
+      description: 'Playback will pause after this video finishes.',
+      durationMs: 3200,
+    });
+  }, [restoreSleepFadeVolume]);
+
+  const volumeBoostRef = useRef<number>(volumeBoost);
+  volumeBoostRef.current = volumeBoost;
+
+  useEffect(() => {
+    if (sleepTimerMode !== 'duration' || sleepTimerEndsAtRef.current === null) return;
+    const tick = () => {
+      const endsAt = sleepTimerEndsAtRef.current;
+      if (endsAt === null) return;
+      const remaining = Math.max(0, (endsAt - Date.now()) / 1000);
+      setSleepTimerRemainingSec(remaining);
+      if (sleepTimerFadeEnabled && remaining <= 30 && remaining > 0) {
+        if (sleepPreFadeVolumeRef.current === null) {
+          sleepPreFadeVolumeRef.current = volumeBoostRef.current;
+        }
+        const ratio = Math.max(0, Math.min(1, remaining / 30));
+        const faded = Math.round((sleepPreFadeVolumeRef.current || 100) * ratio);
+        setVolumeBoost(faded);
+      }
+      if (remaining <= 0) {
+        sleepTimerEndsAtRef.current = null;
+        setSleepTimerMode('off');
+        setSleepTimerRemainingSec(null);
+        const media = getActiveMedia();
+        if (media) media.pause();
+        if (samplePipVideoRef.current && !samplePipVideoRef.current.paused) {
+          samplePipVideoRef.current.pause();
+        }
+        setIsPlaying(false);
+        restoreSleepFadeVolume();
+        addBreadcrumb('timer', 'Sleep timer finished — paused playback');
+        notifyToast({
+          kind: 'info',
+          title: 'Sleep timer finished',
+          description: 'Playback paused and volume restored.',
+          durationMs: 4500,
+        });
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [sleepTimerMode, sleepTimerFadeEnabled, restoreSleepFadeVolume]);
+
+  // Keep diagnostic recovery context fresh (title + safe host only)
+  useEffect(() => {
+    const host = extractSafeHost(activeOriginalUrl || activeMediaUrl || sourceType);
+    setDiagnosticContext({ videoTitle: sourceLabel || '', videoHost: host });
+  }, [sourceLabel, activeOriginalUrl, activeMediaUrl, sourceType]);
+
+  // Persist last active remote video for session restore (throttled)
+  const lastSessionSaveRef = useRef<number>(0);
+  useEffect(() => {
+    if (sourceType === 'sample' || !activeOriginalUrl || activeMediaUrl.startsWith('blob:')) return;
+    const now = Date.now();
+    if (now - lastSessionSaveRef.current < 1500 && isPlaying) return;
+    lastSessionSaveRef.current = now;
+    saveSessionPatch({
+      activeVideo: {
+        url: activeOriginalUrl,
+        title: sourceLabel || '',
+        positionSec: Math.max(0, Math.round(currentTime)),
+        speed,
+      },
+    });
+  }, [sourceType, activeOriginalUrl, activeMediaUrl, sourceLabel, currentTime, speed, isPlaying]);
+
   const toggleMute = () => {
     setIsMuted((prev) => {
       const next = !prev;
@@ -3443,6 +3623,35 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   }, []);
 
+  const focusPlayerStage = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const el = playerContainerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      el.focus({ preventScroll: true });
+    });
+  }, []);
+
+  const showGestureLabel = useCallback((label: string, durationMs = 950) => {
+    setGestureFeedback({ label, nonce: Date.now() });
+    if (gestureFeedbackTimerRef.current !== null) {
+      window.clearTimeout(gestureFeedbackTimerRef.current);
+    }
+    gestureFeedbackTimerRef.current = window.setTimeout(() => {
+      setGestureFeedback(null);
+      gestureFeedbackTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  const openPlayerMenuToPage = useCallback((page: PlayerMenuPage) => {
+    setSettingsMenuPageRequest({ page, nonce: Date.now() });
+    setIsSettingsMenuOpen(true);
+    revealControls();
+  }, []);
+
   const handlePlayQueueItem = (item: QueueItem) => {
     requestSafeLinkOpen({
       url: item.url,
@@ -3459,6 +3668,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           queueItemId: item.id,
           titleOverride: preloaded?.preview?.title || item.title,
         });
+        focusPlayerStage();
       },
     });
   };
@@ -3473,8 +3683,23 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       titleOverride: entry.title,
       resumeSec,
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [historyPlayRequest?.nonce]);
+    focusPlayerStage();
+  }, [historyPlayRequest?.nonce, focusPlayerStage]);
+
+  const didRestoreSessionVideoRef = useRef(false);
+  useEffect(() => {
+    if (didRestoreSessionVideoRef.current || !initialSessionVideo?.url) return;
+    didRestoreSessionVideoRef.current = true;
+    setCustomUrlInput(initialSessionVideo.url);
+    if (Number.isFinite(initialSessionVideo.speed) && initialSessionVideo.speed >= 0.25) {
+      setSpeed(Math.min(20, initialSessionVideo.speed));
+    }
+    addBreadcrumb('nav', 'Restored last video session');
+    void loadVideoUrl(initialSessionVideo.url, {
+      titleOverride: initialSessionVideo.title || undefined,
+      resumeSec: initialSessionVideo.positionSec > 1 ? initialSessionVideo.positionSec : 0,
+    });
+  }, [initialSessionVideo]);
 
   useEffect(() => {
     if (!historyQueueRequest) return;
@@ -3518,10 +3743,59 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   }, [historyQueueRequest?.nonce]);
 
   useEffect(() => {
+    if (!historyPlayNextRequest) return;
+    const { entry } = historyPlayNextRequest;
+    if (!entry.url) return;
+    const host = (entry.hostname || '').toLowerCase();
+    const badge: QueueItem['sourceKind'] =
+      entry.sourceKind === 'youtube'
+        ? 'YouTube'
+        : entry.sourceKind === 'vimeo'
+          ? 'Vimeo'
+          : entry.sourceKind === 'hls'
+            ? 'HLS'
+            : host.includes('odysee.com') || host.includes('lbry.tv')
+              ? 'Odysee'
+              : host.includes('rumble.com')
+                ? 'Rumble'
+                : host.includes('bitchute.com')
+                  ? 'BitChute'
+                  : host.includes('twitch.tv')
+                    ? 'Twitch'
+                    : 'Direct';
+    const nextItem: QueueItem = {
+      id: `q-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      url: entry.url,
+      title: entry.title,
+      hostname: entry.hostname || 'video',
+      sourceKind: badge,
+      thumbnailUrl:
+        entry.thumbnailUrl && /^https?:\/\//i.test(entry.thumbnailUrl)
+          ? entry.thumbnailUrl
+          : undefined,
+      durationSec: entry.durationSec > 0 ? entry.durationSec : undefined,
+      addedAt: Date.now(),
+    };
+    setQueue((prev) => {
+      const filtered = prev.filter((q) => q.url !== nextItem.url);
+      const activeIdx = activeQueueId ? filtered.findIndex((q) => q.id === activeQueueId) : -1;
+      const insertAt = activeIdx >= 0 ? activeIdx + 1 : 0;
+      const copy = [...filtered];
+      copy.splice(insertAt, 0, nextItem);
+      return copy;
+    });
+    notifyToast({
+      kind: 'success',
+      title: 'Queued to play next',
+      description: entry.title,
+    });
+  }, [historyPlayNextRequest?.nonce, activeQueueId]);
+
+  useEffect(() => {
     if (!historyFileRequest) return;
     loadLocalFile(historyFileRequest.file);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [historyFileRequest?.nonce]);
+    focusPlayerStage();
+  }, [historyFileRequest?.nonce, focusPlayerStage]);
 
   // Live Link Preview before opening when typing or pasting a URL in Speed Lab
   useEffect(() => {
@@ -3798,11 +4072,66 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     });
   };
 
+  const handleReorderQueueItem = (
+    fromId: string,
+    toId: string,
+    placement: 'before' | 'after'
+  ) => {
+    if (fromId === toId) return;
+    setQueue((prev) => {
+      const fromIdx = prev.findIndex((item) => item.id === fromId);
+      const toIdx = prev.findIndex((item) => item.id === toId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      let insertIdx = next.findIndex((item) => item.id === toId);
+      if (placement === 'after') insertIdx += 1;
+      next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
+      return next;
+    });
+  };
+
+  const handlePlayQueueItemNext = (item: QueueItem) => {
+    setQueue((prev) => {
+      const fromIdx = prev.findIndex((q) => q.id === item.id);
+      if (fromIdx === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      const activeIdx = activeQueueId ? next.findIndex((q) => q.id === activeQueueId) : -1;
+      const insertIdx = activeIdx >= 0 ? activeIdx + 1 : 0;
+      next.splice(insertIdx, 0, moved);
+      return next;
+    });
+    notifyToast({
+      kind: 'success',
+      title: 'Moved to play next',
+      description: item.title,
+    });
+  };
+
   const handleRemoveQueueItem = (id: string) => {
-    setQueue((prev) => prev.filter((item) => item.id !== id));
-    if (activeQueueId === id) {
-      setActiveQueueId(null);
-    }
+    const idx = queue.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const removedItem = queue[idx];
+    const wasActive = activeQueueId === id;
+    runWithUndo({
+      id: `remove-queue-${id}`,
+      title: 'Removed from queue',
+      description: removedItem.title || removedItem.hostname,
+      onApply: () => {
+        setQueue((prev) => prev.filter((item) => item.id !== id));
+        if (wasActive) setActiveQueueId(null);
+      },
+      onUndo: () => {
+        setQueue((prev) => {
+          if (prev.some((item) => item.id === removedItem.id)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(idx, next.length), 0, removedItem);
+          return next;
+        });
+        if (wasActive) setActiveQueueId(id);
+      },
+    });
   };
 
   const handleClearQueue = () => {
@@ -4065,6 +4394,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     });
 
     pendingAutoPlayRef.current = true;
+    focusPlayerStage();
   };
 
   const handlePlayOfflineQueue = () => {
@@ -4100,6 +4430,74 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     return null;
   };
 
+  const runOfflineDownloadWithJob = async (params: {
+    jobId?: string;
+    url: string;
+    title: string;
+  }) => {
+    setDownloadError('');
+    setIsDownloadingOffline(true);
+    setDownloadProgressPct(0);
+    setDownloadReceivedMb(0);
+    try {
+      const { job, blob } = await runResumableDownloadJob({
+        id: params.jobId,
+        url: params.url,
+        title: params.title,
+        onProgress: (p) => {
+          setDownloadReceivedMb(p.bytesReceived / (1024 * 1024));
+          setDownloadProgressPct(
+            p.totalBytes > 0 ? Math.min(100, Math.round((p.bytesReceived / p.totalBytes) * 100)) : null
+          );
+        },
+      });
+      const record: OfflineVideoRecord = {
+        id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: params.title || 'Saved Video',
+        sourceUrl: params.url,
+        sourceKind: 'url',
+        mimeType: job.mimeType || blob.type || 'video/mp4',
+        sizeBytes: blob.size,
+        durationSec: duration > 0 ? duration : 0,
+        lastPositionSec: currentTime > 0 ? currentTime : 0,
+        savedAt: Date.now(),
+      };
+      await saveOfflineVideoBlob(record, blob);
+      await deleteDownloadJob(job.id);
+      await onRefreshOfflineRecords();
+      onSetOfflineQueue((prev) => (prev.includes(record.id) ? prev : [...prev, record.id]));
+      notifyToast({
+        kind: 'success',
+        title: 'Saved to Offline Vault',
+        description: record.title,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        notifyToast({
+          kind: 'info',
+          title: 'Download paused',
+          description: 'Resume anytime from the Offline Queue.',
+          durationMs: 3000,
+        });
+        return;
+      }
+      setDownloadError(
+        err instanceof Error ? err.message : 'Unable to save video for offline playback.'
+      );
+    } finally {
+      setIsDownloadingOffline(false);
+      setDownloadProgressPct(null);
+    }
+  };
+
+  const handleResumeDownloadJob = (job: ResumableDownloadJob) => {
+    void runOfflineDownloadWithJob({
+      jobId: job.id,
+      url: job.url,
+      title: job.title,
+    });
+  };
+
   const handleSaveActiveOffline = async () => {
     setDownloadError('');
     if (
@@ -4119,6 +4517,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       setDownloadError(
         'Adaptive HLS (.m3u8) playlists split into many live chunks. Load a direct .mp4/.webm file or import a local video file for offline playback.'
       );
+      return;
+    }
+
+    if (sourceType === 'url' && (activeOriginalUrl || activeMediaUrl)) {
+      await runOfflineDownloadWithJob({
+        url: activeOriginalUrl || activeMediaUrl,
+        title: sourceLabel || 'Saved Video',
+      });
       return;
     }
 
@@ -4232,8 +4638,42 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     });
   };
 
+  const handlePlayOfflineNext = (record: OfflineVideoRecord) => {
+    onSetOfflineQueue((prev) => {
+      const without = prev.filter((qId) => qId !== record.id);
+      const activeIdx = activeOfflineId ? without.indexOf(activeOfflineId) : -1;
+      const insertAt = activeIdx >= 0 ? activeIdx + 1 : 0;
+      const next = [...without];
+      next.splice(insertAt, 0, record.id);
+      return next;
+    });
+    notifyToast({
+      kind: 'success',
+      title: 'Queued to play next offline',
+      description: record.title,
+    });
+  };
+
   const handleRemoveFromOfflineQueue = (id: string) => {
-    onSetOfflineQueue((prev) => prev.filter((qId) => qId !== id));
+    const idx = offlineQueue.indexOf(id);
+    if (idx === -1) return;
+    const rec = offlineRecords.find((r) => r.id === id);
+    runWithUndo({
+      id: `remove-offline-queue-${id}`,
+      title: 'Removed from offline queue',
+      description: rec?.title || 'Saved video',
+      onApply: () => {
+        onSetOfflineQueue((prev) => prev.filter((qId) => qId !== id));
+      },
+      onUndo: () => {
+        onSetOfflineQueue((prev) => {
+          if (prev.includes(id)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(idx, next.length), 0, id);
+          return next;
+        });
+      },
+    });
   };
 
   const handleDeleteOfflineVideo = async (id: string) => {
@@ -4899,6 +5339,22 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       return;
     }
     setIsPlaying(false);
+
+    if (sleepTimerMode === 'end-of-video') {
+      setSleepTimerMode('off');
+      setSleepTimerRemainingSec(null);
+      hasEndedRef.current = true;
+      setHasEnded(true);
+      setAutoplayCountdown(null);
+      addBreadcrumb('timer', 'Sleep timer paused at end of video');
+      notifyToast({
+        kind: 'info',
+        title: 'Sleep timer finished',
+        description: 'Stopped at the end of the current video.',
+        durationMs: 4500,
+      });
+      return;
+    }
 
     // Mark active watch history entry as finished so next load starts at 0:00
     if (recordAppHistory && !privateMode && activeHistoryId && sourceType !== 'sample') {
@@ -5687,8 +6143,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       window.clearTimeout(skipIndicatorTimerRef.current);
       skipIndicatorTimerRef.current = null;
     }
+    if (gestureFeedbackTimerRef.current !== null) {
+      window.clearTimeout(gestureFeedbackTimerRef.current);
+      gestureFeedbackTimerRef.current = null;
+    }
     skipTargetRef.current = null;
     setSkipIndicator(null);
+    setGestureFeedback(null);
   }, [activeVideoKey]);
 
   const triggerSkipWithIndicator = (direction: 'forward' | 'back') => {
@@ -5845,11 +6306,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         revealControls();
         setPlayerPanelsOpen((prev) => {
           const next = { ...prev, wavelength: !prev.wavelength };
-          try {
-            localStorage.setItem('velox_speedlab_player_panels_v2', JSON.stringify(next));
-          } catch {
-            // Ignore storage errors
-          }
+          safeSetStorageItem('velox_speedlab_player_panels_v2', JSON.stringify(next));
           return next;
         });
         return;
@@ -6523,6 +6980,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           throttled={isTabThrottled}
         />
         <div
+          id="velox-player"
+          tabIndex={-1}
           ref={playerContainerRef}
           onMouseMove={revealControls}
           onMouseEnter={revealControls}
@@ -6538,7 +6997,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               setControlsVisible(false);
             }
           }}
-          className={`vx-player-frame vx-vt-player relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
+          className={`vx-player-frame vx-vt-player relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/70 ${
             privateMode ? 'border-[#A78BFA]/55' : 'border-[#00F0FF]/25'
           } ${
             videoTransform.zoom > 1 && !isEmbedSource
@@ -6565,8 +7024,23 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           }}
           onPointerDown={(e) => {
             revealControls();
+            if ((e.target as HTMLElement)?.closest('button, a, input, select, [role="dialog"], [role="menu"]')) {
+              return;
+            }
+            if (e.pointerType === 'touch' && !isEmbedSource && videoTransform.zoom <= 1) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              touchGestureRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                startVolume: volumeBoost,
+                rectWidth: Math.max(1, rect.width),
+                rectHeight: Math.max(1, rect.height),
+                mode: 'pending',
+                moved: false,
+              };
+            }
             if (videoTransform.zoom <= 1 || isEmbedSource) return;
-            if ((e.target as HTMLElement)?.closest('button, a, input, [role="dialog"]')) return;
             panDragRef.current = {
               pointerId: e.pointerId,
               startX: e.clientX,
@@ -6578,6 +7052,29 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             e.currentTarget.setPointerCapture?.(e.pointerId);
           }}
           onPointerMove={(e) => {
+            const tg = touchGestureRef.current;
+            if (tg && tg.pointerId === e.pointerId && e.pointerType === 'touch') {
+              const dx = e.clientX - tg.startX;
+              const dy = e.clientY - tg.startY;
+              if (Math.hypot(dx, dy) > 10) tg.moved = true;
+              const startedOnRightHalf =
+                tg.startX - e.currentTarget.getBoundingClientRect().left >= tg.rectWidth * 0.5;
+              if (tg.mode === 'pending' && tg.moved) {
+                if (Math.abs(dy) > Math.abs(dx) * 1.25 && startedOnRightHalf) {
+                  tg.mode = 'volume';
+                } else {
+                  tg.mode = 'cancelled';
+                }
+              }
+              if (tg.mode === 'volume') {
+                e.preventDefault();
+                const pctDelta = (-dy / Math.max(120, tg.rectHeight * 0.7)) * 100;
+                const nextVol = Math.round(Math.max(0, Math.min(100, tg.startVolume + pctDelta)));
+                setVolumeBoost(nextVol);
+                if (nextVol > 0 && isMuted) setIsMuted(false);
+                showGestureLabel(`Vol ${nextVol}%`, 900);
+              }
+            }
             const drag = panDragRef.current;
             if (!drag || drag.pointerId !== e.pointerId) return;
             const dx = e.clientX - drag.startX;
@@ -6588,11 +7085,37 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               panY: Math.max(-240, Math.min(240, drag.originY + dy)),
             }));
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            const tg = touchGestureRef.current;
+            if (tg && tg.pointerId === e.pointerId && e.pointerType === 'touch') {
+              if (!tg.moved && tg.mode === 'pending' && scrubberCanSeek) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+                const side: 'left' | 'right' | null =
+                  relX <= 0.34 ? 'left' : relX >= 0.66 ? 'right' : null;
+                if (side) {
+                  const now = Date.now();
+                  const prev = lastTapRef.current;
+                  if (prev && prev.side === side && now - prev.ts <= 340) {
+                    const step = appSettings.skipStepSeconds;
+                    triggerSkipWithIndicator(side === 'left' ? 'back' : 'forward');
+                    showGestureLabel(
+                      side === 'left' ? `-${step}s` : `+${step}s`,
+                      900
+                    );
+                    lastTapRef.current = { ts: now, side };
+                  } else {
+                    lastTapRef.current = { ts: now, side };
+                  }
+                }
+              }
+              touchGestureRef.current = null;
+            }
             panDragRef.current = null;
             setIsPanningVideo(false);
           }}
           onPointerCancel={() => {
+            touchGestureRef.current = null;
             panDragRef.current = null;
             setIsPanningVideo(false);
           }}
@@ -6750,8 +7273,32 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 // Ignore inaccessible text tracks
               }
             }}
+            onLoadStart={() => {
+              const mode =
+                recoveryStatus?.step === 'hls-relay' || (activeMediaUrl || '').includes('/api/hls-relay')
+                  ? 'relay'
+                  : proxyAudioEnabled
+                    ? 'proxy'
+                    : 'direct';
+              const target = activeOriginalUrl || activeMediaUrl || '';
+              if (target && sourceType !== 'sample' && sourceType !== 'file') {
+                reportStreamEvent({ host: target, mode, event: 'start' });
+              }
+            }}
             onLoadedData={(e) => {
               setHasFirstFrame(true);
+              markUpdateFirstPlaybackHealthy();
+              const mode =
+                recoveryStatus?.step === 'hls-relay' || (activeMediaUrl || '').includes('/api/hls-relay')
+                  ? 'relay'
+                  : proxyAudioEnabled
+                    ? 'proxy'
+                    : 'direct';
+              const target = activeOriginalUrl || activeMediaUrl || '';
+              if (target && sourceType !== 'sample' && sourceType !== 'file') {
+                reportStreamEvent({ host: target, mode, event: 'first_frame' });
+              }
+              recordVideoFirstFramePerf('studio', Math.min(30_000, Math.round(Math.max(1, e.currentTarget.currentTime * 1000 || 250))));
               syncBufferedFromMedia(e.currentTarget);
               captureActiveVideoHistoryThumbnail(e.currentTarget);
             }}
@@ -6763,11 +7310,36 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 e.currentTarget.play().then(() => setIsPlaying(true)).catch(() => {});
               }
             }}
-            onWaiting={() => setIsBuffering(true)}
-            onStalled={() => setIsBuffering(true)}
+            onWaiting={() => {
+              setIsBuffering(true);
+              const target = activeOriginalUrl || activeMediaUrl || '';
+              if (target && sourceType !== 'sample' && sourceType !== 'file') {
+                const mode =
+                  recoveryStatus?.step === 'hls-relay' || (activeMediaUrl || '').includes('/api/hls-relay')
+                    ? 'relay'
+                    : proxyAudioEnabled
+                      ? 'proxy'
+                      : 'direct';
+                reportStreamEvent({ host: target, mode, event: 'stall' });
+              }
+            }}
+            onStalled={() => {
+              setIsBuffering(true);
+              const target = activeOriginalUrl || activeMediaUrl || '';
+              if (target && sourceType !== 'sample' && sourceType !== 'file') {
+                const mode =
+                  recoveryStatus?.step === 'hls-relay' || (activeMediaUrl || '').includes('/api/hls-relay')
+                    ? 'relay'
+                    : proxyAudioEnabled
+                      ? 'proxy'
+                      : 'direct';
+                reportStreamEvent({ host: target, mode, event: 'stall' });
+              }
+            }}
             onPlaying={() => {
               setHasFirstFrame(true);
               setIsBuffering(false);
+              markUpdateFirstPlaybackHealthy();
             }}
             onProgress={(e) => syncBufferedFromMedia(e.currentTarget)}
             onSeeked={(e) => {
@@ -6826,6 +7398,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             onEnded={handleMediaEnded}
             onError={() => {
               setIsBuffering(false);
+              const failTarget = activeOriginalUrl || activeMediaUrl || '';
+              if (failTarget && sourceType !== 'sample' && sourceType !== 'file') {
+                const mode =
+                  recoveryStatus?.step === 'hls-relay' || (activeMediaUrl || '').includes('/api/hls-relay')
+                    ? 'relay'
+                    : proxyAudioEnabled
+                      ? 'proxy'
+                      : 'direct';
+                reportStreamEvent({ host: failTarget, mode, event: 'fatal_error' });
+              }
               if (sourceType === 'url' && activeMediaUrl) {
                 if (authUser && !proxyAudioEnabled && proxyAutoTriedForRef.current !== activeMediaUrl) {
                   proxyAutoTriedForRef.current = activeMediaUrl;
@@ -7758,6 +8340,109 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             />
           )}
 
+          {/* Centered Touch Gesture Feedback Badge (double-tap seek / right-side volume) */}
+          {gestureFeedback && (
+            <div
+              key={gestureFeedback.nonce}
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 rounded-xl border border-white/20 bg-black/80 px-4 py-2 backdrop-blur-md shadow-xl transition-opacity duration-150"
+            >
+              <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-[#00F0FF] tracking-wide whitespace-nowrap">
+                {gestureFeedback.label}
+              </span>
+            </div>
+          )}
+
+          {/* Clickable Non-Default Active Playback Status Chips */}
+          {(() => {
+            const activeChips: Array<{
+              key: string;
+              label: string;
+              ariaLabel: string;
+              onClick: () => void;
+            }> = [];
+            if (Math.abs(speed - 1) >= 0.01) {
+              activeChips.push({
+                key: 'speed',
+                label: `${Number(speed.toFixed(2))}×`,
+                ariaLabel: `Playback speed ${speed.toFixed(2)}x. Click to adjust.`,
+                onClick: () => {
+                  setPlayerPanelsOpen((prev) => ({ ...prev, speed: true }));
+                  revealControls();
+                },
+              });
+            }
+            if (videoQuality !== 'auto') {
+              activeChips.push({
+                key: 'quality',
+                label: activeQualityLabel || `${videoQuality}p`,
+                ariaLabel: `Video quality ${activeQualityLabel || `${videoQuality}p`}. Click to adjust.`,
+                onClick: () => openPlayerMenuToPage('quality'),
+              });
+            }
+            const subsActive =
+              subtitlesEnabled || (transcript.cues.length > 0 && transcript.overlayEnabled);
+            if (subsActive) {
+              const langCode = (transcript.languageLabel || 'CC').slice(0, 10);
+              activeChips.push({
+                key: 'cc',
+                label: `CC ${langCode}`,
+                ariaLabel: `Subtitles active (${langCode}). Click to open transcript and subtitle controls.`,
+                onClick: () => {
+                  setShowTranscriptDrawer(true);
+                  revealControls();
+                },
+              });
+            }
+            const filterModified =
+              appSettings.videoClarityPreset !== 'standard' ||
+              appSettings.videoBrightness !== 100 ||
+              appSettings.videoContrast !== 100 ||
+              appSettings.videoSaturation !== 100 ||
+              Math.abs(appSettings.videoGamma - 1) >= 0.02 ||
+              appSettings.videoAspectCrop !== 'none' ||
+              customShaderEnabled;
+            if (filterModified) {
+              const filterLabel = customShaderEnabled
+                ? 'Shader'
+                : appSettings.videoClarityPreset !== 'standard'
+                  ? appSettings.videoClarityPreset[0].toUpperCase() +
+                    appSettings.videoClarityPreset.slice(1)
+                  : appSettings.videoAspectCrop !== 'none'
+                    ? appSettings.videoAspectCrop
+                    : 'Filter';
+              activeChips.push({
+                key: 'filter',
+                label: filterLabel,
+                ariaLabel: `Picture filter ${filterLabel} active. Click to adjust.`,
+                onClick: () => openPlayerMenuToPage('clarity'),
+              });
+            }
+            if (activeChips.length === 0) return null;
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`absolute left-2.5 top-2.5 z-30 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-5rem)] transition-opacity duration-200 ${
+                  effectiveControlsVisible ? 'opacity-100' : 'opacity-80'
+                }`}
+              >
+                {activeChips.map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={chip.onClick}
+                    aria-label={chip.ariaLabel}
+                    className="min-h-[28px] px-2.5 rounded-md border border-[#00F0FF]/45 bg-black/70 backdrop-blur-sm font-mono tabular-nums text-[11px] font-semibold text-[#E6F1FF] hover:border-[#00F0FF] hover:text-[#00F0FF] transition whitespace-nowrap shrink-0"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
           {/* Bottom In-Video Overlay Control Bar (stays persistently visible when video ends) */}
           <div
             onMouseEnter={() => {
@@ -7994,12 +8679,13 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                         )
                       }
                       data-tip={hasEnded ? 'Replay' : isPlaying ? 'Pause' : 'Play'}
+                      data-vx-kbd={formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)}
                       title={
                         hasEnded
-                          ? 'Replay from start (Space)'
+                          ? `Replay from start (${formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)})`
                           : isPlaying
-                            ? 'Pause (Space)'
-                            : 'Play (Space)'
+                            ? `Pause (${formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)})`
+                            : `Play (${formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)})`
                       }
                       aria-label={
                         hasEnded
@@ -8008,7 +8694,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                             ? 'Pause playback'
                             : 'Start playback'
                       }
-                      className="vx-tip vx-tip-start min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#00F0FF] text-[#07080D] hover:opacity-90 active:scale-95 transition shrink-0"
+                      className="vx-tip vx-tip-start min-h-[38px] min-w-[38px] px-2 flex items-center justify-center gap-1 rounded-lg bg-[#00F0FF] text-[#07080D] hover:opacity-90 active:scale-95 transition shrink-0"
                     >
                       {hasEnded ? (
                         <RotateCcw className="w-4 h-4" />
@@ -8017,6 +8703,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       ) : (
                         <Play className="w-4 h-4" />
                       )}
+                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 bg-black/15 border-black/25 text-[#07080D] shadow-none">
+                        {formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)}
+                      </kbd>
                     </button>
                   )}
 
@@ -8097,15 +8786,19 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     type="button"
                     onClick={() => runGuardedAction('mute-toggle', toggleMute, 200)}
                     data-tip={isMuted ? 'Unmute' : 'Mute'}
-                    title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+                    data-vx-kbd={formatShortcutDisplay(appSettings.keyboardShortcuts.muteToggle)}
+                    title={`${isMuted ? 'Unmute' : 'Mute'} (${formatShortcutDisplay(appSettings.keyboardShortcuts.muteToggle)})`}
                     aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-                    className="vx-tip min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition shrink-0"
+                    className="vx-tip min-h-[38px] min-w-[38px] px-1.5 flex items-center justify-center gap-1 rounded-lg bg-black/45 border border-white/15 text-white hover:border-[#00F0FF]/60 transition shrink-0"
                   >
                     {isMuted ? (
                       <VolumeX className="w-4 h-4 text-[#FF6B9A]" />
                     ) : (
                       <Volume2 className="w-4 h-4 text-[#00F0FF]" />
                     )}
+                    <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 opacity-75">
+                      {formatShortcutDisplay(appSettings.keyboardShortcuts.muteToggle)}
+                    </kbd>
                   </button>
 
                   {queue.length > 0 && (
@@ -8332,6 +9025,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     transcriptOpen={showTranscriptDrawer}
                     transcriptLineCount={transcript.cues.length}
                     onToggleTranscript={() => setShowTranscriptDrawer((prev) => !prev)}
+                    sleepTimerMode={sleepTimerMode}
+                    sleepTimerRemainingSec={sleepTimerRemainingSec}
+                    sleepTimerFadeEnabled={sleepTimerFadeEnabled}
+                    onSetSleepTimerMinutes={setSleepTimerMinutes}
+                    onSetSleepTimerEndOfVideo={setSleepTimerEndOfVideo}
+                    onCancelSleepTimer={cancelSleepTimer}
+                    onToggleSleepTimerFade={() => setSleepTimerFadeEnabled((prev) => !prev)}
+                    requestedPage={settingsMenuPageRequest}
                   />
 
                   <button
@@ -8358,10 +9059,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                           ? 'Exit fullscreen'
                           : 'Enter fullscreen'
                     }
-                    className={`vx-tip vx-tip-end min-h-[38px] flex items-center justify-center gap-1.5 rounded-lg border transition ${
+                    className={`vx-tip vx-tip-end min-h-[38px] flex items-center justify-center gap-1 rounded-lg border transition ${
                       exitFullscreenArmed
                         ? 'px-2.5 bg-[#FF2A6D] border-[#FF2A6D] text-white'
-                        : 'min-w-[38px] bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
+                        : 'min-w-[38px] px-1.5 bg-black/45 border-white/15 text-white hover:border-[#00F0FF]/60'
                     }`}
                   >
                     {exitFullscreenArmed ? (
@@ -8373,6 +9074,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       <Minimize className="w-4 h-4 text-[#00F0FF]" />
                     ) : (
                       <Maximize className="w-4 h-4" />
+                    )}
+                    {!exitFullscreenArmed && (
+                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 opacity-75">F</kbd>
                     )}
                   </button>
                 </div>
@@ -8811,8 +9515,14 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                           <AudioWaveform className="w-4 h-4 text-[#00F0FF] shrink-0" />
                           <span className="truncate">Video Wavelength</span>
                         </span>
-                        <span className="font-mono-tabular text-[11px] font-bold shrink-0 text-[#8A9BB8]">
-                          {playerPanelsOpen.wavelength ? 'Open' : 'W'}
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          {playerPanelsOpen.wavelength ? (
+                            <span className="font-mono-tabular text-[11px] font-bold text-[#00F0FF]">
+                              Open
+                            </span>
+                          ) : (
+                            <kbd className="hidden sm:inline-flex text-[10px]">W</kbd>
+                          )}
                         </span>
                       </button>
 
@@ -8884,8 +9594,12 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                           <Captions className="w-4 h-4 text-[#00F0FF] shrink-0" />
                           <span className="truncate">AI Transcript</span>
                         </span>
-                        <span className="font-mono-tabular text-[11px] text-[#8A9BB8] shrink-0">
-                          {showTranscriptDrawer ? 'Open' : 'T'}
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          {showTranscriptDrawer ? (
+                            <span className="font-mono-tabular text-[11px] text-[#00F0FF]">Open</span>
+                          ) : (
+                            <kbd className="hidden sm:inline-flex text-[10px]">T</kbd>
+                          )}
                         </span>
                       </button>
                     </div>
@@ -9228,7 +9942,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 onAddCurrentLinkToQueue={handleAddCurrentLinkToQueue}
                 onInsertLinks={handleInsertLinks}
                 onPlayQueueItem={handlePlayQueueItem}
+                onPlayQueueItemNext={handlePlayQueueItemNext}
                 onMoveQueueItem={handleMoveQueueItem}
+                onReorderQueueItem={handleReorderQueueItem}
                 onRemoveQueueItem={handleRemoveQueueItem}
                 onClearQueue={handleClearQueue}
                 onToggleAutoAdvance={onToggleAutoNext}
@@ -9266,6 +9982,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   onDownloadActiveToDevice={() => void handleDownloadActiveToDevice()}
                   onImportLocalToOffline={(file) => void handleImportLocalToOffline(file)}
                   onPlayOfflineVideo={(rec, resume) => void handlePlayOfflineVideo(rec, resume)}
+                  onPlayOfflineNext={handlePlayOfflineNext}
                   onPlayOfflineQueue={handlePlayOfflineQueue}
                   onAddToOfflineQueue={(id) =>
                     onSetOfflineQueue((prev) => (prev.includes(id) ? prev : [...prev, id]))
@@ -9274,6 +9991,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   onRemoveFromOfflineQueue={handleRemoveFromOfflineQueue}
                   onToggleAutoAdvanceOffline={() => setOfflineAutoAdvance((prev) => !prev)}
                   onDeleteOfflineVideo={(id) => void handleDeleteOfflineVideo(id)}
+                  onResumeDownloadJob={handleResumeDownloadJob}
                   onClose={() => toggleLibraryPanel('offline')}
                 />
               </Suspense>

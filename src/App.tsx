@@ -80,8 +80,10 @@ import {
   InjectorConfigSchema,
   loadValidatedStorage,
   OfflineQueueSchema,
+  safeSetStorageItem,
   SiteRulesArraySchema,
   SpeedPresetsArraySchema,
+  WatchHistoryArraySchema,
   WatchHistoryEntrySchema,
 } from './utils/runtimeValidation';
 import {
@@ -153,6 +155,22 @@ import {
   markWelcomeTourSeen,
   resetWelcomeTourSeen,
 } from './utils/onboarding';
+import { SwUpdateBanner } from './components/SwUpdateBanner';
+import { addBreadcrumb, setDiagnosticContext } from './utils/reliabilityLog';
+import { createRestorePoint } from './utils/restorePoints';
+import {
+  loadSavedSession,
+  saveSessionPatch,
+  shouldAutoRestoreSession,
+} from './utils/sessionRestore';
+import { runWithUndo } from './utils/undoAction';
+import { WhatsNewModal } from './components/WhatsNewModal';
+import { hasUnseenWhatsNew, markWhatsNewSeen } from './utils/whatsNew';
+import { useAutoHideHeader } from './hooks/useAutoHideHeader';
+import { useServiceStatus } from './hooks/useServiceStatus';
+import { ServiceStatusBadge } from './components/ServiceStatusBadge';
+import { notifyPerfScreenChange, startPerfWatch } from './utils/perfWatch';
+import { recordFeatureOutcome, reportCrash } from './utils/telemetryClient';
 
 const ADMIN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const ADMIN_IDLE_WARN_SEC = 60;
@@ -283,18 +301,56 @@ const DEFAULT_CONFIG: InjectorConfig = {
 
 export default function App() {
   const [appSettings, setAppSettings] = useState<VeloxAppSettings>(() => loadVeloxSettings());
+  const savedSessionRef = useRef(shouldAutoRestoreSession() ? loadSavedSession() : null);
+  const [initialSessionVideo] = useState(() => savedSessionRef.current?.activeVideo ?? null);
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     try {
       if (window.location.hash.toLowerCase() === '#admin') return 'admin';
+      const restoredTab = savedSessionRef.current?.activeTab;
+      if (restoredTab && restoredTab !== 'admin') {
+        return restoredTab as AppTab;
+      }
       const initialSettings = loadVeloxSettings();
       return initialSettings.defaultLandingTab || 'studio';
     } catch {
       return 'studio';
     }
   });
+  const suppressCrossTabWriteRef = useRef(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
   const [welcomeTourOpen, setWelcomeTourOpen] = useState<boolean>(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState<boolean>(false);
+  const [headerFocusWithin, setHeaderFocusWithin] = useState<boolean>(false);
+  const pendingWhatsNewAfterTourRef = useRef(false);
   const headerRef = useRef<HTMLElement | null>(null);
+  const headerHiddenOnMobile = useAutoHideHeader(
+    mobileMoreOpen || welcomeTourOpen || whatsNewOpen || headerFocusWithin
+  );
+  const serviceStatus = useServiceStatus();
+
+  useEffect(() => {
+    startPerfWatch(activeTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    notifyPerfScreenChange(activeTab);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const onEvicted = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      notifyToast({
+        kind: 'warning',
+        title:
+          detail?.message ||
+          'Browser storage was nearly full. Cleared oldest temporary caches so your save succeeded.',
+        durationMs: 6500,
+      });
+    };
+    window.addEventListener('velox:storage-evicted', onEvicted);
+    return () => window.removeEventListener('velox:storage-evicted', onEvicted);
+  }, []);
 
   useEffect(() => {
     const el = headerRef.current;
@@ -310,9 +366,17 @@ export default function App() {
   }, [appSettings.compactHeaderEnabled]);
 
   useEffect(() => {
-    if (hasSeenWelcomeTour()) return;
-    const timer = window.setTimeout(() => setWelcomeTourOpen(true), 420);
-    return () => window.clearTimeout(timer);
+    if (!hasSeenWelcomeTour()) {
+      if (hasUnseenWhatsNew()) {
+        pendingWhatsNewAfterTourRef.current = true;
+      }
+      const timer = window.setTimeout(() => setWelcomeTourOpen(true), 420);
+      return () => window.clearTimeout(timer);
+    }
+    if (hasUnseenWhatsNew()) {
+      const timer = window.setTimeout(() => setWhatsNewOpen(true), 480);
+      return () => window.clearTimeout(timer);
+    }
   }, []);
   const [presets, setPresets] = useState<SpeedPreset[]>(() =>
     loadValidatedStorage('velox_presets', SpeedPresetsArraySchema, DEFAULT_PRESETS)
@@ -395,6 +459,10 @@ export default function App() {
     entry: WatchHistoryEntry;
     nonce: number;
   } | null>(null);
+  const [historyPlayNextRequest, setHistoryPlayNextRequest] = useState<{
+    entry: WatchHistoryEntry;
+    nonce: number;
+  } | null>(null);
   const [historyFileRequest, setHistoryFileRequest] = useState<{
     file: File;
     nonce: number;
@@ -449,12 +517,9 @@ export default function App() {
 
   useEffect(() => {
     applyVeloxTheme(effectiveThemeId, eyeComfortDim);
-    try {
-      localStorage.setItem(VELOX_THEME_STORAGE_KEY, themeId);
-      localStorage.setItem(VELOX_EYE_COMFORT_KEY, String(eyeComfortDim));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem(VELOX_THEME_STORAGE_KEY, themeId);
+    safeSetStorageItem(VELOX_EYE_COMFORT_KEY, String(eyeComfortDim));
   }, [effectiveThemeId, themeId, eyeComfortDim]);
 
   const [userCustomization, setUserCustomization] = useState<UserCustomization>(() =>
@@ -626,10 +691,16 @@ export default function App() {
         );
         setSyncStatus('synced');
         setLastSyncedAt(Date.now());
-      } catch {
+        recordFeatureOutcome('cloud_sync', true);
+      } catch (syncErr) {
         // Re-mark dirty if flush failed so retry happens on next edit or Sync Now
         for (const docId of pending) dirtyDocsRef.current.add(docId);
         setSyncStatus('error');
+        recordFeatureOutcome(
+          'cloud_sync',
+          false,
+          syncErr instanceof Error ? syncErr.message : 'Cloud sync failed'
+        );
       }
     },
     [clearAllSyncTimers]
@@ -699,6 +770,7 @@ export default function App() {
         if (mode === 'refresh' && dirtyDocsRef.current.size > 0) {
           await flushDirtyDocsForUid(uid);
         }
+        void createRestorePoint('Pre-sync');
         const snap = await fetchUserSyncSnapshot(uid);
         const local = latestLocalStateRef.current;
         const meta = syncMetaRef.current;
@@ -1188,6 +1260,7 @@ export default function App() {
   }, [adminUser, clearAllSyncTimers, flushDirtyDocsForUid, handleVeloxSignOut]);
 
   const handleClearAllLocalData = useCallback(async () => {
+    await createRestorePoint('Pre-clear all data');
     clearAllSyncTimers();
     dirtyDocsRef.current.clear();
     lockVaultNow();
@@ -1292,6 +1365,7 @@ export default function App() {
 
   const handleImportBackup = useCallback(
     (payload: CustomizationBackupPayload) => {
+      void createRestorePoint('Pre-import backup');
       if (payload.themeId && VELOX_THEMES.some((t) => t.id === payload.themeId)) {
         setThemeId(payload.themeId);
       }
@@ -1655,12 +1729,22 @@ export default function App() {
         return;
       }
       setRuntimeError(msg.slice(0, 220));
+      reportCrash({
+        source: 'unhandled-rejection',
+        errorText: msg.slice(0, 260),
+        stack: reason instanceof Error ? reason.stack : undefined,
+      });
     };
     const onWindowError = (event: ErrorEvent) => {
       const msg = event.message || '';
       if (!msg || msg.toLowerCase().includes('resizeobserver')) return;
       if (event.filename && !event.filename.includes(window.location.origin)) return;
       setRuntimeError(msg.slice(0, 220));
+      reportCrash({
+        source: 'window-error',
+        errorText: msg.slice(0, 260),
+        stack: event.error instanceof Error ? event.error.stack : undefined,
+      });
     };
     window.addEventListener('unhandledrejection', onUnhandledRejection);
     window.addEventListener('error', onWindowError);
@@ -1685,88 +1769,200 @@ export default function App() {
   }, [refreshOfflineRecords]);
 
   useEffect(() => {
+    if (suppressCrossTabWriteRef.current) return;
     saveVeloxSettings(appSettings);
   }, [appSettings]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('velox_auto_next', String(autoNext));
-    } catch {
-      // Ignore storage errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem('velox_auto_next', String(autoNext));
   }, [autoNext]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
-    } catch {
-      // Ignore storage errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
-  const handleClearOfflineDownloads = useCallback(async () => {
-    await clearAllOfflineVideos();
-    setOfflineRecords([]);
-    setOfflineQueue([]);
-  }, []);
+  const handleClearOfflineDownloads = useCallback(() => {
+    if (offlineRecords.length === 0 && offlineQueue.length === 0) return;
+    const prevRecords = [...offlineRecords];
+    const prevQueue = [...offlineQueue];
+    void createRestorePoint('Pre-clear vault');
+    runWithUndo({
+      id: 'clear-offline-vault',
+      title: `Cleared ${prevRecords.length} offline video${prevRecords.length === 1 ? '' : 's'}`,
+      description: 'Offline files will be deleted in 6 seconds.',
+      onApply: () => {
+        setOfflineRecords([]);
+        setOfflineQueue([]);
+      },
+      onUndo: () => {
+        setOfflineRecords(prevRecords);
+        setOfflineQueue(prevQueue);
+      },
+      onCommit: () => {
+        void clearAllOfflineVideos();
+      },
+    });
+  }, [offlineRecords, offlineQueue]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('velox_presets', JSON.stringify(presets));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem('velox_presets', JSON.stringify(presets));
   }, [presets]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('velox_rules', JSON.stringify(rules));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem('velox_rules', JSON.stringify(rules));
   }, [rules]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('velox_injector_config', JSON.stringify(injectorConfig));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem('velox_injector_config', JSON.stringify(injectorConfig));
   }, [injectorConfig]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(APP_WATCH_HISTORY_STORAGE_KEY, JSON.stringify(appHistory));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem(APP_WATCH_HISTORY_STORAGE_KEY, JSON.stringify(appHistory));
   }, [appHistory]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(APP_WATCH_HISTORY_RECORDING_KEY, String(recordAppHistory));
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (suppressCrossTabWriteRef.current) return;
+    safeSetStorageItem(APP_WATCH_HISTORY_RECORDING_KEY, String(recordAppHistory));
   }, [recordAppHistory]);
+
+  // Surface storage quota/write errors as a throttled warning toast
+  useEffect(() => {
+    const onStorageError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string; reason?: string }>).detail;
+      notifyToast({
+        kind: 'warning',
+        title: 'Unable to save changes locally',
+        description: detail?.reason
+          ? `${detail.reason}. Check Settings → Storage Health.`
+          : 'Browser storage may be full. Check Settings → Storage Health.',
+        durationMs: 6000,
+      });
+    };
+    window.addEventListener('velox:storage-write-error', onStorageError);
+    return () => window.removeEventListener('velox:storage-write-error', onStorageError);
+  }, []);
+
+  // Track active tab for recovery reports & session restore, plus per-tab scroll position
+  useEffect(() => {
+    setDiagnosticContext({ activeTab });
+    addBreadcrumb('nav', `Switched to ${activeTab}`);
+    if (activeTab !== 'admin') {
+      saveSessionPatch({ activeTab });
+    }
+    const savedScroll = savedSessionRef.current?.scrollByTab?.[activeTab];
+    if (typeof savedScroll === 'number' && savedScroll > 0) {
+      const t = window.setTimeout(() => {
+        window.scrollTo({ top: savedScroll, behavior: 'auto' });
+      }, 60);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [activeTab]);
+
+  useEffect(() => {
+    let timerId: number | null = null;
+    const persistScroll = () => {
+      if (activeTab === 'admin') return;
+      const y = Math.round(window.scrollY || 0);
+      if (savedSessionRef.current) {
+        savedSessionRef.current.scrollByTab = {
+          ...savedSessionRef.current.scrollByTab,
+          [activeTab]: y,
+        };
+      }
+      saveSessionPatch({ activeTab, scrollTab: activeTab, scrollY: y });
+    };
+    const onScroll = () => {
+      if (timerId !== null) return;
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        persistScroll();
+      }, 600);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', persistScroll);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', persistScroll);
+    };
+  }, [activeTab]);
+
+  // Share state live across open tabs via storage event + reload on restore point rollback
+  useEffect(() => {
+    const reloadKey = (key: string | null) => {
+      suppressCrossTabWriteRef.current = true;
+      try {
+        if (!key || key === 'velox_app_settings') {
+          setAppSettings(loadVeloxSettings());
+        }
+        if (!key || key === VELOX_THEME_STORAGE_KEY) {
+          const saved = localStorage.getItem(VELOX_THEME_STORAGE_KEY) as VeloxThemeId | null;
+          if (saved && VELOX_THEMES.some((t) => t.id === saved)) {
+            setThemeId(saved);
+          }
+        }
+        if (!key || key === VELOX_EYE_COMFORT_KEY) {
+          setEyeComfortDim(localStorage.getItem(VELOX_EYE_COMFORT_KEY) === 'true');
+        }
+        if (!key || key === 'velox_presets') {
+          const nextPresets = loadValidatedStorage('velox_presets', SpeedPresetsArraySchema, []);
+          if (nextPresets.length > 0) setPresets(nextPresets);
+        }
+        if (!key || key === 'velox_rules') {
+          setRules(loadValidatedStorage('velox_rules', SiteRulesArraySchema, []));
+        }
+        if (!key || key === 'velox_injector_config') {
+          setInjectorConfig((prev) =>
+            loadValidatedStorage('velox_injector_config', InjectorConfigSchema, prev)
+          );
+        }
+        if (!key || key === OFFLINE_QUEUE_STORAGE_KEY) {
+          setOfflineQueue(loadValidatedStorage(OFFLINE_QUEUE_STORAGE_KEY, OfflineQueueSchema, []));
+        }
+        if (!key || key === APP_WATCH_HISTORY_STORAGE_KEY) {
+          setAppHistory(loadValidatedStorage(APP_WATCH_HISTORY_STORAGE_KEY, WatchHistoryArraySchema, []));
+        }
+        if (!key || key === 'velox_auto_next') {
+          const raw = localStorage.getItem('velox_auto_next');
+          if (raw === 'true' || raw === 'false') setAutoNext(raw === 'true');
+        }
+      } finally {
+        window.setTimeout(() => {
+          suppressCrossTabWriteRef.current = false;
+        }, 0);
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key) reloadKey(e.key);
+    };
+    const onSnapshotRestored = () => {
+      reloadKey(null);
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('velox:snapshot-restored', onSnapshotRestored);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('velox:snapshot-restored', onSnapshotRestored);
+    };
+  }, []);
 
   const handleUpdateInjectorConfig = (next: InjectorConfig) => {
     if (next.autoPictureInPicture !== injectorConfig.autoPictureInPicture) {
-      try {
-        localStorage.setItem('velox_auto_pip_user_set', '1');
-      } catch {
-        // Ignore storage errors
-      }
+      safeSetStorageItem('velox_auto_pip_user_set', '1');
     }
     setInjectorConfig(next);
   };
 
   const handleToggleAutoPictureInPicture = () => {
-    try {
-      localStorage.setItem('velox_auto_pip_user_set', '1');
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetStorageItem('velox_auto_pip_user_set', '1');
     setInjectorConfig((prev) => ({
       ...prev,
       autoPictureInPicture: !prev.autoPictureInPicture,
@@ -1960,6 +2156,26 @@ export default function App() {
           reducedMotion={appSettings.uiReducedMotion}
         />
         <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
+          {/* Keyboard skip link visible on first Tab press */}
+          <a
+            href="#velox-player"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('studio');
+              window.requestAnimationFrame(() => {
+                window.requestAnimationFrame(() => {
+                  const target = document.getElementById('velox-player');
+                  if (target) {
+                    target.focus({ preventScroll: false });
+                    target.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+                  }
+                });
+              });
+            }}
+            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:inline-flex focus:items-center focus:min-h-[40px] focus:px-4 focus:rounded-lg focus:bg-[var(--vx-accent)] focus:text-[var(--vx-accent-contrast)] focus:text-xs focus:font-bold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white/70"
+          >
+            Skip to player
+          </a>
           {/* Page-wide cinematic color wash (stops cleanly at header bottom border) */}
           <div
             aria-hidden="true"
@@ -1972,12 +2188,20 @@ export default function App() {
                 : 'false'
             }
           />
-          {/* Top Bar: Strictly 3 balanced zones */}
+          {/* Top Bar: Strictly 3 balanced zones (auto-hides on scroll down under 768px) */}
           <header
             ref={headerRef}
-            className={`vx-header-glass sticky top-0 z-30 h-12 ${
+            onFocusCapture={() => setHeaderFocusWithin(true)}
+            onBlurCapture={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setHeaderFocusWithin(false);
+              }
+            }}
+            className={`vx-header-glass vx-header-auto-hide sticky top-0 z-30 h-12 ${
               appSettings.compactHeaderEnabled ? 'md:h-12' : 'md:h-16'
-            } bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45] transition-[height] duration-150`}
+            } ${
+              headerHiddenOnMobile ? 'vx-header-hidden-mobile' : ''
+            } bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45]`}
           >
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-8">
           <a
@@ -2022,7 +2246,8 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <ServiceStatusBadge serviceStatus={serviceStatus} />
             <ThemeSwitcher
               themeId={effectiveThemeId}
               themeMode={appSettings.themeMode}
@@ -2138,6 +2363,7 @@ export default function App() {
                 onSetActiveHistoryId={setActiveHistoryId}
                 historyPlayRequest={historyPlayRequest}
                 historyQueueRequest={historyQueueRequest}
+                historyPlayNextRequest={historyPlayNextRequest}
                 historyFileRequest={historyFileRequest}
                 defaultUserSpeed={userCustomization.defaultSpeed}
                 onQueueChange={handleQueueSnapshotFromPlayer}
@@ -2160,6 +2386,7 @@ export default function App() {
                 incomingHandoff={incomingHandoff}
                 onSendToDevice={handleSendToDevice}
                 onDismissHandoff={handleDismissHandoff}
+                initialSessionVideo={initialSessionVideo}
               />
             </Suspense>
           </TabErrorBoundary>
@@ -2190,6 +2417,9 @@ export default function App() {
                 onAddEntryToQueue={(entry) => {
                   setHistoryQueueRequest({ entry, nonce: Date.now() });
                 }}
+                onPlayEntryNext={(entry) => {
+                  setHistoryPlayNextRequest({ entry, nonce: Date.now() });
+                }}
                 onPickLocalFile={(file) => {
                   runSharedElementTransition(() => {
                     setHistoryFileRequest({ file, nonce: Date.now() });
@@ -2215,19 +2445,39 @@ export default function App() {
                   if (activeHistoryId === id) setActiveHistoryId(null);
                 }}
                 onClearHistory={() => {
+                  if (appHistory.length === 0) return;
+                  const prevEntries = [...appHistory];
+                  const prevActiveId = activeHistoryId;
+                  const prevTombstones = [...syncMetaRef.current.deletedHistory];
                   const now = Date.now();
-                  const tombstones = appHistory
+                  const tombstones = prevEntries
                     .map((item) => ({ key: historyKeyOf(item), deletedAt: now }))
                     .filter((t) => Boolean(t.key));
-                  if (tombstones.length > 0) {
-                    syncMetaRef.current.deletedHistory = mergeTombstones(
-                      syncMetaRef.current.deletedHistory,
-                      tombstones
-                    );
-                    saveLocalSyncMeta(syncMetaRef.current);
-                  }
-                  setAppHistory([]);
-                  setActiveHistoryId(null);
+                  void createRestorePoint('Pre-clear history');
+                  runWithUndo({
+                    id: 'clear-watch-history',
+                    title: `Cleared ${prevEntries.length} history item${prevEntries.length === 1 ? '' : 's'}`,
+                    description: 'Watch history cleared on this device.',
+                    onApply: () => {
+                      setAppHistory([]);
+                      setActiveHistoryId(null);
+                    },
+                    onUndo: () => {
+                      syncMetaRef.current.deletedHistory = prevTombstones;
+                      saveLocalSyncMeta(syncMetaRef.current);
+                      setAppHistory(prevEntries);
+                      setActiveHistoryId(prevActiveId);
+                    },
+                    onCommit: () => {
+                      if (tombstones.length > 0) {
+                        syncMetaRef.current.deletedHistory = mergeTombstones(
+                          syncMetaRef.current.deletedHistory,
+                          tombstones
+                        );
+                        saveLocalSyncMeta(syncMetaRef.current);
+                      }
+                    },
+                  });
                 }}
                 onUpdateEntryThumbnail={(id, thumbnailUrl, durationSec) => {
                   setAppHistory((prev) => {
@@ -2334,6 +2584,7 @@ export default function App() {
                   resetWelcomeTourSeen();
                   setWelcomeTourOpen(true);
                 }}
+                onOpenWhatsNew={() => setWhatsNewOpen(true)}
               />
             </Suspense>
           </TabErrorBoundary>
@@ -2363,7 +2614,7 @@ export default function App() {
                 onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
                 offlineCount={offlineRecords.length}
                 offlineTotalBytes={offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0)}
-                onClearOfflineDownloads={() => void handleClearOfflineDownloads()}
+                onClearOfflineDownloads={() => handleClearOfflineDownloads()}
                 onNavigateTab={setActiveTab}
                 accentColor={userCustomization.accentColor}
                 defaultSpeed={userCustomization.defaultSpeed}
@@ -2628,11 +2879,23 @@ export default function App() {
         </div>
       </nav>
           <SafeLinkGuardModal />
+          <SwUpdateBanner />
           <WelcomeTourModal
             open={welcomeTourOpen}
             onClose={() => {
               markWelcomeTourSeen();
               setWelcomeTourOpen(false);
+              if (pendingWhatsNewAfterTourRef.current) {
+                pendingWhatsNewAfterTourRef.current = false;
+                window.setTimeout(() => setWhatsNewOpen(true), 220);
+              }
+            }}
+          />
+          <WhatsNewModal
+            open={whatsNewOpen}
+            onClose={() => {
+              markWhatsNewSeen();
+              setWhatsNewOpen(false);
             }}
           />
         </div>

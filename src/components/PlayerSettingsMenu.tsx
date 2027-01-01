@@ -10,6 +10,7 @@ import {
   Gauge,
   Headphones,
   Maximize2,
+  Moon,
   Repeat,
   RotateCcw,
   RotateCw,
@@ -39,7 +40,9 @@ import {
 } from '../utils/webglShaders';
 import { isDefaultVideoTransform, VideoTransformState } from './VideoTransformPanel';
 
-type MenuPage =
+import { formatShortcutDisplay } from '../utils/keyboardShortcuts';
+
+export type PlayerMenuPage =
   | 'root'
   | 'quality'
   | 'clarity'
@@ -49,7 +52,10 @@ type MenuPage =
   | 'automation'
   | 'privacy'
   | 'buffering'
-  | 'autohide';
+  | 'autohide'
+  | 'sleep';
+
+type MenuPage = PlayerMenuPage;
 
 interface PlayerSettingsMenuProps {
   open: boolean;
@@ -97,6 +103,14 @@ interface PlayerSettingsMenuProps {
   transcriptOpen?: boolean;
   transcriptLineCount?: number;
   onToggleTranscript?: () => void;
+  sleepTimerMode?: 'off' | 'duration' | 'end-of-video';
+  sleepTimerRemainingSec?: number | null;
+  sleepTimerFadeEnabled?: boolean;
+  onSetSleepTimerMinutes?: (minutes: number) => void;
+  onSetSleepTimerEndOfVideo?: () => void;
+  onCancelSleepTimer?: () => void;
+  onToggleSleepTimerFade?: () => void;
+  requestedPage?: { page: PlayerMenuPage; nonce: number } | null;
 }
 
 const AUTO_HIDE_OPTIONS: Array<{ value: 0 | 2 | 3 | 5; label: string; desc: string }> = [
@@ -168,8 +182,17 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   transcriptOpen = false,
   transcriptLineCount = 0,
   onToggleTranscript,
+  sleepTimerMode = 'off',
+  sleepTimerRemainingSec = null,
+  sleepTimerFadeEnabled = true,
+  onSetSleepTimerMinutes,
+  onSetSleepTimerEndOfVideo,
+  onCancelSleepTimer,
+  onToggleSleepTimerFade,
+  requestedPage = null,
 }) => {
   const [page, setPage] = useState<MenuPage>('root');
+  const [customSleepMinutes, setCustomSleepMinutes] = useState<string>('20');
   const [shaderDraft, setShaderDraft] = useState<string>(customShaderSource);
   const [shaderLocalErr, setShaderLocalErr] = useState<string>('');
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
@@ -188,6 +211,12 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   useEffect(() => {
     setShaderDraft(customShaderSource);
   }, [customShaderSource]);
+
+  useEffect(() => {
+    if (open && requestedPage) {
+      setPage(requestedPage.page);
+    }
+  }, [open, requestedPage?.nonce]);
 
   useEffect(() => {
     if (!open) {
@@ -284,7 +313,8 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
     value: string;
     onClick: () => void;
     highlight?: boolean;
-  }> = ({ icon, label, value, onClick, highlight = false }) => (
+    shortcut?: string;
+  }> = ({ icon, label, value, onClick, highlight = false, shortcut }) => (
     <button
       type="button"
       onClick={onClick}
@@ -293,6 +323,11 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
       <span className="inline-flex items-center gap-2 min-w-0">
         <span className={highlight ? 'text-[#00F0FF]' : 'text-[#8A9BB8]'}>{icon}</span>
         <span className="text-xs font-medium text-[#E6F1FF] truncate">{label}</span>
+        {shortcut && (
+          <kbd className="hidden sm:inline-flex text-[9px] px-1.5 py-0.5 opacity-80 shrink-0">
+            {shortcut}
+          </kbd>
+        )}
       </span>
       <span className="inline-flex items-center gap-1 shrink-0">
         <span
@@ -317,7 +352,15 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
     privacy: 'Privacy & Ad-Shield',
     buffering: 'Buffering Preset',
     autohide: 'Controls Auto-Hide',
+    sleep: 'Sleep Timer',
   };
+
+  const sleepSummary =
+    sleepTimerMode === 'end-of-video'
+      ? 'End of video'
+      : sleepTimerMode === 'duration' && sleepTimerRemainingSec !== null
+        ? formatClock(Math.max(0, Math.ceil(sleepTimerRemainingSec)))
+        : 'Off';
 
   return (
     <div ref={rootRef} className="relative">
@@ -329,7 +372,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
         aria-label="Player Settings"
         data-tip="Settings"
         title="Player Settings"
-        className={`vx-tip min-h-[38px] min-w-[38px] px-2 inline-flex items-center justify-center gap-1 rounded-lg border transition ${
+        className={`relative vx-tip min-h-[38px] min-w-[38px] px-2 inline-flex items-center justify-center gap-1 rounded-lg border transition ${
           open
             ? 'bg-[#00F0FF] border-[#00F0FF] text-[#07080D]'
             : 'bg-black/45 border-white/15 text-[#E6F1FF] hover:bg-black/65 hover:border-[#00F0FF]/60'
@@ -339,6 +382,12 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
           className={`w-4 h-4 transition-transform duration-200 ${open ? 'rotate-45' : ''}`}
         />
         <span className="hidden sm:inline text-[11px] font-semibold">Settings</span>
+        {sleepTimerMode !== 'off' && (
+          <span
+            aria-label="Sleep timer active"
+            className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#00F0FF] ring-2 ring-[#07080D]"
+          />
+        )}
       </button>
 
       {open && (() => {
@@ -388,6 +437,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                   <span className="inline-flex items-center gap-2 text-xs font-medium text-[#E6F1FF]">
                     <RotateCw className="w-3.5 h-3.5 text-[#8A9BB8]" />
                     Skip Step
+                    <kbd className="hidden sm:inline-flex text-[9px] px-1.5 py-0.5 opacity-80">
+                      {formatShortcutDisplay(appSettings.keyboardShortcuts.seekBack)}/{formatShortcutDisplay(appSettings.keyboardShortcuts.seekForward)}
+                    </kbd>
                   </span>
                   <div className="inline-flex rounded-md bg-[#070910] border border-[#23304C] p-0.5">
                     {([5, 10] as const).map((sec) => {
@@ -450,6 +502,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                 <NavRow
                   icon={<Repeat className="w-3.5 h-3.5" />}
                   label="Loop & Repeat"
+                  shortcut={formatShortcutDisplay(appSettings.keyboardShortcuts.loopToggle)}
                   value={
                     loopEnabled
                       ? 'A–B On'
@@ -495,6 +548,15 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                   value={autoHideSummary}
                   onClick={() => setPage('autohide')}
                 />
+                {onSetSleepTimerMinutes && (
+                  <NavRow
+                    icon={<Moon className="w-3.5 h-3.5" />}
+                    label="Sleep Timer"
+                    value={sleepSummary}
+                    onClick={() => setPage('sleep')}
+                    highlight={sleepTimerMode !== 'off'}
+                  />
+                )}
                 <NavRow
                   icon={<Gauge className="w-3.5 h-3.5" />}
                   label="Buffering"
@@ -1397,6 +1459,94 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                     </button>
                   );
                 })}
+              </div>
+            )}
+
+            {page === 'sleep' && (
+              <div className="space-y-2.5 p-1.5">
+                {sleepTimerMode !== 'off' && (
+                  <div className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/10 px-3 py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold text-[#00F0FF]">
+                        {sleepTimerMode === 'end-of-video'
+                          ? 'Stopping after current video'
+                          : 'Sleep timer active'}
+                      </p>
+                      {sleepTimerMode === 'duration' && sleepTimerRemainingSec !== null && (
+                        <p className="font-mono-tabular text-xs font-bold text-[#E6F1FF]">
+                          {formatClock(Math.max(0, Math.ceil(sleepTimerRemainingSec)))} remaining
+                        </p>
+                      )}
+                    </div>
+                    {onCancelSleepTimer && (
+                      <button
+                        type="button"
+                        onClick={onCancelSleepTimer}
+                        className="min-h-[30px] px-2.5 rounded-md border border-[#293858] bg-[#151B2B] text-[11px] font-semibold text-[#E6F1FF] hover:border-[#FF6B9A] hover:text-[#FF6B9A]"
+                      >
+                        Off
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[15, 30, 45, 60].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onSetSleepTimerMinutes?.(mins)}
+                      className="min-h-[38px] rounded-lg border border-[#293858] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 hover:text-[#00F0FF] transition"
+                    >
+                      {mins} minutes
+                    </button>
+                  ))}
+                </div>
+
+                {onSetSleepTimerEndOfVideo && (
+                  <button
+                    type="button"
+                    onClick={onSetSleepTimerEndOfVideo}
+                    className={`w-full min-h-[38px] rounded-lg border text-xs font-semibold transition ${
+                      sleepTimerMode === 'end-of-video'
+                        ? 'border-[#00F0FF] bg-[#00F0FF]/15 text-[#00F0FF]'
+                        : 'border-[#293858] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/60'
+                    }`}
+                  >
+                    End of current video
+                  </button>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={480}
+                    value={customSleepMinutes}
+                    onChange={(e) => setCustomSleepMinutes(e.target.value)}
+                    aria-label="Custom sleep timer minutes"
+                    className="flex-1 min-h-[36px] rounded-lg border border-[#23304C] bg-[#070910] px-2.5 text-xs font-mono-tabular text-[#E6F1FF] focus:outline-none focus:border-[#00F0FF]/60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mins = Math.max(1, Math.min(480, Math.round(Number(customSleepMinutes) || 0)));
+                      if (mins > 0) onSetSleepTimerMinutes?.(mins);
+                    }}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:opacity-90"
+                  >
+                    Set min
+                  </button>
+                </div>
+
+                {onToggleSleepTimerFade && (
+                  <ToggleRow
+                    label="Fade volume over last 30s"
+                    detail="Gently lowers volume before pausing, then restores it"
+                    checked={sleepTimerFadeEnabled}
+                    onToggle={onToggleSleepTimerFade}
+                  />
+                )}
               </div>
             )}
           </div>

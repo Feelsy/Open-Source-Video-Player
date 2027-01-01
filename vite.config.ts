@@ -220,12 +220,15 @@ export default registerDevSW;`,
 
 export default defineConfig(() => {
   return {
+    define: {
+      __VELOX_APP_VERSION__: JSON.stringify(process.env.npm_package_version || '1.0.0'),
+    },
     plugins: [
       react(),
       tailwindcss(),
       veloxSourceProtectionPlugin(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [],
         includeManifestIcons: false,
         manifest: {

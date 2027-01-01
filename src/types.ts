@@ -879,3 +879,122 @@ export interface PlaybackHealthReport {
   recommendedPresetId: BufferingPresetId;
   recommendationReason: string;
 }
+
+export type StreamPlaybackMode = 'direct' | 'proxy' | 'relay' | 'embed';
+export type StreamTelemetryEventKind = 'start' | 'first_frame' | 'stall' | 'fatal_error';
+export type TelemetryDeviceClass = 'mobile' | 'tablet' | 'desktop';
+export type TrackedFeatureKey =
+  | 'cloud_sync'
+  | 'offline_download'
+  | 'share_code'
+  | 'transcript_generation'
+  | 'casting';
+
+export interface ScrubbedTrailEntry {
+  ts: number;
+  category: string;
+  message: string;
+}
+
+export interface AdminCrashGroupRecord {
+  fingerprint: string;
+  appVersion: string;
+  screen: string;
+  source: string;
+  errorText: string;
+  cleanedStack: string;
+  count: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  trail: ScrubbedTrailEntry[];
+}
+
+export interface AdminRouteMetricRow {
+  route: string;
+  method: string;
+  requests: number;
+  errors5xx: number;
+  slowCount: number;
+  avgMs: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+export interface AdminHealthHistorySample {
+  checkedAt: number;
+  status: 'healthy' | 'degraded';
+  memoryPct: number;
+  rssBytes: number;
+  cpuLoad1m: number;
+  activeJobs: number;
+  maxJobs: number;
+  diskFreePct: number | null;
+  diskFreeBytes: number | null;
+  diskTotalBytes: number | null;
+}
+
+export interface AdminHealthAlertRecord {
+  id: string;
+  kind: 'degraded' | 'memory' | 'jobs' | 'disk';
+  severity: 'warning' | 'critical';
+  title: string;
+  detail: string;
+  createdAt: number;
+  acknowledgedAt: number | null;
+  acknowledgedBy: string | null;
+}
+
+export interface AdminStreamStatRow {
+  host: string;
+  mode: StreamPlaybackMode;
+  starts: number;
+  firstFrames: number;
+  stalls: number;
+  fatalErrors: number;
+  lastEventAt: number;
+}
+
+export interface AdminOutageLogRow {
+  id: string;
+  endpoint: 'server' | 'firebase';
+  status: 'slow' | 'offline';
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number;
+  latencyMs: number | null;
+}
+
+export interface AdminPerfP75Row {
+  screen: string;
+  deviceType: TelemetryDeviceClass;
+  sampleCount: number;
+  pageLoadP75Ms: number | null;
+  inputDelayP75Ms: number | null;
+  clsP75: number | null;
+  longTaskP75: number | null;
+  ttffP75Ms: number | null;
+  updatedAt: number;
+}
+
+export interface AdminFeatureOutcomeRow {
+  feature: TrackedFeatureKey;
+  tries: number;
+  failures: number;
+  lastFailureAt: number | null;
+  lastError: string;
+}
+
+export interface AdminDiagnosticsSnapshot {
+  generatedAt: number;
+  crashes: AdminCrashGroupRecord[];
+  routes1h: AdminRouteMetricRow[];
+  routes24h: AdminRouteMetricRow[];
+  healthHistory: AdminHealthHistorySample[];
+  alerts: AdminHealthAlertRecord[];
+  unacknowledgedAlertCount: number;
+  streams: AdminStreamStatRow[];
+  outages: AdminOutageLogRow[];
+  perf: AdminPerfP75Row[];
+  features: AdminFeatureOutcomeRow[];
+}
+

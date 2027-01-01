@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { recordFeatureOutcome } from '../utils/telemetryClient';
 import type {
   SavedTranscript,
   SavedTranslation,
@@ -403,15 +404,17 @@ export function useTranscriptEngine({
               setSavedFromCache(false);
               setStatus('ready');
               void saveTranscript(record);
+              recordFeatureOutcome('transcript_generation', true);
             }
           } else if (event.type === 'error') {
             streamFailed = true;
-            setStatus('error');
-            setError(
+            const errText =
               typeof event.error === 'string'
                 ? event.error
-                : 'AI transcription failed while processing audio.'
-            );
+                : 'AI transcription failed while processing audio.';
+            setStatus('error');
+            setError(errText);
+            recordFeatureOutcome('transcript_generation', false, errText);
           }
         }
       }
@@ -422,14 +425,18 @@ export function useTranscriptEngine({
         !controller.signal.aborted &&
         activeKeyRef.current === targetKey
       ) {
+        const errText = 'Transcription stream ended unexpectedly before finishing.';
         setStatus('error');
-        setError('Transcription stream ended unexpectedly before finishing.');
+        setError(errText);
+        recordFeatureOutcome('transcript_generation', false, errText);
       }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       if (activeKeyRef.current !== targetKey) return;
+      const errText = 'Connection interrupted while running AI transcription.';
       setStatus('error');
-      setError('Connection interrupted while running AI transcription.');
+      setError(errText);
+      recordFeatureOutcome('transcript_generation', false, errText);
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -7,8 +7,10 @@ import {
   HardDriveDownload,
   Loader2,
   Lock,
+  Pause,
   Play,
   Plus,
+  RotateCw,
   SkipForward,
   Trash2,
   Unlock,
@@ -24,8 +26,48 @@ import {
   unlockVaultWithPassphrase,
   VaultLockState,
 } from '../utils/vaultCrypto';
+import {
+  deleteDownloadJob,
+  listDownloadJobs,
+  pauseDownloadJob,
+  ResumableDownloadJob,
+  subscribeDownloadJobs,
+} from '../utils/resumableDownload';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
+import {
+  compareListItems,
+  ListFilterToolbar,
+  ListSortDirection,
+  ListSortField,
+} from './ListFilterToolbar';
+import {
+  copyTextWithFallback,
+  RowContextMenu,
+  RowContextMenuState,
+  useLongPressMenu,
+} from './RowContextMenu';
+import { notifyToast } from './ToastProvider';
+
+type OfflineTypeFilter = 'all' | 'file' | 'url' | 'hls';
+
+const OFFLINE_TYPE_OPTIONS: Array<{ id: OfflineTypeFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'file', label: 'Local' },
+  { id: 'url', label: 'Direct URL' },
+  { id: 'hls', label: 'HLS' },
+];
+
+function offlineSiteOf(rec: OfflineVideoRecord): string {
+  if (rec.sourceUrl) {
+    try {
+      return new URL(rec.sourceUrl).hostname.replace(/^www\./, '');
+    } catch {
+      return rec.sourceKind;
+    }
+  }
+  return 'Local device';
+}
 
 interface OfflineLibraryPanelProps {
   records: OfflineVideoRecord[];
@@ -43,12 +85,14 @@ interface OfflineLibraryPanelProps {
   onDownloadActiveToDevice: () => void;
   onImportLocalToOffline: (file: File) => void;
   onPlayOfflineVideo: (record: OfflineVideoRecord, resume: boolean) => void;
+  onPlayOfflineNext?: (record: OfflineVideoRecord) => void;
   onPlayOfflineQueue: () => void;
   onAddToOfflineQueue: (id: string) => void;
   onMoveOfflineQueueItem: (id: string, dir: 'up' | 'down') => void;
   onRemoveFromOfflineQueue: (id: string) => void;
   onToggleAutoAdvanceOffline: () => void;
   onDeleteOfflineVideo: (id: string) => void;
+  onResumeDownloadJob?: (job: ResumableDownloadJob) => void;
   onClose?: () => void;
 }
 
@@ -135,15 +179,23 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   onDownloadActiveToDevice,
   onImportLocalToOffline,
   onPlayOfflineVideo,
+  onPlayOfflineNext,
   onPlayOfflineQueue,
   onAddToOfflineQueue,
   onMoveOfflineQueueItem,
   onRemoveFromOfflineQueue,
   onToggleAutoAdvanceOffline,
   onDeleteOfflineVideo,
+  onResumeDownloadJob,
   onClose,
 }) => {
   const [subTab, setSubTab] = useState<'queue' | 'library'>('queue');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortBy, setSortBy] = useState<ListSortField>('manual');
+  const [sortDirection, setSortDirection] = useState<ListSortDirection>('desc');
+  const [typeFilter, setTypeFilter] = useState<OfflineTypeFilter>('all');
+  const [rowMenu, setRowMenu] = useState<RowContextMenuState | null>(null);
+  const { bind: bindLongPress } = useLongPressMenu(500);
   const [isOfflineNetwork, setIsOfflineNetwork] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
@@ -151,16 +203,25 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   const [vaultPassphrase, setVaultPassphrase] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultError, setVaultError] = useState('');
+  const [downloadJobs, setDownloadJobs] = useState<ResumableDownloadJob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onOffline = () => setIsOfflineNetwork(true);
     const onOnline = () => setIsOfflineNetwork(false);
     const onVaultChange = () => setVaultState(getVaultLockState());
+    const refreshJobs = () => {
+      void listDownloadJobs().then((rows) => {
+        setDownloadJobs(rows.filter((j) => j.status !== 'completed'));
+      });
+    };
+    refreshJobs();
+    const unsubJobs = subscribeDownloadJobs(refreshJobs);
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
     window.addEventListener('velox:vault-lock-change', onVaultChange);
     return () => {
+      unsubJobs();
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('velox:vault-lock-change', onVaultChange);
@@ -186,6 +247,90 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
   const queuedRecords = offlineQueue
     .map((id) => recordById.get(id))
     .filter((r): r is OfflineVideoRecord => Boolean(r));
+
+  const hasFilterOrSort =
+    Boolean(searchQuery.trim()) || typeFilter !== 'all' || sortBy !== 'manual';
+
+  const applyFiltersAndSort = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (list: OfflineVideoRecord[]) => {
+      const filtered = list.filter((rec) => {
+        if (typeFilter !== 'all' && rec.sourceKind !== typeFilter) return false;
+        if (q) {
+          const hay = `${rec.title} ${offlineSiteOf(rec)} ${rec.sourceKind}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (sortBy === 'manual') return filtered;
+      return [...filtered].sort((a, b) =>
+        compareListItems(
+          {
+            site: offlineSiteOf(a),
+            durationSec: a.durationSec || 0,
+            date: a.savedAt || 0,
+            title: a.title,
+          },
+          {
+            site: offlineSiteOf(b),
+            durationSec: b.durationSec || 0,
+            date: b.savedAt || 0,
+            title: b.title,
+          },
+          sortBy,
+          sortDirection
+        )
+      );
+    };
+  }, [searchQuery, typeFilter, sortBy, sortDirection]);
+
+  const visibleQueuedRecords = applyFiltersAndSort(queuedRecords);
+  const visibleSavedRecords = applyFiltersAndSort(records);
+
+  const resetOfflineFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('all');
+    setSortBy('manual');
+    setSortDirection('desc');
+  };
+
+  const openOfflineRowMenu = (
+    rec: OfflineVideoRecord,
+    context: 'queue' | 'library',
+    x: number,
+    y: number
+  ) => {
+    const inQueue = offlineQueue.includes(rec.id);
+    setRowMenu({
+      x,
+      y,
+      title: rec.title,
+      url: rec.sourceUrl,
+      canPlay: true,
+      canPlayNext: Boolean(onPlayOfflineNext) && rec.id !== activeOfflineId,
+      canAddToQueue: !inQueue,
+      addToQueueLabel: inQueue ? 'In offline queue' : 'Add to queue',
+      canCopyLink: Boolean(rec.sourceUrl),
+      canRemove: true,
+      onPlay: () => onPlayOfflineVideo(rec, rec.lastPositionSec > 1),
+      onPlayNext: () => onPlayOfflineNext?.(rec),
+      onAddToQueue: () => onAddToOfflineQueue(rec.id),
+      onCopyLink: () => {
+        if (!rec.sourceUrl) return;
+        void copyTextWithFallback(rec.sourceUrl).then((ok) => {
+          notifyToast({
+            kind: ok ? 'success' : 'error',
+            title: ok ? 'Link copied' : 'Could not copy link',
+            description: ok ? rec.title : 'Local file has no web link to copy.',
+          });
+        });
+      },
+      onRemove: () => {
+        if (context === 'queue') onRemoveFromOfflineQueue(rec.id);
+        else onDeleteOfflineVideo(rec.id);
+      },
+    });
+  };
 
   const totalBytes = records.reduce((acc, r) => acc + (r.sizeBytes || 0), 0);
 
@@ -336,7 +481,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
         </div>
       )}
 
-      {isDownloading && (
+      {isDownloading && downloadJobs.length === 0 && (
         <div className="rounded-lg bg-[#070910] border border-[#00F0FF]/40 p-3 space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="text-[#E6F1FF] font-medium">Downloading video for offline playback...</span>
@@ -351,6 +496,93 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
               style={{ width: `${downloadProgressPct ?? 35}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {downloadJobs.length > 0 && (
+        <div className="space-y-2" aria-label="Active and paused downloads">
+          {downloadJobs.map((job) => {
+            const pct =
+              job.totalBytes > 0
+                ? Math.min(100, Math.round((job.bytesReceived / job.totalBytes) * 100))
+                : null;
+            const statusLabel =
+              job.status === 'downloading'
+                ? 'Downloading'
+                : job.status === 'paused'
+                  ? 'Paused'
+                  : job.status === 'failed'
+                    ? 'Interrupted'
+                    : 'Queued';
+            const barColor =
+              job.status === 'failed'
+                ? 'bg-[var(--vx-status-danger)]'
+                : job.status === 'paused'
+                  ? 'bg-[var(--vx-status-warn)]'
+                  : 'bg-[#00F0FF]';
+            return (
+              <div
+                key={job.id}
+                className="rounded-lg bg-[#070910] border border-[#23304C] p-3 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#E6F1FF] truncate">{job.title}</p>
+                    <p className="text-[11px] font-mono-tabular text-[#8A9BB8]">
+                      {statusLabel} · {formatSizeMb(job.bytesReceived)}
+                      {job.totalBytes > 0 ? ` / ${formatSizeMb(job.totalBytes)}` : ''}
+                      {pct !== null ? ` (${pct}%)` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {job.status === 'downloading' ? (
+                      <button
+                        type="button"
+                        onClick={() => pauseDownloadJob(job.id)}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-md border border-[#293858] bg-[#151B2B] px-2.5 text-[11px] font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50"
+                      >
+                        <Pause className="w-3 h-3" />
+                        Pause
+                      </button>
+                    ) : onResumeDownloadJob ? (
+                      <button
+                        type="button"
+                        onClick={() => onResumeDownloadJob(job)}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-md bg-[#00F0FF] px-2.5 text-[11px] font-bold text-[#07080D] hover:bg-[#4DF5FF]"
+                      >
+                        {job.status === 'failed' ? (
+                          <RotateCw className="w-3 h-3" />
+                        ) : (
+                          <Play className="w-3 h-3" />
+                        )}
+                        {job.status === 'failed' ? 'Retry' : 'Resume'}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => void deleteDownloadJob(job.id)}
+                      aria-label={`Remove download ${job.title}`}
+                      className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-md border border-[#293858] bg-[#151B2B] text-[#8A9BB8] hover:text-[#FF6B9A]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#151B2B] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-150 ${barColor}`}
+                    style={{ width: `${pct ?? (job.status === 'downloading' ? 35 : 0)}%` }}
+                  />
+                </div>
+                {job.note && (
+                  <p className="text-[11px] text-[var(--vx-status-warn)]">{job.note}</p>
+                )}
+                {job.error && (
+                  <p className="text-[11px] text-[var(--vx-status-danger)]">{job.error}</p>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -431,6 +663,34 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
         </div>
       </div>
 
+      {/* Shared Search / Sort / Type Filter Toolbar */}
+      {(records.length > 0 || queuedRecords.length > 0) && (
+        <ListFilterToolbar<OfflineTypeFilter>
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder={
+            subTab === 'queue'
+              ? 'Search offline queue titles...'
+              : 'Search saved offline videos...'
+          }
+          searchAriaLabel="Search offline library by title"
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortDirection={sortDirection}
+          onToggleSortDirection={() =>
+            setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+          }
+          typeFilter={typeFilter}
+          onTypeFilterChange={setTypeFilter}
+          typeOptions={OFFLINE_TYPE_OPTIONS}
+          allowManualSort={subTab === 'queue'}
+          resultCount={subTab === 'queue' ? visibleQueuedRecords.length : visibleSavedRecords.length}
+          totalCount={subTab === 'queue' ? queuedRecords.length : records.length}
+          hasActiveFilters={hasFilterOrSort}
+          onResetFilters={resetOfflineFilters}
+        />
+      )}
+
       {/* Content */}
       {subTab === 'queue' ? (
         queuedRecords.length === 0 ? (
@@ -465,13 +725,36 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
                 : []),
             ]}
           />
+        ) : visibleQueuedRecords.length === 0 ? (
+          <EmptyStateCard
+            compact
+            visual="filter"
+            title="No offline queued videos match your filters"
+            description="Try clearing your search or switching back to All types."
+            actions={[
+              {
+                label: 'Clear Filters',
+                onClick: resetOfflineFilters,
+                variant: 'primary',
+              },
+            ]}
+          />
         ) : (
           <ul className="max-h-72 overflow-y-auto divide-y divide-[#23304C] rounded-lg border border-[#23304C] bg-[#070910]">
-            {queuedRecords.map((rec, idx) => {
+            {visibleQueuedRecords.map((rec, idx) => {
               const isActive = activeOfflineId === rec.id;
+              const longPress = bindLongPress((x, y) => openOfflineRowMenu(rec, 'queue', x, y));
               return (
                 <li
                   key={rec.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openOfflineRowMenu(rec, 'queue', e.clientX, e.clientY);
+                  }}
+                  onTouchStart={longPress.onTouchStart}
+                  onTouchMove={longPress.onTouchMove}
+                  onTouchEnd={longPress.onTouchEnd}
+                  onTouchCancel={longPress.onTouchCancel}
                   className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-2.5 ${
                     isActive ? 'bg-[#00F0FF]/10' : 'hover:bg-[#101626]'
                   }`}
@@ -502,7 +785,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={idx === 0}
+                      disabled={hasFilterOrSort || idx === 0}
                       onClick={() => onMoveOfflineQueueItem(rec.id, 'up')}
                       aria-label={`Move ${rec.title} up in offline queue`}
                       className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white disabled:opacity-35"
@@ -511,7 +794,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={idx === queuedRecords.length - 1}
+                      disabled={hasFilterOrSort || idx === queuedRecords.length - 1}
                       onClick={() => onMoveOfflineQueueItem(rec.id, 'down')}
                       aria-label={`Move ${rec.title} down in offline queue`}
                       className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white disabled:opacity-35"
@@ -556,14 +839,37 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
             },
           ]}
         />
+      ) : visibleSavedRecords.length === 0 ? (
+        <EmptyStateCard
+          compact
+          visual="filter"
+          title="No saved videos match your filters"
+          description="Try clearing your search or switching back to All types."
+          actions={[
+            {
+              label: 'Clear Filters',
+              onClick: resetOfflineFilters,
+              variant: 'primary',
+            },
+          ]}
+        />
       ) : (
         <ul className="max-h-72 overflow-y-auto divide-y divide-[#23304C] rounded-lg border border-[#23304C] bg-[#070910]">
-          {records.map((rec) => {
+          {visibleSavedRecords.map((rec) => {
             const inQueue = offlineQueue.includes(rec.id);
             const isActive = activeOfflineId === rec.id;
+            const longPress = bindLongPress((x, y) => openOfflineRowMenu(rec, 'library', x, y));
             return (
               <li
                 key={rec.id}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openOfflineRowMenu(rec, 'library', e.clientX, e.clientY);
+                }}
+                onTouchStart={longPress.onTouchStart}
+                onTouchMove={longPress.onTouchMove}
+                onTouchEnd={longPress.onTouchEnd}
+                onTouchCancel={longPress.onTouchCancel}
                 className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-2.5 ${
                   isActive ? 'bg-[#00F0FF]/10' : 'hover:bg-[#101626]'
                 }`}
@@ -620,6 +926,7 @@ export const OfflineLibraryPanel: React.FC<OfflineLibraryPanelProps> = ({
           })}
         </ul>
       )}
+      <RowContextMenu menu={rowMenu} onClose={() => setRowMenu(null)} />
     </section>
   );
 };

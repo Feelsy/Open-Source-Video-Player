@@ -15,6 +15,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AdminDiagnosticsSnapshot,
   AdminRole,
   AdminServerHealthSnapshot,
   AuditLogRecord,
@@ -1032,4 +1033,57 @@ export async function triggerAdminReprobe(actorRole: StaffRole): Promise<AdminSe
     },
   });
   return payload;
+}
+
+export async function fetchAdminDiagnostics(): Promise<AdminDiagnosticsSnapshot> {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in required to inspect diagnostics.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/diagnostics', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = (await res.json()) as AdminDiagnosticsSnapshot & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Diagnostics request failed (${res.status}).`);
+  }
+  return payload;
+}
+
+export async function acknowledgeAdminAlert(id: string): Promise<void> {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in required.');
+  const token = await user.getIdToken();
+  const res = await fetch(`/api/admin/alerts/${encodeURIComponent(id)}/ack`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Could not acknowledge alert.');
+  }
+}
+
+export async function acknowledgeAllAdminAlerts(): Promise<void> {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/alerts/ack-all', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Could not acknowledge alerts.');
+  }
+}
+
+export async function clearAdminCrashes(): Promise<void> {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/crashes', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Could not clear crash reports.');
+  }
 }

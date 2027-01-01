@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   RotateCcw,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -45,6 +46,7 @@ import {
 } from '../utils/keyboardShortcuts';
 import { VELOX_THEMES } from '../utils/themes';
 import { CollapsibleSection } from './CollapsibleSection';
+import { StorageHealthAndRestoreSection } from './StorageHealthAndRestoreSection';
 import { PerformanceAndPipSettingsSection } from './PerformanceAndPipSettingsSection';
 import { PluginEcosystemSettingsSection } from './PluginEcosystemSettingsSection';
 import {
@@ -54,6 +56,42 @@ import {
 import { VeloxLookPreset } from '../utils/lookPresets';
 import { SubtitleCustomizationSection } from './SubtitleCustomizationSection';
 import { PlaybackHealthHistorySection } from './PlaybackHealthHistorySection';
+import { renderHighlightedText } from '../utils/highlightText';
+
+type SettingsSectionKey =
+  | 'studio'
+  | 'subtitles'
+  | 'playback'
+  | 'shortcuts'
+  | 'themes'
+  | 'security'
+  | 'perf'
+  | 'plugins'
+  | 'storage'
+  | 'more';
+
+const SETTINGS_SECTION_KEYWORDS: Record<SettingsSectionKey, string> = {
+  studio:
+    'customization studio accent color default speed presets look backup export import json restore reset display name appearance font compact header wash motion',
+  subtitles:
+    'subtitles captions transcript timing offset delay font size background preset overlay color cache local language srt vtt',
+  playback:
+    'playback audio previews thumbnails scrubber seek link data saver buffering preset stall auto buffer ai content hidden channels threshold chapters skip step 5s 10s resume audio-only mono loudness normalize end screens up next picture-in-picture pip auto-next watch history countdown focus offline vault storage download clear sleep timer',
+  shortcuts:
+    'keyboard shortcuts bindings hotkeys keycap space mute fullscreen transcript wavelength speed skip loop reset defaults',
+  themes:
+    'dark mode eye comfort dimmer themes cyber slate midnight daylight high contrast appearance color palette',
+  security:
+    'security runtime protection https strict links schema input guard api redirect shield build source hardening privacy',
+  perf:
+    'performance ambilight pip floating player low-latency hls shaders thread scaling worker gpu',
+  plugins:
+    'plugin script ecosystems browser extensions chrome web store firefox amo userscripts tampermonkey bridge',
+  storage:
+    'storage health check repair quota used space failed saves automatic restore points snapshot rollback backup localstorage',
+  more:
+    'more configuration guides cross-browser bridge site rules setup guide ios android brave duckduckgo help',
+};
 
 interface SettingsViewProps {
   settings: VeloxAppSettings;
@@ -121,7 +159,8 @@ const SettingSwitchRow: React.FC<{
   description: string;
   checked: boolean;
   onToggle: () => void;
-}> = ({ title, description, checked, onToggle }) => (
+  highlightQuery?: string;
+}> = ({ title, description, checked, onToggle, highlightQuery = '' }) => (
   <button
     type="button"
     role="switch"
@@ -131,9 +170,11 @@ const SettingSwitchRow: React.FC<{
   >
     <div className="min-w-0">
       <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF] group-hover:text-white transition-colors">
-        {title}
+        {highlightQuery ? renderHighlightedText(title, highlightQuery) : title}
       </p>
-      <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">{description}</p>
+      <p className="text-xs text-[#8A9BB8] leading-relaxed mt-0.5">
+        {highlightQuery ? renderHighlightedText(description, highlightQuery) : description}
+      </p>
     </div>
     <TogglePill checked={checked} />
   </button>
@@ -169,16 +210,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   accountSlot,
 }) => {
   const [settingsSection, setSettingsSection] = useState<'all' | 'appearance' | 'subtitles' | 'playback' | 'shortcuts' | 'advanced'>('all');
+  const [settingsQuery, setSettingsQuery] = useState('');
   const [confirmClearOffline, setConfirmClearOffline] = useState(false);
   const [channelInput, setChannelInput] = useState('');
   const [recordingAction, setRecordingAction] = useState<ShortcutActionId | null>(null);
   const [shortcutNotice, setShortcutNotice] = useState('');
 
-  const showAppearance = settingsSection === 'all' || settingsSection === 'appearance';
-  const showSubtitles = settingsSection === 'all' || settingsSection === 'subtitles';
-  const showPlayback = settingsSection === 'all' || settingsSection === 'playback';
-  const showShortcuts = settingsSection === 'all' || settingsSection === 'shortcuts';
-  const showAdvanced = settingsSection === 'all' || settingsSection === 'advanced';
+  const trimmedQuery = settingsQuery.trim();
+  const hasSearchQuery = trimmedQuery.length > 0;
+  const queryTokens = hasSearchQuery
+    ? trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean)
+    : [];
+
+  const sectionMatchesQuery = (key: SettingsSectionKey): boolean => {
+    if (!hasSearchQuery) return true;
+    const haystack = SETTINGS_SECTION_KEYWORDS[key];
+    return queryTokens.every((token) => haystack.includes(token));
+  };
+
+  const tabAllows = {
+    appearance: hasSearchQuery || settingsSection === 'all' || settingsSection === 'appearance',
+    subtitles: hasSearchQuery || settingsSection === 'all' || settingsSection === 'subtitles',
+    playback: hasSearchQuery || settingsSection === 'all' || settingsSection === 'playback',
+    shortcuts: hasSearchQuery || settingsSection === 'all' || settingsSection === 'shortcuts',
+    advanced: hasSearchQuery || settingsSection === 'all' || settingsSection === 'advanced',
+  };
+
+  const visibleSections = {
+    studio: tabAllows.appearance && sectionMatchesQuery('studio'),
+    subtitles: tabAllows.subtitles && sectionMatchesQuery('subtitles'),
+    playback: tabAllows.playback && sectionMatchesQuery('playback'),
+    shortcuts: tabAllows.shortcuts && sectionMatchesQuery('shortcuts'),
+    themes: tabAllows.appearance && sectionMatchesQuery('themes'),
+    security: tabAllows.advanced && sectionMatchesQuery('security'),
+    perf: tabAllows.advanced && sectionMatchesQuery('perf'),
+    plugins: tabAllows.advanced && sectionMatchesQuery('plugins'),
+    storage: sectionMatchesQuery('storage'),
+    more: sectionMatchesQuery('more'),
+  };
+
+  const showShortcuts = visibleSections.shortcuts;
+  const matchedSectionCount = Object.values(visibleSections).filter(Boolean).length;
+  const hl = (text: string) =>
+    hasSearchQuery ? renderHighlightedText(text, trimmedQuery) : text;
 
   const toggleSetting = (
     key:
@@ -341,19 +415,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             );
           })}
         </div>
+
+        {/* Live Settings search bar */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search
+              className="w-4 h-4 text-[#8A9BB8] pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={settingsQuery}
+              onChange={(e) => setSettingsQuery(e.target.value)}
+              placeholder="Search settings (e.g. speed, subtitles, backup, sleep, shortcuts)..."
+              aria-label="Search settings"
+              className="w-full min-h-[40px] rounded-lg bg-[#070910] border border-[#23304C] pl-9 pr-9 text-xs sm:text-sm text-[#E6F1FF] placeholder:text-[#5B6B88] focus:outline-none focus:border-[#00F0FF] transition"
+            />
+            {hasSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setSettingsQuery('')}
+                aria-label="Clear settings search"
+                className="min-h-[30px] min-w-[30px] absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-md text-[#8A9BB8] hover:text-[#E6F1FF] hover:bg-[#151B2B] transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {hasSearchQuery && (
+            <span className="font-mono-tabular text-[11px] text-[#8A9BB8] whitespace-nowrap shrink-0">
+              {matchedSectionCount} {matchedSectionCount === 1 ? 'section' : 'sections'} matched
+            </span>
+          )}
+        </div>
       </section>
 
       {accountSlot}
 
-      {showAppearance && (
+      {hasSearchQuery && matchedSectionCount === 0 && (
+        <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-6 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#E6F1FF]">
+            No settings matched &ldquo;{trimmedQuery}&rdquo;
+          </p>
+          <p className="text-xs text-[#8A9BB8]">
+            Try searching for <span className="text-[#E6F1FF]">speed</span>,{' '}
+            <span className="text-[#E6F1FF]">subtitles</span>,{' '}
+            <span className="text-[#E6F1FF]">backup</span>,{' '}
+            <span className="text-[#E6F1FF]">shortcuts</span>, or{' '}
+            <span className="text-[#E6F1FF]">themes</span>.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSettingsQuery('')}
+            className="min-h-[38px] px-4 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-semibold text-[#00F0FF] hover:border-[#00F0FF]/60 transition"
+          >
+            Clear search
+          </button>
+        </section>
+      )}
+
+      {visibleSections.studio && (
         <CollapsibleSection
-          key={`studio-${settingsSection}`}
+          key={`studio-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
           id="vx-settings-studio"
-          title="Customization Studio"
+          title={hl('Customization Studio')}
           summary="Accent colors, presets & backups"
           icon={<Sparkles className="w-4 h-4" />}
-          defaultOpen={settingsSection !== 'all'}
-          storageKey={settingsSection === 'all' ? 'velox_settings_studio_open_v1' : undefined}
+          defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+          storageKey={
+            settingsSection === 'all' && !hasSearchQuery ? 'velox_settings_studio_open_v1' : undefined
+          }
           contentClassName="p-0"
         >
           <CustomizationStudioSection
@@ -375,52 +506,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </CollapsibleSection>
       )}
 
-      {showSubtitles && (
+      {visibleSections.subtitles && (
         <CollapsibleSection
-          key={`subtitles-${settingsSection}`}
+          key={`subtitles-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
           id="vx-settings-subtitles"
-          title="Subtitles & Transcript"
+          title={hl('Subtitles & Transcript')}
           summary="Presets, font, position, timing & local cache"
           icon={<ListTree className="w-4 h-4" />}
-          defaultOpen={settingsSection !== 'all'}
-          storageKey={settingsSection === 'all' ? 'velox_settings_subtitles_open_v1' : undefined}
+          defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+          storageKey={
+            settingsSection === 'all' && !hasSearchQuery
+              ? 'velox_settings_subtitles_open_v1'
+              : undefined
+          }
           contentClassName="p-0"
         >
           <SubtitleCustomizationSection />
         </CollapsibleSection>
       )}
 
-      {showPlayback && (
+      {visibleSections.playback && (
       <CollapsibleSection
-        key={`playback-${settingsSection}`}
+        key={`playback-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
         id="vx-settings-playback"
-        title="Playback, Audio & Previews"
+        title={hl('Playback, Audio & Previews')}
         summary="Thumbnails, buffering, chapters, audio & data saver"
         icon={<Sliders className="w-4 h-4" />}
-        defaultOpen={settingsSection !== 'all'}
-        storageKey={settingsSection === 'all' ? 'velox_settings_playback_open_v1' : undefined}
+        defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+        storageKey={
+          settingsSection === 'all' && !hasSearchQuery
+            ? 'velox_settings_playback_open_v1'
+            : undefined
+        }
       >
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-8 items-start">
         {/* 1. Thumbnails & Previews */}
         <div>
           <h3 className="font-display text-sm font-bold text-[#E6F1FF] flex items-center gap-2 pb-2.5 border-b border-[#1E2A42]">
             <Sparkles className="w-4 h-4 text-[#00F0FF] shrink-0" />
-            Link, Thumbnail &amp; Seek Previews
+            {hl('Link, Thumbnail & Seek Previews')}
           </h3>
           <div className="divide-y divide-[#1E2A42]">
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Link Previews Before Opening"
               description="Show thumbnail, title, channel, and duration cards when pasting a link or inspecting queue items."
               checked={settings.linkPreviewsEnabled}
               onToggle={() => toggleSetting('linkPreviewsEnabled')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Animated Thumbnail Previews"
               description="Preview videos by hovering over thumbnails in Queue, Watch History, YouTube Up Next, and Offline Queue."
               checked={settings.animatedThumbnails}
               onToggle={() => toggleSetting('animatedThumbnails')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Seek Bar Preview Tooltips"
               description="Show floating thumbnail frames, timestamps, and chapter titles while scrubbing along the timeline."
               checked={settings.scrubberPreviewsEnabled}
@@ -438,6 +580,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h3>
             <div className="divide-y divide-[#1E2A42]">
               <SettingSwitchRow
+                highlightQuery={trimmedQuery}
                 title="Data Saver Mode"
                 description="Caps stream resolution, disables hover frame preloading, pauses background enrichment, and minimizes buffering."
                 checked={settings.dataSaverEnabled}
@@ -474,6 +617,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           <SettingSwitchRow
+            highlightQuery={trimmedQuery}
             title="Automatic Buffer Control"
             description="Measure real download speed and stall frequency to tune buffer depth, start quality, and prefetch automatically. Your selected preset acts as the upper limit."
             checked={settings.autoBufferControlEnabled}
@@ -544,6 +688,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h3>
             <div className="divide-y divide-[#1E2A42]">
               <SettingSwitchRow
+                highlightQuery={trimmedQuery}
                 title="Hide Likely AI-Generated Content"
                 description="Hide Queue and Up Next videos that exceed your threshold or appear on your blocked channels list."
                 checked={settings.hideAiContent}
@@ -633,18 +778,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h3>
           <div className="divide-y divide-[#1E2A42]">
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Show Chapters Sidebar Panel"
               description="Display the resizable chapters list with per-chapter loop toggles and Sync to video time in Speed Lab."
               checked={settings.showChaptersPanel}
               onToggle={() => toggleSetting('showChaptersPanel')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Auto-Load YouTube Chapters"
               description="Detect creator chapters and description timestamps automatically when loading a YouTube video."
               checked={settings.autoLoadYouTubeChapters}
               onToggle={() => toggleSetting('autoLoadYouTubeChapters')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Allow Auto-Generated Chapters"
               description="Show machine-generated chapters when descriptions omit timestamps. Turn off for creator or custom chapters only."
               checked={settings.allowAutoGeneratedChapters}
@@ -716,42 +864,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Resume Video Playback"
               description="Resume videos where you left off. Finished or unstarted videos begin at 0:00."
               checked={settings.autoResumePlayback}
               onToggle={() => toggleSetting('autoResumePlayback')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Audio-Only Listening Mode"
               description="Switch the player viewport to a listening deck while keeping audio playing smoothly."
               checked={settings.audioOnlyMode}
               onToggle={() => toggleSetting('audioOnlyMode')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Mono Audio"
               description="Combine left and right stereo channels into mono for local files and processed streams."
               checked={settings.monoAudioEnabled}
               onToggle={() => toggleSetting('monoAudioEnabled')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Loudness Normalization"
               description="Balance quiet and loud passages for consistent volume across local and external videos."
               checked={settings.loudnessNormalizeEnabled}
               onToggle={() => toggleSetting('loudnessNormalizeEnabled')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Show YouTube End-Screen Annotations"
               description="Display creator end-screen video and channel cards inside the player during the outro."
               checked={settings.showYouTubeEndScreens}
               onToggle={() => toggleSetting('showYouTubeEndScreens')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Show Up Next Before Videos End"
               description="In playlists and the watch queue, show an Up Next card when the outro begins."
               checked={settings.showUpNextBeforeEnd}
               onToggle={() => toggleSetting('showUpNextBeforeEnd')}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Auto-Picture-in-Picture on Leave"
               description="Float the video automatically when switching tabs or leaving the app during playback."
               checked={injectorConfig.autoPictureInPicture}
@@ -763,12 +918,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Auto-Next Video"
               description="Show the next video countdown and advance automatically when playback finishes."
               checked={autoNext}
               onToggle={onToggleAutoNext}
             />
             <SettingSwitchRow
+              highlightQuery={trimmedQuery}
               title="Record Velox Watch History"
               description="Save local playback timestamps and speed history in your Watch History tab."
               checked={recordAppHistory}
@@ -820,6 +977,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h3>
             <div className="divide-y divide-[#1E2A42]">
               <SettingSwitchRow
+                highlightQuery={trimmedQuery}
                 title="Show End-Screen Recommendations"
                 description="Display up to six recommended videos after playback finishes when autoplay is off. Turn off to keep the player clear."
                 checked={
@@ -903,15 +1061,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* 7. Customizable Keyboard Shortcuts */}
-      {showShortcuts && (
+      {visibleSections.shortcuts && (
       <CollapsibleSection
-        key={`shortcuts-${settingsSection}`}
+        key={`shortcuts-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
         id="vx-settings-shortcuts"
-        title="Customizable Keyboard Shortcuts"
+        title={hl('Customizable Keyboard Shortcuts')}
         summary={`${SHORTCUT_ACTION_LIST.length} bindings`}
         icon={<Keyboard className="w-4 h-4" />}
-        defaultOpen={settingsSection !== 'all'}
-        storageKey={settingsSection === 'all' ? 'velox_settings_shortcuts_open_v1' : undefined}
+        defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+        storageKey={
+          settingsSection === 'all' && !hasSearchQuery
+            ? 'velox_settings_shortcuts_open_v1'
+            : undefined
+        }
       >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -965,8 +1127,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }`}
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#E6F1FF] truncate">{action.label}</p>
-                  <p className="text-[11px] text-[#8A9BB8] truncate">{action.description}</p>
+                  <p className="text-xs font-semibold text-[#E6F1FF] truncate">
+                    {hl(action.label)}
+                  </p>
+                  <p className="text-[11px] text-[#8A9BB8] truncate">
+                    {hl(action.description)}
+                  </p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -1013,15 +1179,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* 8. Appearance & Eye-Care Dark Themes */}
-      {showAppearance && (
+      {visibleSections.themes && (
       <CollapsibleSection
-        key={`themes-${settingsSection}`}
+        key={`themes-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
         id="vx-settings-themes"
-        title="Dark Mode & Eye-Comfort Themes"
+        title={hl('Dark Mode & Eye-Comfort Themes')}
         summary={`${VELOX_THEMES.length} themes`}
         icon={<Palette className="w-4 h-4" />}
-        defaultOpen={settingsSection !== 'all'}
-        storageKey={settingsSection === 'all' ? 'velox_settings_themes_open_v1' : undefined}
+        defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+        storageKey={
+          settingsSection === 'all' && !hasSearchQuery ? 'velox_settings_themes_open_v1' : undefined
+        }
       >
       <div>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1087,15 +1255,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* 9. Security & Runtime Input Protection */}
-      {showAdvanced && (
+      {visibleSections.security && (
       <CollapsibleSection
-        key={`security-${settingsSection}`}
+        key={`security-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
         id="vx-settings-security"
-        title="Security & Runtime Protection"
+        title={hl('Security & Runtime Protection')}
         summary={settings.strictHttpsOnly ? 'Strict HTTPS ON' : 'Input & API guards'}
         icon={<ShieldCheck className="w-4 h-4" />}
-        defaultOpen={settingsSection !== 'all'}
-        storageKey={settingsSection === 'all' ? 'velox_settings_security_open_v1' : undefined}
+        defaultOpen={settingsSection !== 'all' || hasSearchQuery}
+        storageKey={
+          settingsSection === 'all' && !hasSearchQuery
+            ? 'velox_settings_security_open_v1'
+            : undefined
+        }
       >
       <div className="space-y-4">
         <p className="text-xs text-[#8A9BB8] max-w-2xl leading-relaxed">
@@ -1105,6 +1277,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="divide-y divide-[#1E2A42] border-t border-b border-[#1E2A42]">
           <SettingSwitchRow
+            highlightQuery={trimmedQuery}
             title="Strict HTTPS-Only External Links"
             description="Reject unencrypted http:// video links when loading or queueing streams so external connections require HTTPS."
             checked={Boolean(settings.strictHttpsOnly)}
@@ -1140,15 +1313,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* 10. Performance, Ambilight, Customizable PiP, LL-HLS & Thread Scaling */}
-      {showAdvanced && (
+      {visibleSections.perf && (
         <CollapsibleSection
-          key={`perf-${settingsSection}`}
+          key={`perf-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
           id="vx-settings-perf"
-          title="Performance, Ambilight & PiP"
+          title={hl('Performance, Ambilight & PiP')}
           summary="Low-latency HLS, shaders & floating player"
           icon={<Gauge className="w-4 h-4" />}
-          defaultOpen={settingsSection === 'advanced'}
-          storageKey={settingsSection === 'all' ? 'velox_settings_perf_open_v1' : undefined}
+          defaultOpen={settingsSection === 'advanced' || hasSearchQuery}
+          storageKey={
+            settingsSection === 'all' && !hasSearchQuery ? 'velox_settings_perf_open_v1' : undefined
+          }
           contentClassName="p-0"
         >
           <PerformanceAndPipSettingsSection
@@ -1159,15 +1334,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* 11. Plugin & Script Ecosystems (Chromium, Chrome Web Store, Firefox AMO, Userscripts) */}
-      {showAdvanced && (
+      {visibleSections.plugins && (
         <CollapsibleSection
-          key={`plugins-${settingsSection}`}
+          key={`plugins-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
           id="vx-settings-plugins"
-          title="Plugin & Script Ecosystems"
+          title={hl('Plugin & Script Ecosystems')}
           summary="Browser extensions & userscript bridges"
           icon={<Layers className="w-4 h-4" />}
-          defaultOpen={settingsSection === 'advanced'}
-          storageKey={settingsSection === 'all' ? 'velox_settings_plugins_open_v1' : undefined}
+          defaultOpen={settingsSection === 'advanced' || hasSearchQuery}
+          storageKey={
+            settingsSection === 'all' && !hasSearchQuery
+              ? 'velox_settings_plugins_open_v1'
+              : undefined
+          }
           contentClassName="p-0"
         >
           <PluginEcosystemSettingsSection
@@ -1177,14 +1356,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </CollapsibleSection>
       )}
 
+      {/* 11b. Storage Health Check, Repair & Automatic Restore Points */}
+      {visibleSections.storage && <StorageHealthAndRestoreSection />}
+
       {/* 12. Related Tools Shortcuts */}
+      {visibleSections.more && (
       <CollapsibleSection
+        key={`more-${settingsSection}-${hasSearchQuery ? 'q' : 'n'}`}
         id="vx-settings-more"
-        title="More Configuration & Guides"
+        title={hl('More Configuration & Guides')}
         summary="Bridge, Site Rules & Setup Guide"
         icon={<BookOpen className="w-4 h-4" />}
-        defaultOpen={false}
-        storageKey="velox_settings_more_open_v1"
+        defaultOpen={hasSearchQuery}
+        storageKey={hasSearchQuery ? undefined : 'velox_settings_more_open_v1'}
       >
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
@@ -1222,6 +1406,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </CollapsibleSection>
+      )}
     </div>
   );
 };

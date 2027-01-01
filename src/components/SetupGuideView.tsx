@@ -1,12 +1,16 @@
 import React from 'react';
-import { PlayCircle, ShieldCheck, Sliders, Smartphone, Zap } from 'lucide-react';
+import { PlayCircle, ShieldCheck, Sliders, Smartphone, Sparkles, Zap } from 'lucide-react';
 import { CollapsibleSection } from './CollapsibleSection';
 
 interface SetupGuideViewProps {
   onReplayWelcomeTour?: () => void;
+  onOpenWhatsNew?: () => void;
 }
 
-export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ onReplayWelcomeTour }) => {
+export const SetupGuideView: React.FC<SetupGuideViewProps> = ({
+  onReplayWelcomeTour,
+  onOpenWhatsNew,
+}) => {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
@@ -21,16 +25,31 @@ export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ onReplayWelcomeT
               keep host players from resetting your speed.
             </p>
           </div>
-          {onReplayWelcomeTour && (
-            <button
-              type="button"
-              onClick={onReplayWelcomeTour}
-              title="Replay the quick welcome tour"
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 hover:text-[#00F0FF] transition shrink-0"
-            >
-              <PlayCircle className="w-4 h-4 text-[#00F0FF]" />
-              Replay welcome tour
-            </button>
+          {(onOpenWhatsNew || onReplayWelcomeTour) && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenWhatsNew && (
+                <button
+                  type="button"
+                  onClick={onOpenWhatsNew}
+                  title="See what changed in the latest version"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 hover:text-[#00F0FF] transition whitespace-nowrap"
+                >
+                  <Sparkles className="w-4 h-4 text-[#00F0FF]" />
+                  What&apos;s new
+                </button>
+              )}
+              {onReplayWelcomeTour && (
+                <button
+                  type="button"
+                  onClick={onReplayWelcomeTour}
+                  title="Replay the quick welcome tour"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 hover:text-[#00F0FF] transition whitespace-nowrap"
+                >
+                  <PlayCircle className="w-4 h-4 text-[#00F0FF]" />
+                  Replay welcome tour
+                </button>
+              )}
+            </div>
           )}
         </div>
       </section>

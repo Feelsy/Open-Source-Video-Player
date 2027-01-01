@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { SiteRule } from '../types';
+import { getSiteFailureWarning, subscribeStreamStats } from '../utils/telemetryClient';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
 
@@ -30,6 +31,9 @@ export const SiteRulesView: React.FC<SiteRulesViewProps> = ({
   const [nameInput, setNameInput] = useState('');
   const [speedInput, setSpeedInput] = useState(4);
   const [errorMsg, setErrorMsg] = useState('');
+  const [, setStatsRev] = useState(0);
+
+  useEffect(() => subscribeStreamStats(() => setStatsRev((r) => r + 1)), []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,16 +165,41 @@ export const SiteRulesView: React.FC<SiteRulesViewProps> = ({
         />
       ) : (
         <div className="space-y-3">
-          {rules.map((rule) => (
+          {rules.map((rule) => {
+            const warning = getSiteFailureWarning(rule.domain);
+            return (
             <CollapsibleSection
               key={rule.id}
               id={`vx-rule-${rule.id}`}
-              title={rule.name}
-              summary={`${rule.domain} · ${rule.defaultSpeed}x · ${rule.enabled ? 'Active' : 'Paused'}`}
-              defaultOpen={false}
+              title={
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <span className="truncate">{rule.name}</span>
+                  {warning?.elevated && (
+                    <span
+                      title={`Higher failure rate detected (${Math.round(warning.failureRate * 100)}% errors)`}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-[#FCEE0A]/12 text-[#FCEE0A] border border-[#FCEE0A]/40 whitespace-nowrap shrink-0"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      {Math.round(warning.failureRate * 100)}% fail
+                    </span>
+                  )}
+                </span>
+              }
+              summary={`${rule.domain} · ${rule.defaultSpeed}x · ${rule.enabled ? 'Active' : 'Paused'}${
+                warning?.elevated && warning.suggestedMode
+                  ? ` · Try ${warning.suggestedMode} mode`
+                  : ''
+              }`}
+              defaultOpen={Boolean(warning?.elevated)}
               compact
               headerActions={
                 <>
+                  {warning?.elevated && (
+                    <span className="hidden sm:inline-flex items-center gap-1 font-mono-tabular text-[10px] text-[#8A9BB8] mr-1">
+                      D:{warning.byMode.direct.fatalErrors} P:{warning.byMode.proxy.fatalErrors} R:
+                      {warning.byMode.relay.fatalErrors} E:{warning.byMode.embed.fatalErrors}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => onToggleRule(rule.id)}
@@ -251,7 +280,8 @@ export const SiteRulesView: React.FC<SiteRulesViewProps> = ({
                 </div>
               </div>
             </CollapsibleSection>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -10,6 +10,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { addBreadcrumb, buildRecoveryReport } from '../utils/reliabilityLog';
 
 export type EmptyVisualKind =
   | 'presets'
@@ -538,6 +539,7 @@ export class TabErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error): void {
+    addBreadcrumb('error', `[${this.props.sectionName}] ${error.message || 'Section render error'}`);
     if (import.meta.env.DEV) {
       console.error(`Velox section boundary (${this.props.sectionName}):`, error);
     }
@@ -545,11 +547,13 @@ export class TabErrorBoundary extends React.Component<
 
   private handleCopy = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(
-        `[${this.props.sectionName}] ${this.state.errorMessage}`
-      );
+      const report = buildRecoveryReport({
+        scope: this.props.sectionName,
+        errorMessage: this.state.errorMessage,
+      });
+      await navigator.clipboard.writeText(report);
       this.setState({ copied: true });
-      window.setTimeout(() => this.setState({ copied: false }), 1600);
+      window.setTimeout(() => this.setState({ copied: false }), 1800);
     } catch {
       // Ignore clipboard failures
     }
@@ -658,38 +662,43 @@ export class TabErrorBoundary extends React.Component<
         </div>
 
         {this.state.errorMessage && (
-          <div className="w-full max-w-md pt-1">
-            <button
-              type="button"
-              onClick={() =>
-                this.setState((s) => ({ showTechnical: !s.showTechnical }))
-              }
-              className="text-xs font-medium text-[var(--vx-text-muted)] hover:text-[var(--vx-text)] inline-flex items-center gap-1"
-            >
-              {this.state.showTechnical ? 'Hide details' : 'View technical details'}
-              {this.state.showTechnical ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
+          <div className="w-full max-w-md pt-1 space-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void this.handleCopy()}
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--vx-border-soft)] bg-[var(--vx-surface-raised)] px-3 text-xs font-semibold text-[var(--vx-text)] hover:border-[var(--vx-accent-border)] hover:text-[var(--vx-accent)] transition-colors"
+              >
+                {this.state.copied ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--vx-accent)]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {this.state.copied ? 'Report copied' : 'Copy report'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  this.setState((s) => ({ showTechnical: !s.showTechnical }))
+                }
+                className="text-xs font-medium text-[var(--vx-text-muted)] hover:text-[var(--vx-text)] inline-flex items-center gap-1"
+              >
+                {this.state.showTechnical ? 'Hide details' : 'View technical details'}
+                {this.state.showTechnical ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
             {this.state.showTechnical && (
-              <div className="mt-2 rounded-lg bg-[var(--vx-surface-deep)] border border-[var(--vx-border)] p-2.5 flex items-start justify-between gap-2 text-left">
-                <p className="text-xs font-mono-tabular text-[var(--vx-text-soft)] break-words flex-1">
-                  {this.state.errorMessage}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void this.handleCopy()}
-                  aria-label="Copy error details"
-                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[var(--vx-surface-raised)] border border-[var(--vx-border-soft)] text-[var(--vx-text-soft)] hover:text-[var(--vx-accent)] shrink-0"
-                >
-                  {this.state.copied ? (
-                    <Check className="w-3 h-3 text-[var(--vx-accent)]" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                </button>
+              <div className="rounded-lg bg-[var(--vx-surface-deep)] border border-[var(--vx-border)] p-2.5 text-left">
+                <pre className="text-[11px] font-mono-tabular text-[var(--vx-text-soft)] whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
+                  {buildRecoveryReport({
+                    scope: this.props.sectionName,
+                    errorMessage: this.state.errorMessage,
+                  })}
+                </pre>
               </div>
             )}
           </div>

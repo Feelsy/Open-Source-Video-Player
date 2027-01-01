@@ -39,6 +39,13 @@ import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
 import { VideoCard } from './VideoCard';
 import { VirtualList } from './VirtualList';
+import {
+  copyTextWithFallback,
+  RowContextMenu,
+  RowContextMenuState,
+  useLongPressMenu,
+} from './RowContextMenu';
+import { notifyToast } from './ToastProvider';
 
 const PythonToolboxPanel = lazy(() =>
   import('./PythonToolboxPanel').then((m) => ({ default: m.PythonToolboxPanel }))
@@ -51,6 +58,7 @@ interface AppWatchHistoryPanelProps {
   activeHistoryId: string | null;
   onToggleRecording: () => void;
   onPlayEntry: (entry: WatchHistoryEntry, resumeFromSaved: boolean) => void;
+  onPlayEntryNext?: (entry: WatchHistoryEntry) => void;
   onAddEntryToQueue: (entry: WatchHistoryEntry) => void;
   onPickLocalFile: (file: File) => void;
   onOpenSpeedLab?: () => void;
@@ -182,6 +190,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
   activeHistoryId,
   onToggleRecording,
   onPlayEntry,
+  onPlayEntryNext,
   onAddEntryToQueue,
   onPickLocalFile,
   onOpenSpeedLab,
@@ -195,6 +204,8 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
   const [queueNotice, setQueueNotice] = useState<string>('');
+  const [rowMenu, setRowMenu] = useState<RowContextMenuState | null>(null);
+  const { bind: bindLongPress } = useLongPressMenu(500);
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const attemptedThumbIdsRef = useRef<Set<string>>(new Set());
   const backfillQueueRef = useRef<WatchHistoryEntry[]>([]);
@@ -771,6 +782,37 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                 const resumable = canResumeEntry(entry);
                 const platform = getHistoryEntryPlatform(entry);
                 const percent = computeWatchPercent(entry.lastPositionSec, entry.durationSec);
+                const openHistoryMenu = (x: number, y: number) => {
+                  setRowMenu({
+                    x,
+                    y,
+                    title: entry.title,
+                    url: entry.url,
+                    canPlay: Boolean(entry.url) || entry.sourceKind === 'file',
+                    canPlayNext: Boolean(entry.url && onPlayEntryNext),
+                    canAddToQueue: Boolean(entry.url),
+                    canCopyLink: Boolean(entry.url),
+                    canRemove: true,
+                    onPlay: () => {
+                      if (entry.url) onPlayEntry(entry, resumable);
+                      else if (entry.sourceKind === 'file') localFileInputRef.current?.click();
+                    },
+                    onPlayNext: () => onPlayEntryNext?.(entry),
+                    onAddToQueue: () => handleQueueClick(entry),
+                    onCopyLink: () => {
+                      if (!entry.url) return;
+                      void copyTextWithFallback(entry.url).then((ok) => {
+                        notifyToast({
+                          kind: ok ? 'success' : 'error',
+                          title: ok ? 'Link copied' : 'Could not copy link',
+                          description: ok ? entry.title : 'This item has no copyable web URL.',
+                        });
+                      });
+                    },
+                    onRemove: () => onDeleteEntry(entry.id),
+                  });
+                };
+                const longPress = bindLongPress(openHistoryMenu);
 
                 return (
                   <li key={entry.id} className="py-1">
@@ -778,6 +820,14 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                       active={isActive}
                       progressPercent={percent}
                       thumbnailWidthClass="w-24 sm:w-32"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openHistoryMenu(e.clientX, e.clientY);
+                      }}
+                      onTouchStart={longPress.onTouchStart}
+                      onTouchMove={longPress.onTouchMove}
+                      onTouchEnd={longPress.onTouchEnd}
+                      onTouchCancel={longPress.onTouchCancel}
                       onPrimaryClick={
                         entry.url
                           ? () => onPlayEntry(entry, resumable)
@@ -886,6 +936,7 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
       <Suspense fallback={null}>
         <PythonToolboxPanel entries={entries} />
       </Suspense>
+      <RowContextMenu menu={rowMenu} onClose={() => setRowMenu(null)} />
     </div>
   );
 };

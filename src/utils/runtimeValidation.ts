@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { guardedSetStorageItem } from './storageGuard';
 import type {
   AdBlockConfig,
   AdBlockStats,
@@ -76,14 +77,17 @@ export function loadValidatedStorage<T>(
   }
 }
 
+type StorageFailureReporter = (key: string, err: unknown) => void;
+let storageFailureReporter: StorageFailureReporter | null = null;
+
+export function setStorageFailureReporter(reporter: StorageFailureReporter | null): void {
+  storageFailureReporter = reporter;
+}
+
 export function safeSetStorageItem(key: string, value: string): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
+  return guardedSetStorageItem(key, value, (failedKey, err) => {
+    storageFailureReporter?.(failedKey, err);
+  });
 }
 
 export function sanitizePlainText(value: unknown, maxLength = 200): string {

@@ -20,6 +20,7 @@ import { DEFAULT_KEYBOARD_SHORTCUTS, SHORTCUT_ACTION_LIST } from './keyboardShor
 import {
   isSafeHttpUrl,
   safeJsonParse,
+  safeSetStorageItem,
   sanitizePlainText,
 } from './runtimeValidation';
 
@@ -474,10 +475,6 @@ export function loadVeloxSettings(): VeloxAppSettings {
   }
 }
 
-export function saveVeloxSettings(settings: VeloxAppSettings): void {
-  try {
-    localStorage.setItem(VELOX_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore storage quota errors
-  }
+export function saveVeloxSettings(settings: VeloxAppSettings): boolean {
+  return safeSetStorageItem(VELOX_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
 }

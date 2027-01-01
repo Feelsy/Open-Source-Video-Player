@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { recordFeatureOutcome } from '../utils/telemetryClient';
 import {
   Airplay,
   Cast,
@@ -99,9 +100,11 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
 
     try {
       await promptWirelessCast(videoElement);
+      recordFeatureOutcome('casting', true);
       setStatusMsg('Opened wireless TV / Chromecast picker.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
+      recordFeatureOutcome('casting', false, msg || 'Wireless cast failed');
       if (msg.toLowerCase().includes('no available') || msg.toLowerCase().includes('notfound')) {
         setErrorMsg(
           'No Cast/Miracast receiver found on this network yet. Ensure your TV and device share the same Wi-Fi, or use Smart TV Handoff below.'
@@ -123,6 +126,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
       return;
     }
     const ok = promptAirPlayTargetPicker(videoElement);
+    recordFeatureOutcome('casting', ok, ok ? undefined : 'AirPlay picker unavailable');
     if (ok) {
       setStatusMsg('Opened AirPlay TV picker.');
     } else {
@@ -135,13 +139,15 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
     setStatusMsg('');
     try {
       await startPresentationCast(tvCompanionUrl);
+      recordFeatureOutcome('casting', true);
       setStatusMsg('Cast session launched on external TV display.');
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Display presentation cast was cancelled or unsupported in this browser.'
-      );
+          : 'Display presentation cast was cancelled or unsupported in this browser.';
+      recordFeatureOutcome('casting', false, msg);
+      setErrorMsg(msg);
     }
   };
 

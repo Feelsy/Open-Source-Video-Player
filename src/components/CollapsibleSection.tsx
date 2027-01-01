@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react';
 
 interface CollapsibleSectionProps {
   id?: string;
-  title: string;
+  title: React.ReactNode;
   summary?: React.ReactNode;
   icon?: React.ReactNode;
   defaultOpen?: boolean;

@@ -13,6 +13,7 @@ import {
   FileUp,
   Film,
   FolderHeart,
+  GripVertical,
   ListMusic,
   Loader2,
   Play,
@@ -37,6 +38,38 @@ import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
 import { VideoCard } from './VideoCard';
 import { VirtualList } from './VirtualList';
+import {
+  compareListItems,
+  ListFilterToolbar,
+  ListSortDirection,
+  ListSortField,
+} from './ListFilterToolbar';
+import {
+  copyTextWithFallback,
+  RowContextMenu,
+  RowContextMenuState,
+  useLongPressMenu,
+} from './RowContextMenu';
+import { notifyToast } from './ToastProvider';
+
+type QueueTypeFilter = 'all' | 'youtube' | 'stream' | 'direct' | 'other';
+
+const QUEUE_TYPE_OPTIONS: Array<{ id: QueueTypeFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'youtube', label: 'YouTube' },
+  { id: 'stream', label: 'Streams' },
+  { id: 'direct', label: 'Direct' },
+  { id: 'other', label: 'Web' },
+];
+
+function classifyQueueType(item: QueueItem): QueueTypeFilter {
+  if (item.sourceKind === 'YouTube') return 'youtube';
+  if (item.sourceKind === 'HLS' || item.sourceKind === 'Twitch' || item.sourceKind === 'Kick') {
+    return 'stream';
+  }
+  if (item.sourceKind === 'Direct') return 'direct';
+  return 'other';
+}
 
 interface LinkQueueSpotProps {
   queue: QueueItem[];
@@ -53,7 +86,9 @@ interface LinkQueueSpotProps {
   onAddCurrentLinkToQueue: () => void;
   onInsertLinks: (items: QueueItem[], playFirstIfIdle: boolean) => void;
   onPlayQueueItem: (item: QueueItem) => void;
+  onPlayQueueItemNext?: (item: QueueItem) => void;
   onMoveQueueItem: (id: string, direction: 'up' | 'down') => void;
+  onReorderQueueItem?: (fromId: string, toId: string, placement: 'before' | 'after') => void;
   onRemoveQueueItem: (id: string) => void;
   onClearQueue: () => void;
   onToggleAutoAdvance: () => void;
@@ -81,7 +116,9 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
   onAddCurrentLinkToQueue,
   onInsertLinks,
   onPlayQueueItem,
+  onPlayQueueItemNext,
   onMoveQueueItem,
+  onReorderQueueItem,
   onRemoveQueueItem,
   onClearQueue,
   onToggleAutoAdvance,
@@ -105,7 +142,16 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
     id: string;
     data: LinkPreviewData;
   } | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortBy, setSortBy] = useState<ListSortField>('manual');
+  const [sortDirection, setSortDirection] = useState<ListSortDirection>('asc');
+  const [typeFilter, setTypeFilter] = useState<QueueTypeFilter>('all');
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; placement: 'before' | 'after' } | null>(null);
+  const [rowMenu, setRowMenu] = useState<RowContextMenuState | null>(null);
+  const { bind: bindLongPress } = useLongPressMenu(500);
   const bookmarkFileRef = useRef<HTMLInputElement | null>(null);
+  const queueListWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const previewParsed = useMemo(() => parseBookmarkOrLinkBatch(batchText), [batchText]);
 
@@ -159,10 +205,104 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
     [queueEntries]
   );
 
+  const hasFilterOrSort =
+    Boolean(searchQuery.trim()) || typeFilter !== 'all' || sortBy !== 'manual';
+  const canReorderManually = !hasFilterOrSort && !(hideAiContent && hiddenCount > 0 && !showHiddenOverride);
+
   const visibleEntries = useMemo(() => {
-    if (!hideAiContent || showHiddenOverride) return queueEntries;
-    return queueEntries.filter((e) => !e.isHiddenByAi || e.item.id === activeQueueId);
-  }, [queueEntries, hideAiContent, showHiddenOverride, activeQueueId]);
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = queueEntries.filter((e) => {
+      if (hideAiContent && !showHiddenOverride && e.isHiddenByAi && e.item.id !== activeQueueId) {
+        return false;
+      }
+      if (typeFilter !== 'all' && classifyQueueType(e.item) !== typeFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${e.item.title} ${e.item.channelTitle || ''} ${e.item.hostname} ${e.item.sourceKind}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (sortBy === 'manual') return filtered;
+    return [...filtered].sort((a, b) =>
+      compareListItems(
+        {
+          site: a.item.hostname || a.item.sourceKind,
+          durationSec: a.item.durationSec ?? 0,
+          date: a.item.addedAt || 0,
+          title: a.item.title,
+        },
+        {
+          site: b.item.hostname || b.item.sourceKind,
+          durationSec: b.item.durationSec ?? 0,
+          date: b.item.addedAt || 0,
+          title: b.item.title,
+        },
+        sortBy,
+        sortDirection
+      )
+    );
+  }, [
+    queueEntries,
+    hideAiContent,
+    showHiddenOverride,
+    activeQueueId,
+    searchQuery,
+    typeFilter,
+    sortBy,
+    sortDirection,
+  ]);
+
+  const resetQueueFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('all');
+    setSortBy('manual');
+    setSortDirection('asc');
+  };
+
+  const openQueueRowMenu = (item: QueueItem, x: number, y: number) => {
+    const itemIdx = queue.findIndex((q) => q.id === item.id);
+    const activeIdx = activeQueueId ? queue.findIndex((q) => q.id === activeQueueId) : -1;
+    const alreadyUpNext =
+      activeIdx >= 0 ? itemIdx === activeIdx + 1 : itemIdx === 0;
+    setRowMenu({
+      x,
+      y,
+      title: item.title,
+      url: item.url,
+      canPlay: true,
+      canPlayNext: Boolean(onPlayQueueItemNext) && item.id !== activeQueueId && !alreadyUpNext,
+      canAddToQueue: false,
+      addToQueueLabel: 'In queue',
+      canCopyLink: Boolean(item.url),
+      canRemove: true,
+      onPlay: () => onPlayQueueItem(item),
+      onPlayNext: () => onPlayQueueItemNext?.(item),
+      onCopyLink: () => {
+        void copyTextWithFallback(item.url).then((ok) => {
+          notifyToast({
+            kind: ok ? 'success' : 'error',
+            title: ok ? 'Link copied' : 'Could not copy link',
+            description: ok ? item.title : 'Try copying the link from the address bar.',
+          });
+        });
+      },
+      onRemove: () => onRemoveQueueItem(item.id),
+    });
+  };
+
+  const moveWithFocus = (id: string, direction: 'up' | 'down') => {
+    onMoveQueueItem(id, direction);
+    window.requestAnimationFrame(() => {
+      const btn = queueListWrapperRef.current?.querySelector<HTMLButtonElement>(
+        `[data-queue-move="${CSS.escape(id)}-${direction}"]`
+      );
+      if (btn && !btn.disabled) {
+        btn.focus({ preventScroll: true });
+      }
+    });
+  };
 
   const showTempNotice = (msg: string) => {
     setNotice(msg);
@@ -581,7 +721,36 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
 
       {/* Active Queue List */}
       {viewSection === 'queue' && (
-        <div className="mt-4 space-y-2.5">
+        <div ref={queueListWrapperRef} className="mt-4 space-y-2.5">
+          {queue.length > 0 && (
+            <ListFilterToolbar<QueueTypeFilter>
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchPlaceholder="Search queued titles, channels, or sites..."
+              searchAriaLabel="Search video queue by title"
+              sortBy={sortBy}
+              onSortByChange={setSortBy}
+              sortDirection={sortDirection}
+              onToggleSortDirection={() =>
+                setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+              }
+              typeFilter={typeFilter}
+              onTypeFilterChange={setTypeFilter}
+              typeOptions={QUEUE_TYPE_OPTIONS}
+              allowManualSort
+              resultCount={visibleEntries.length}
+              totalCount={queue.length}
+              hasActiveFilters={hasFilterOrSort}
+              onResetFilters={resetQueueFilters}
+            />
+          )}
+
+          {queue.length > 1 && !canReorderManually && visibleEntries.length > 0 && (
+            <p className="text-[11px] text-[var(--vx-text-muted)]">
+              Reordering is paused while a search, filter, or sort order is active.
+            </p>
+          )}
+
           {hideAiContent && hiddenCount > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#070910] border border-[#FF2A6D]/35 px-3 py-2 text-xs">
               <span className="text-[#C7D4EA]">
@@ -632,21 +801,39 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
             <EmptyStateCard
               compact
               visual="filter"
-              title={`All ${queue.length} queued videos matched your AI filter`}
-              description="Temporarily reveal hidden items to inspect them or lower your filter sensitivity."
+              title={
+                hasFilterOrSort
+                  ? 'No queued videos match your filters'
+                  : `All ${queue.length} queued videos matched your AI filter`
+              }
+              description={
+                hasFilterOrSort
+                  ? 'Try clearing your search or switching back to All types.'
+                  : 'Temporarily reveal hidden items to inspect them or lower your filter sensitivity.'
+              }
               actions={[
-                {
-                  label: 'Reveal Hidden Queue Items',
-                  onClick: () => setShowHiddenOverride(true),
-                  variant: 'primary',
-                  icon: <Eye className="w-3.5 h-3.5" />,
-                },
+                ...(hasFilterOrSort
+                  ? [
+                      {
+                        label: 'Clear Filters',
+                        onClick: resetQueueFilters,
+                        variant: 'primary' as const,
+                      },
+                    ]
+                  : [
+                      {
+                        label: 'Reveal Hidden Queue Items',
+                        onClick: () => setShowHiddenOverride(true),
+                        variant: 'primary' as const,
+                        icon: <Eye className="w-3.5 h-3.5" />,
+                      },
+                    ]),
               ]}
             />
           ) : (
             <VirtualList
               items={visibleEntries}
-              estimateRowHeight={104}
+              estimateRowHeight={108}
               overscan={4}
               ariaLabel="Video queue items"
               className="max-h-[58dvh] pr-0.5"
@@ -671,18 +858,93 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
                         : '#00F0FF';
 
                 const isExpanded = expandedPreview?.id === item.id;
+                const isDragging = draggedId === item.id;
+                const dropHere =
+                  dropTarget && dropTarget.id === item.id && draggedId !== item.id
+                    ? dropTarget.placement
+                    : null;
+                const longPress = bindLongPress((x, y) => openQueueRowMenu(item, x, y));
 
                 return (
-                  <li key={item.id} className="py-1">
+                  <li
+                    key={item.id}
+                    className={`py-1 relative ${
+                      dropHere === 'before'
+                        ? 'before:absolute before:inset-x-1 before:top-0 before:h-0.5 before:rounded-full before:bg-[var(--vx-accent)]'
+                        : dropHere === 'after'
+                          ? 'after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--vx-accent)]'
+                          : ''
+                    }`}
+                  >
                     <VideoCard
                       active={isActive}
+                      className={isDragging ? 'opacity-50' : ''}
                       thumbnailWidthClass="w-28 sm:w-32"
+                      draggable={canReorderManually && Boolean(onReorderQueueItem)}
+                      onDragStart={(e) => {
+                        if (!canReorderManually || !onReorderQueueItem) return;
+                        setDraggedId(item.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', item.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!canReorderManually || !draggedId || draggedId === item.id) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const placement =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        setDropTarget((prev) =>
+                          prev?.id === item.id && prev.placement === placement
+                            ? prev
+                            : { id: item.id, placement }
+                        );
+                      }}
+                      onDragLeave={() => {
+                        setDropTarget((prev) => (prev?.id === item.id ? null : prev));
+                      }}
+                      onDrop={(e) => {
+                        if (!canReorderManually || !onReorderQueueItem) return;
+                        e.preventDefault();
+                        const fromId = draggedId || e.dataTransfer.getData('text/plain');
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const placement =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        setDraggedId(null);
+                        setDropTarget(null);
+                        if (fromId && fromId !== item.id) {
+                          onReorderQueueItem(fromId, item.id, placement);
+                        }
+                      }}
+                      onDragEnd={() => {
+                        setDraggedId(null);
+                        setDropTarget(null);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openQueueRowMenu(item, e.clientX, e.clientY);
+                      }}
+                      onTouchStart={longPress.onTouchStart}
+                      onTouchMove={longPress.onTouchMove}
+                      onTouchEnd={longPress.onTouchEnd}
+                      onTouchCancel={longPress.onTouchCancel}
                       onPrimaryClick={() => onPlayQueueItem(item)}
                       primaryAriaLabel={`Play queue item ${index + 1}: ${item.title}`}
                       leading={
-                        <span className={isActive ? 'font-bold text-[var(--vx-accent)]' : 'font-bold'}>
-                          #{String(index + 1).padStart(2, '0')}
-                        </span>
+                        <div className="flex flex-col items-center gap-0.5">
+                          {canReorderManually && onReorderQueueItem && (
+                            <span
+                              title="Drag to reorder"
+                              aria-hidden="true"
+                              className="hidden sm:inline-flex text-[var(--vx-text-muted)] opacity-60 group-hover:opacity-100 cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                          <span className={isActive ? 'font-bold text-[var(--vx-accent)]' : 'font-bold'}>
+                            #{String(index + 1).padStart(2, '0')}
+                          </span>
+                        </div>
                       }
                       thumbnail={
                         <div
@@ -775,19 +1037,23 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
                             )}
                           <button
                             type="button"
-                            onClick={() => onMoveQueueItem(item.id, 'up')}
-                            disabled={index === 0}
+                            data-queue-move={`${item.id}-up`}
+                            onClick={() => moveWithFocus(item.id, 'up')}
+                            disabled={!canReorderManually || index === 0}
                             aria-label={`Move ${item.title} up`}
-                            className="min-h-[36px] min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
+                            title="Move up"
+                            className="min-h-[40px] min-w-[36px] sm:min-h-[36px] sm:min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => onMoveQueueItem(item.id, 'down')}
-                            disabled={index === queue.length - 1}
+                            data-queue-move={`${item.id}-down`}
+                            onClick={() => moveWithFocus(item.id, 'down')}
+                            disabled={!canReorderManually || index === queue.length - 1}
                             aria-label={`Move ${item.title} down`}
-                            className="min-h-[36px] min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
+                            title="Move down"
+                            className="min-h-[40px] min-w-[36px] sm:min-h-[36px] sm:min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
@@ -927,6 +1193,7 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
           )}
         </div>
       )}
+      <RowContextMenu menu={rowMenu} onClose={() => setRowMenu(null)} />
     </section>
   );
 };

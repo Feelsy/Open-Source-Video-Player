@@ -1,10 +1,12 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { addBreadcrumb, recordStorageFailure } from './utils/reliabilityLog';
+import { setStorageFailureReporter } from './utils/runtimeValidation';
 import './index.css';
 
-registerSW({ immediate: true });
+setStorageFailureReporter(recordStorageFailure);
+addBreadcrumb('nav', 'App boot');
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

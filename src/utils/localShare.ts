@@ -6,6 +6,7 @@ import {
   safeJsonParse,
   sanitizeFileName,
 } from './runtimeValidation';
+import { recordFeatureOutcome } from './telemetryClient';
 
 export const LOCAL_SHARE_INBOX_STORAGE_KEY = 'velox_local_shared_inbox';
 export const MAX_EMBEDDED_SHARE_BYTES = 12 * 1024 * 1024; // 12 MB safe limit for self-contained share files
@@ -96,8 +97,11 @@ export async function createServerShareCode(
     error?: string;
   };
   if (!res.ok || !data.shareCode || !data.bundle) {
-    throw new Error(data.error || 'Could not generate a local share code.');
+    const errMsg = data.error || 'Could not generate a local share code.';
+    recordFeatureOutcome('share_code', false, errMsg);
+    throw new Error(errMsg);
   }
+  recordFeatureOutcome('share_code', true);
   return {
     shareCode: data.shareCode,
     bundle: data.bundle,

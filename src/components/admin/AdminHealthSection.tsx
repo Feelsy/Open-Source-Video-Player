@@ -1,17 +1,22 @@
 import React from 'react';
 import { CheckCircle2, Cpu, HardDrive, RefreshCw, Server, TriangleAlert } from 'lucide-react';
-import { AdminServerHealthSnapshot, StaffRole } from '../../types';
+import { AdminDiagnosticsSnapshot, AdminServerHealthSnapshot, StaffRole } from '../../types';
 import { canEditFlags } from '../../utils/adminService';
 import { ActionableErrorBanner, EmptyStateCard } from '../StateViews';
+import { AdminDiagnosticsPanels } from './AdminDiagnosticsPanels';
 
 interface AdminHealthSectionProps {
   health: AdminServerHealthSnapshot | null;
+  diagnostics?: AdminDiagnosticsSnapshot | null;
   loading: boolean;
   reprobing: boolean;
   errorMsg: string;
   actorRole: StaffRole;
   onRefresh: () => void;
   onReprobe: () => void;
+  onAckAlert?: (id: string) => void;
+  onAckAllAlerts?: () => void;
+  onClearCrashes?: () => void;
 }
 
 function formatUptime(sec: number): string {
@@ -34,12 +39,16 @@ function formatBytes(bytes: number): string {
 
 export const AdminHealthSection: React.FC<AdminHealthSectionProps> = ({
   health,
+  diagnostics = null,
   loading,
   reprobing,
   errorMsg,
   actorRole,
   onRefresh,
   onReprobe,
+  onAckAlert,
+  onAckAllAlerts,
+  onClearCrashes,
 }) => {
   const allowReprobe = canEditFlags(actorRole);
 
@@ -270,6 +279,14 @@ export const AdminHealthSection: React.FC<AdminHealthSectionProps> = ({
           )}
         </div>
       </section>
+
+      <AdminDiagnosticsPanels
+        diagnostics={diagnostics}
+        actorRole={actorRole}
+        onAckAlert={(id) => onAckAlert?.(id)}
+        onAckAllAlerts={() => onAckAllAlerts?.()}
+        onClearCrashes={() => onClearCrashes?.()}
+      />
     </div>
   );
 };

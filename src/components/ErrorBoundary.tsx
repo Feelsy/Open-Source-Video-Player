@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { addBreadcrumb, buildRecoveryReport } from '../utils/reliabilityLog';
+import { reportCrash } from '../utils/telemetryClient';
 import { classifyAppError } from './StateViews';
 
 interface ErrorBoundaryState {
@@ -47,6 +49,12 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error): void {
+    addBreadcrumb('error', error.message || 'App render error');
+    reportCrash({
+      source: 'error-boundary',
+      errorText: error.message || 'App render error',
+      stack: error.stack,
+    });
     if (import.meta.env.DEV) {
       console.error('Velox ErrorBoundary caught error:', error);
     }
@@ -67,11 +75,13 @@ export class ErrorBoundary extends React.Component<
 
   private handleCopy = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(
-        `Velox Recovery Report: ${this.state.errorMessage}`
-      );
+      const report = buildRecoveryReport({
+        scope: 'App',
+        errorMessage: this.state.errorMessage,
+      });
+      await navigator.clipboard.writeText(report);
       this.setState({ copied: true });
-      window.setTimeout(() => this.setState({ copied: false }), 1600);
+      window.setTimeout(() => this.setState({ copied: false }), 1800);
     } catch {
       // Ignore clipboard failures
     }
@@ -215,38 +225,42 @@ export class ErrorBoundary extends React.Component<
           </div>
 
           {this.state.errorMessage && (
-            <div className="w-full pt-2 border-t border-[#23304C]/70">
-              <button
-                type="button"
-                onClick={() => this.setState((s) => ({ showDetails: !s.showDetails }))}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#8A9BB8] hover:text-[#E6F1FF]"
-              >
-                {this.state.showDetails ? 'Hide technical details' : 'View technical details'}
-                {this.state.showDetails ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
+            <div className="w-full pt-2 border-t border-[#23304C]/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void this.handleCopy()}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#293858] bg-[#151B2B] px-3 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] transition-colors"
+                >
+                  {this.state.copied ? (
+                    <Check className="w-3.5 h-3.5 text-[#00F0FF]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {this.state.copied ? 'Report copied' : 'Copy report'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => this.setState((s) => ({ showDetails: !s.showDetails }))}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#8A9BB8] hover:text-[#E6F1FF]"
+                >
+                  {this.state.showDetails ? 'Hide technical details' : 'View technical details'}
+                  {this.state.showDetails ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
 
               {this.state.showDetails && (
-                <div className="mt-2.5 rounded-lg bg-[#070910] border border-[#23304C] p-3 flex items-start justify-between gap-2.5 text-left">
-                  <p className="text-[11px] font-mono-tabular text-[#C7D4EA] break-words flex-1">
-                    {this.state.errorMessage}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void this.handleCopy()}
-                    title="Copy diagnostic summary"
-                    aria-label="Copy diagnostic summary"
-                    className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#C7D4EA] hover:text-[#00F0FF] shrink-0"
-                  >
-                    {this.state.copied ? (
-                      <Check className="w-3.5 h-3.5 text-[#00F0FF]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+                <div className="rounded-lg bg-[#070910] border border-[#23304C] p-3 text-left">
+                  <pre className="text-[11px] font-mono-tabular text-[#C7D4EA] whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
+                    {buildRecoveryReport({
+                      scope: 'App',
+                      errorMessage: this.state.errorMessage,
+                    })}
+                  </pre>
                 </div>
               )}
             </div>

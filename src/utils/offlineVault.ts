@@ -1,4 +1,5 @@
 import { OfflineVideoRecord } from '../types';
+import { recordFeatureOutcome } from './telemetryClient';
 import { requestMediaTicket } from './mediaAuthClient';
 import {
   decryptBytesWithVaultKey,
@@ -179,14 +180,24 @@ export async function saveOfflineVideoBlob(
     };
   }
 
-  const db = await openVaultDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.put(payload);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error || new Error('Failed to store video offline.'));
-  });
+  try {
+    const db = await openVaultDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.put(payload);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error || new Error('Failed to store video offline.'));
+    });
+    recordFeatureOutcome('offline_download', true);
+  } catch (err) {
+    recordFeatureOutcome(
+      'offline_download',
+      false,
+      err instanceof Error ? err.message : 'Failed to store video offline.'
+    );
+    throw err;
+  }
 }
 
 export async function migrateAllOfflineVideosToEncrypted(key: CryptoKey): Promise<number> {

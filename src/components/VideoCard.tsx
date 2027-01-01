@@ -37,6 +37,19 @@ export interface VideoCardProps {
   className?: string;
   /** Optional test ID or data attribute. */
   'data-testid'?: string;
+  /** Optional HTML5 drag-and-drop support for reorderable list rows. */
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLElement>) => void;
+  onDragOver?: (e: React.DragEvent<HTMLElement>) => void;
+  onDragLeave?: (e: React.DragEvent<HTMLElement>) => void;
+  onDrop?: (e: React.DragEvent<HTMLElement>) => void;
+  onDragEnd?: (e: React.DragEvent<HTMLElement>) => void;
+  /** Optional right-click & long-press row context menu handlers. */
+  onContextMenu?: (e: React.MouseEvent<HTMLElement>) => void;
+  onTouchStart?: (e: React.TouchEvent<HTMLElement>) => void;
+  onTouchMove?: (e: React.TouchEvent<HTMLElement>) => void;
+  onTouchEnd?: (e: React.TouchEvent<HTMLElement>) => void;
+  onTouchCancel?: (e: React.TouchEvent<HTMLElement>) => void;
 }
 
 /**
@@ -63,6 +76,17 @@ export const VideoCard: React.FC<VideoCardProps> = ({
   thumbnailWidthClass = 'w-28 sm:w-36',
   className = '',
   'data-testid': dataTestId,
+  draggable,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
+  onContextMenu,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onTouchCancel,
 }) => {
   const clampedProgress =
     typeof progressPercent === 'number' && Number.isFinite(progressPercent)
@@ -152,7 +176,21 @@ export const VideoCard: React.FC<VideoCardProps> = ({
   );
 
   return (
-    <article className={cardClass} data-testid={dataTestId}>
+    <article
+      className={cardClass}
+      data-testid={dataTestId}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      onContextMenu={onContextMenu}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
+    >
       <div
         className={
           isStack
