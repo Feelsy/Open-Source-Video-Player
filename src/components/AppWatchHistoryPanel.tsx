@@ -37,6 +37,7 @@ import {
 import { fetchLinkPreview } from '../utils/linkPreview';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
+import { VideoCard } from './VideoCard';
 import { VirtualList } from './VirtualList';
 
 const PythonToolboxPanel = lazy(() =>
@@ -127,7 +128,6 @@ const HistoryThumbnail: React.FC<{
   entry: WatchHistoryEntry;
   animatedThumbnails: boolean;
 }> = ({ entry, animatedThumbnails }) => {
-  const percent = computeWatchPercent(entry.lastPositionSec, entry.durationSec);
   const resolvedStaticSrc = getHistoryThumbnail(
     entry.sourceKind,
     entry.videoId,
@@ -168,9 +168,9 @@ const HistoryThumbnail: React.FC<{
       videoPreviewSrc={isDirectVideoPreview ? entry.url : undefined}
       alt={entry.title}
       durationLabel={entry.durationSec > 0 ? formatClockSec(entry.durationSec) : undefined}
-      progressPercent={percent}
+      progressPercent={0}
       fallbackIcon={renderFallbackIcon()}
-      className="w-24 sm:w-32 aspect-video rounded-md"
+      className="w-full h-full"
     />
   );
 };
@@ -761,39 +761,45 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
           ) : (
             <VirtualList
               items={filteredEntries}
-              estimateRowHeight={92}
+              estimateRowHeight={104}
               overscan={5}
               ariaLabel="Watch history entries"
-              className="max-h-[65dvh] rounded-lg border border-[#23304C] bg-[#070910]"
+              className="max-h-[65dvh] space-y-2 pr-0.5"
               getKey={(entry) => entry.id}
               renderRow={(entry) => {
                 const isActive = activeHistoryId === entry.id;
                 const resumable = canResumeEntry(entry);
                 const platform = getHistoryEntryPlatform(entry);
+                const percent = computeWatchPercent(entry.lastPositionSec, entry.durationSec);
 
                 return (
-                  <li
-                    key={entry.id}
-                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 transition ${
-                      isActive ? 'bg-[#00F0FF]/8' : 'hover:bg-[#101626]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="relative shrink-0">
+                  <li key={entry.id} className="py-1">
+                    <VideoCard
+                      active={isActive}
+                      progressPercent={percent}
+                      thumbnailWidthClass="w-24 sm:w-32"
+                      onPrimaryClick={
+                        entry.url
+                          ? () => onPlayEntry(entry, resumable)
+                          : entry.sourceKind === 'file'
+                            ? () => localFileInputRef.current?.click()
+                            : undefined
+                      }
+                      primaryAriaLabel={
+                        entry.url
+                          ? `${resumable ? 'Resume' : 'Replay'} ${entry.title}`
+                          : `Re-open ${entry.title}`
+                      }
+                      thumbnail={
                         <HistoryThumbnail
                           entry={entry}
                           animatedThumbnails={animatedThumbnails}
                         />
-                        <div className="pointer-events-none absolute top-1 left-1 z-10">
-                          <SiteFaviconTile entry={entry} />
-                        </div>
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm font-medium text-[#E6F1FF] line-clamp-2 leading-snug">
-                          {entry.title}
-                        </p>
-                        <p className="text-[11px] text-[#8A9BB8] mt-1 font-mono-tabular truncate">
+                      }
+                      overlayTopLeft={<SiteFaviconTile entry={entry} />}
+                      title={entry.title}
+                      meta={
+                        <>
                           {platform.label !== sourceLabel(entry.sourceKind)
                             ? `${platform.label} · ${sourceLabel(entry.sourceKind)}`
                             : sourceLabel(entry.sourceKind)}
@@ -801,73 +807,74 @@ export const AppWatchHistoryPanel: React.FC<AppWatchHistoryPanelProps> = ({
                           {` · ${entry.playbackSpeed.toFixed(2)}x`}
                           {entry.watchCount > 1 ? ` · ${entry.watchCount}×` : ''}
                           {` · ${formatHistoryTimestamp(entry.watchedAt)}`}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {entry.url ? (
+                        </>
+                      }
+                      actions={
                         <>
-                          {resumable ? (
+                          {entry.url ? (
                             <>
+                              {resumable ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onPlayEntry(entry, true)}
+                                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md bg-[var(--vx-accent)] px-3 vx-type-label font-bold text-[var(--vx-accent-contrast)] hover:opacity-90 transition whitespace-nowrap"
+                                  >
+                                    <Play className="w-3.5 h-3.5" />
+                                    Resume {formatClockSec(entry.lastPositionSec)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onPlayEntry(entry, false)}
+                                    aria-label={`Restart ${entry.title} from beginning`}
+                                    title="Play from 0:00"
+                                    className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] text-[var(--vx-text-muted)] hover:text-[var(--vx-accent)] hover:border-[var(--vx-accent-border)] transition"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onPlayEntry(entry, false)}
+                                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md bg-[var(--vx-accent)] px-3 vx-type-label font-bold text-[var(--vx-accent-contrast)] hover:opacity-90 transition whitespace-nowrap"
+                                >
+                                  <Play className="w-3.5 h-3.5" />
+                                  Replay
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => onPlayEntry(entry, true)}
-                                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md bg-[#00F0FF] px-3 text-[11px] font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap"
+                                onClick={() => handleQueueClick(entry)}
+                                aria-label={`Add ${entry.title} to queue`}
+                                className="min-h-[38px] inline-flex items-center gap-1 rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] px-2.5 vx-type-label font-medium text-[var(--vx-text-primary)] hover:border-[var(--vx-accent-border)] transition whitespace-nowrap"
                               >
-                                <Play className="w-3.5 h-3.5" />
-                                Resume {formatClockSec(entry.lastPositionSec)}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onPlayEntry(entry, false)}
-                                aria-label={`Restart ${entry.title} from beginning`}
-                                title="Play from 0:00"
-                                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#00F0FF] hover:border-[#00F0FF]/50 transition"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
+                                <Plus className="w-3.5 h-3.5 text-[var(--vx-accent)]" />
+                                Queue
                               </button>
                             </>
-                          ) : (
+                          ) : entry.sourceKind === 'file' ? (
                             <button
                               type="button"
-                              onClick={() => onPlayEntry(entry, false)}
-                              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md bg-[#00F0FF] px-3 text-[11px] font-bold text-[#07080D] hover:bg-[#4DF5FF] transition whitespace-nowrap"
+                              onClick={() => localFileInputRef.current?.click()}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] px-3 vx-type-label font-medium text-[var(--vx-text-primary)] hover:border-[var(--vx-accent-border)] transition whitespace-nowrap"
                             >
-                              <Play className="w-3.5 h-3.5" />
-                              Replay
+                              <FileVideo className="w-3.5 h-3.5 text-[var(--vx-accent)]" />
+                              Re-open File
                             </button>
-                          )}
+                          ) : null}
+
                           <button
                             type="button"
-                            onClick={() => handleQueueClick(entry)}
-                            aria-label={`Add ${entry.title} to queue`}
-                            className="min-h-[40px] inline-flex items-center gap-1 rounded-md bg-[#151B2B] border border-[#293858] px-2.5 text-[11px] font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
+                            onClick={() => onDeleteEntry(entry.id)}
+                            aria-label={`Remove ${entry.title} from watch history`}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] text-[var(--vx-text-muted)] hover:text-[var(--vx-status-danger)] transition"
                           >
-                            <Plus className="w-3.5 h-3.5 text-[#00F0FF]" />
-                            Queue
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </>
-                      ) : entry.sourceKind === 'file' ? (
-                        <button
-                          type="button"
-                          onClick={() => localFileInputRef.current?.click()}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md bg-[#151B2B] border border-[#293858] px-3 text-[11px] font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
-                        >
-                          <FileVideo className="w-3.5 h-3.5 text-[#00F0FF]" />
-                          Re-open File
-                        </button>
-                      ) : null}
-
-                      <button
-                        type="button"
-                        onClick={() => onDeleteEntry(entry.id)}
-                        aria-label={`Remove ${entry.title} from watch history`}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#FF6B9A] transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                      }
+                    />
                   </li>
                 );
               }}

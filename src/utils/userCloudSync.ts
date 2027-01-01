@@ -1,6 +1,7 @@
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -10,7 +11,6 @@ import {
   QueueItem,
   SpeedPreset,
   UserCustomization,
-  UserSyncDocId,
   VeloxAppSettings,
   VeloxThemeId,
   WatchHistoryEntry,
@@ -28,6 +28,8 @@ import {
   sanitizeDefaultSpeed,
   sanitizeHexColor,
 } from './userCustomization';
+
+export type CoreSyncDocId = 'preferences' | 'presets' | 'queue' | 'history';
 
 export const MAX_SYNC_PRESETS = 24;
 export const MAX_SYNC_QUEUE = 60;
@@ -80,7 +82,7 @@ export interface SyncTombstone {
 }
 
 export interface LocalSyncMeta {
-  docUpdatedAt: Record<UserSyncDocId, number>;
+  docUpdatedAt: Record<CoreSyncDocId, number>;
   deletedQueue: SyncTombstone[];
   deletedHistory: SyncTombstone[];
 }
@@ -429,8 +431,8 @@ function toMillis(val: unknown): number {
 }
 
 export async function fetchUserSyncSnapshot(uid: string): Promise<UserSyncSnapshot> {
-  const syncPath = (id: UserSyncDocId) => `users/${uid}/sync/${id}`;
-  const docIds: UserSyncDocId[] = ['preferences', 'presets', 'queue', 'history'];
+  const syncPath = (id: CoreSyncDocId) => `users/${uid}/sync/${id}`;
+  const docIds: CoreSyncDocId[] = ['preferences', 'presets', 'queue', 'history'];
 
   const results = await Promise.all(
     docIds.map(async (id) => {
@@ -707,3 +709,149 @@ export async function saveUserCustomizationProfile(
     defaultSpeed: cleanSpeed,
   };
 }
+
+export interface LiveSyncCallbacks {
+  onPreferences?: (data: NonNullable<UserSyncSnapshot['preferences']>) => void;
+  onPresets?: (data: NonNullable<UserSyncSnapshot['presets']>) => void;
+  onQueue?: (data: NonNullable<UserSyncSnapshot['queue']>) => void;
+  onHistory?: (data: NonNullable<UserSyncSnapshot['history']>) => void;
+  onError?: (docId: CoreSyncDocId, error: unknown) => void;
+}
+
+/**
+ * Subscribes to live updates on the 4 core sync docs for cross-device sync
+ * between mobile and desktop browsers. Ignores pending local writes to prevent
+ * echo loops and never writes inside callbacks.
+ */
+export function subscribeUserSyncDocs(
+  uid: string,
+  callbacks: LiveSyncCallbacks
+): () => void {
+  const unsubs: Array<() => void> = [];
+
+  if (callbacks.onPreferences) {
+    unsubs.push(
+      onSnapshot(
+        doc(firebaseDb, 'users', uid, 'sync', 'preferences'),
+        (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const d = snap.data();
+          const rawTheme = d.themeId as VeloxThemeId;
+          const serverMs = toMillis(d.updatedAt);
+          callbacks.onPreferences?.({
+            settings: sanitizePartialCloudSettings(d.settings),
+            themeId: VALID_THEME_IDS.has(rawTheme) ? rawTheme : 'cyber-dark',
+            eyeComfortDim: Boolean(d.eyeComfortDim),
+            updatedAt: serverMs,
+            clientUpdatedAt:
+              typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+                ? Math.round(d.clientUpdatedAt)
+                : serverMs,
+          });
+        },
+        (error) => {
+          if (callbacks.onError) {
+            callbacks.onError('preferences', error);
+          } else {
+            handleFirestoreError(error, OperationType.GET, `users/${uid}/sync/preferences`);
+          }
+        }
+      )
+    );
+  }
+
+  if (callbacks.onPresets) {
+    unsubs.push(
+      onSnapshot(
+        doc(firebaseDb, 'users', uid, 'sync', 'presets'),
+        (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const d = snap.data();
+          const serverMs = toMillis(d.updatedAt);
+          callbacks.onPresets?.({
+            items: Array.isArray(d.items) ? sanitizePresetsForCloud(d.items as SpeedPreset[]) : [],
+            updatedAt: serverMs,
+            clientUpdatedAt:
+              typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+                ? Math.round(d.clientUpdatedAt)
+                : serverMs,
+          });
+        },
+        (error) => {
+          if (callbacks.onError) {
+            callbacks.onError('presets', error);
+          } else {
+            handleFirestoreError(error, OperationType.GET, `users/${uid}/sync/presets`);
+          }
+        }
+      )
+    );
+  }
+
+  if (callbacks.onQueue) {
+    unsubs.push(
+      onSnapshot(
+        doc(firebaseDb, 'users', uid, 'sync', 'queue'),
+        (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const d = snap.data();
+          const serverMs = toMillis(d.updatedAt);
+          callbacks.onQueue?.({
+            items: Array.isArray(d.items) ? sanitizeQueueForCloud(d.items as QueueItem[]) : [],
+            deletedItems: sanitizeTombstones(d.deletedItems),
+            updatedAt: serverMs,
+            clientUpdatedAt:
+              typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+                ? Math.round(d.clientUpdatedAt)
+                : serverMs,
+          });
+        },
+        (error) => {
+          if (callbacks.onError) {
+            callbacks.onError('queue', error);
+          } else {
+            handleFirestoreError(error, OperationType.GET, `users/${uid}/sync/queue`);
+          }
+        }
+      )
+    );
+  }
+
+  if (callbacks.onHistory) {
+    unsubs.push(
+      onSnapshot(
+        doc(firebaseDb, 'users', uid, 'sync', 'history'),
+        (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const d = snap.data();
+          const serverMs = toMillis(d.updatedAt);
+          callbacks.onHistory?.({
+            items: Array.isArray(d.items)
+              ? sanitizeHistoryForCloud(d.items as WatchHistoryEntry[])
+              : [],
+            deletedItems: sanitizeTombstones(d.deletedItems),
+            updatedAt: serverMs,
+            clientUpdatedAt:
+              typeof d.clientUpdatedAt === 'number' && Number.isFinite(d.clientUpdatedAt)
+                ? Math.round(d.clientUpdatedAt)
+                : serverMs,
+          });
+        },
+        (error) => {
+          if (callbacks.onError) {
+            callbacks.onError('history', error);
+          } else {
+            handleFirestoreError(error, OperationType.GET, `users/${uid}/sync/history`);
+          }
+        }
+      )
+    );
+  }
+
+  return () => {
+    for (const unsub of unsubs) {
+      unsub();
+    }
+  };
+}
+

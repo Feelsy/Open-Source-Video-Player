@@ -34,23 +34,112 @@
     <link rel="preconnect" href="https://i.ytimg.com" crossorigin />
     <link rel="preconnect" href="https://player.vimeo.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var settingsRaw = localStorage.getItem('velox_app_settings');
+          var settings = settingsRaw ? JSON.parse(settingsRaw) : {};
+          var mode = settings && settings.themeMode === 'system' ? 'system' : 'manual';
+          var valid = {
+            'cyber-dark': '#07080D',
+            'daylight': '#F5F7FA',
+            'high-contrast': '#000000',
+            'eye-care-dark': '#101218',
+            'amoled-oled': '#000000',
+            'warm-amber': '#13110F',
+            'forest-night': '#070F0C',
+          };
+          var saved = localStorage.getItem('velox_theme_id') || 'cyber-dark';
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = mode === 'system' ? (prefersDark ? 'cyber-dark' : 'daylight') : saved;
+          if (!valid[theme]) theme = 'cyber-dark';
+          var isLight = theme === 'daylight';
+          root.setAttribute('data-theme', theme);
+          root.classList.toggle('light', isLight);
+          root.classList.toggle('dark', !isLight);
+          var eye = localStorage.getItem('velox_eye_comfort_dim') === 'true' && !isLight;
+          root.setAttribute('data-eye-comfort', eye ? 'true' : 'false');
+          var rawBd = settings && settings.uiBackdropStyle;
+          var bd =
+            rawBd === 'grid' || rawBd === 'wash' || rawBd === 'plain'
+              ? rawBd
+              : rawBd === 'subtle'
+              ? 'wash'
+              : rawBd === 'minimal'
+              ? 'plain'
+              : 'grid';
+          root.setAttribute('data-backdrop', bd);
+          root.setAttribute('data-calm', settings && settings.calmModeEnabled ? 'true' : 'false');
+          root.setAttribute(
+            'data-reduced-motion',
+            settings && settings.uiReducedMotion ? 'true' : 'false'
+          );
+          if (settings && settings.uiCornerStyle) {
+            root.setAttribute('data-corners', settings.uiCornerStyle);
+          }
+          if (settings && settings.uiFontScale) {
+            root.setAttribute('data-font-scale', settings.uiFontScale);
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', valid[theme]);
+        } catch (e) {}
+      })();
+    </script>
     <style>
+      :root {
+        --vx-boot-bg: #07080d;
+        --vx-boot-surface: #0c0f18;
+        --vx-boot-raised: #121826;
+        --vx-boot-border: #202c45;
+        --vx-boot-text: #e6f1ff;
+        --vx-boot-accent: #00f0ff;
+        --vx-boot-accent-soft: rgba(0, 240, 255, 0.12);
+        --vx-boot-accent-border: rgba(0, 240, 255, 0.3);
+        --vx-boot-header: rgba(7, 8, 13, 0.92);
+        --vx-boot-mobile: rgba(12, 15, 24, 0.96);
+        --vx-boot-sheen: rgba(230, 241, 255, 0.14);
+      }
+      html.light {
+        --vx-boot-bg: #f5f7fa;
+        --vx-boot-surface: #ffffff;
+        --vx-boot-raised: #e8edf5;
+        --vx-boot-border: #cbd5e1;
+        --vx-boot-text: #0f172a;
+        --vx-boot-accent: #0284c7;
+        --vx-boot-accent-soft: rgba(2, 132, 199, 0.12);
+        --vx-boot-accent-border: rgba(2, 132, 199, 0.34);
+        --vx-boot-header: rgba(255, 255, 255, 0.92);
+        --vx-boot-mobile: rgba(255, 255, 255, 0.96);
+        --vx-boot-sheen: rgba(255, 255, 255, 0.65);
+      }
+      html[data-theme="high-contrast"] {
+        --vx-boot-bg: #000000;
+        --vx-boot-surface: #0a0a0a;
+        --vx-boot-raised: #141414;
+        --vx-boot-border: #ffffff;
+        --vx-boot-text: #ffffff;
+        --vx-boot-accent: #00f5ff;
+        --vx-boot-header: #000000;
+        --vx-boot-mobile: #000000;
+      }
       .vx-boot {
         min-height: 100dvh;
         display: flex;
         flex-direction: column;
-        background: #07080d;
-        color: #e6f1ff;
-        font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        background: var(--vx-boot-bg);
+        color: var(--vx-boot-text);
+        font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
       }
       .vx-boot-shimmer {
         position: relative;
         overflow: hidden;
-        background: #121826;
-        border: 1px solid rgba(35, 48, 76, 0.72);
+        background: var(--vx-boot-raised);
+        border: 1px solid var(--vx-boot-border);
       }
       .vx-boot-shimmer::after {
         content: "";
@@ -59,26 +148,26 @@
         transform: translate3d(-100%, 0, 0);
         background: linear-gradient(
           90deg,
-          rgba(255, 255, 255, 0) 0%,
-          rgba(0, 240, 255, 0.08) 45%,
-          rgba(230, 241, 255, 0.14) 52%,
-          rgba(0, 240, 255, 0.06) 60%,
-          rgba(255, 255, 255, 0) 100%
+          transparent 0%,
+          var(--vx-boot-accent-soft) 45%,
+          var(--vx-boot-sheen) 52%,
+          var(--vx-boot-accent-soft) 60%,
+          transparent 100%
         );
         animation: vx-boot-sweep 1.55s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
         will-change: transform;
       }
       .vx-boot-shimmer-accent {
-        border-color: rgba(0, 240, 255, 0.28);
-        background: linear-gradient(135deg, rgba(0, 240, 255, 0.12), rgba(18, 24, 38, 0.92));
+        border-color: var(--vx-boot-accent-border);
+        background: linear-gradient(135deg, var(--vx-boot-accent-soft), var(--vx-boot-raised));
       }
       .vx-boot-header {
         position: sticky;
         top: 0;
         z-index: 10;
         height: 60px;
-        border-bottom: 1px solid rgba(32, 44, 69, 0.85);
-        background: rgba(7, 8, 13, 0.92);
+        border-bottom: 1px solid var(--vx-boot-border);
+        background: var(--vx-boot-header);
         display: flex;
         align-items: center;
       }
@@ -100,7 +189,13 @@
       .vx-boot-row {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
+      }
+      .vx-boot-brand-text {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--vx-boot-text);
       }
       .vx-boot-main {
         flex: 1;
@@ -112,8 +207,8 @@
       }
       .vx-boot-card {
         border-radius: 12px;
-        background: #0c0f18;
-        border: 1px solid #202c45;
+        background: var(--vx-boot-surface);
+        border: 1px solid var(--vx-boot-border);
         padding: 16px;
         display: flex;
         flex-direction: column;
@@ -132,8 +227,8 @@
         width: 54px;
         height: 54px;
         border-radius: 9999px;
-        border: 1px solid rgba(0, 240, 255, 0.35);
-        background: rgba(7, 8, 13, 0.72);
+        border: 1px solid var(--vx-boot-accent-border);
+        background: var(--vx-boot-surface);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -142,8 +237,8 @@
         width: 22px;
         height: 22px;
         border-radius: 9999px;
-        border: 2px solid rgba(0, 240, 255, 0.22);
-        border-top-color: #00f0ff;
+        border: 2px solid var(--vx-boot-accent-soft);
+        border-top-color: var(--vx-boot-accent);
         animation: vx-boot-spin 0.85s linear infinite;
       }
       .vx-boot-bar-bottom {
@@ -153,14 +248,14 @@
         bottom: 14px;
         height: 6px;
         border-radius: 9999px;
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--vx-boot-border);
         overflow: hidden;
       }
       .vx-boot-bar-progress {
         height: 100%;
         width: 34%;
         border-radius: 9999px;
-        background: linear-gradient(90deg, rgba(0, 240, 255, 0.25), rgba(0, 240, 255, 0.75));
+        background: var(--vx-boot-accent);
         animation: vx-boot-track 1.8s ease-in-out infinite;
       }
       .vx-boot-preset-grid {
@@ -177,8 +272,8 @@
         right: 0;
         bottom: 0;
         height: 64px;
-        background: rgba(12, 15, 24, 0.96);
-        border-top: 1px solid #202c45;
+        background: var(--vx-boot-mobile);
+        border-top: 1px solid var(--vx-boot-border);
         display: grid;
         grid-template-columns: repeat(5, 1fr);
         gap: 8px;
@@ -263,15 +358,19 @@
       }
     </style>
   </head>
-  <body class="bg-[#07080D] text-[#E6F1FF] antialiased selection:bg-[#00F0FF]/25 selection:text-white">
+  <body class="antialiased">
     <div id="root">
       <div class="vx-boot" role="status" aria-busy="true" aria-label="Loading Velox">
         <span class="vx-boot-sr">Loading Velox interface...</span>
         <header class="vx-boot-header" aria-hidden="true">
           <div class="vx-boot-header-inner">
             <div class="vx-boot-row">
-              <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-sq-9"></div>
-              <div class="vx-boot-shimmer vx-boot-b vx-boot-w-md vx-boot-h-4"></div>
+              <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="var(--vx-boot-surface)" stroke="var(--vx-boot-accent)" stroke-width="1.5" />
+                <path d="M10.5 9.5L18.5 16L10.5 22.5V9.5Z" fill="var(--vx-boot-accent)" />
+                <path d="M17.5 10.5L23.5 16L17.5 21.5" stroke="var(--vx-boot-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.72" />
+              </svg>
+              <span class="vx-boot-brand-text">VELOX</span>
             </div>
             <div class="vx-boot-nav-desktop">
               <div class="vx-boot-shimmer vx-boot-shimmer-accent vx-boot-b vx-boot-w-sm vx-boot-h-8"></div>

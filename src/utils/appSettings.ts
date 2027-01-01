@@ -5,6 +5,7 @@ import {
   LandingTabId,
   PipControlId,
   PipCornerSnap,
+  ThemeMode,
   TrustedExtensionEntry,
   UiBackdropStyleId,
   UiCornerStyleId,
@@ -106,7 +107,19 @@ const VALID_PIP_CORNERS = new Set<PipCornerSnap>([
 const VALID_FONT_SCALES = new Set<UiFontScaleId>(['compact', 'default', 'large', 'xl']);
 const VALID_UI_DENSITIES = new Set<UiDensityId>(['compact', 'comfortable', 'spacious']);
 const VALID_CORNER_STYLES = new Set<UiCornerStyleId>(['chamfered', 'rounded', 'sharp']);
-const VALID_BACKDROP_STYLES = new Set<UiBackdropStyleId>(['full', 'subtle', 'minimal']);
+const VALID_BACKDROP_STYLES = new Set<UiBackdropStyleId>(['grid', 'wash', 'plain']);
+const VALID_THEME_MODES = new Set<ThemeMode>(['manual', 'system']);
+
+export function normalizeBackdropStyle(
+  raw: unknown,
+  fallback: UiBackdropStyleId = 'grid'
+): UiBackdropStyleId {
+  if (raw === 'grid' || raw === 'wash' || raw === 'plain') return raw;
+  if (raw === 'full') return 'grid';
+  if (raw === 'subtle') return 'wash';
+  if (raw === 'minimal') return 'plain';
+  return VALID_BACKDROP_STYLES.has(fallback) ? fallback : 'grid';
+}
 const VALID_LANDING_TABS = new Set<LandingTabId>([
   'studio',
   'multisync',
@@ -181,12 +194,18 @@ export const DEFAULT_VELOX_SETTINGS: VeloxAppSettings = {
   uiFontScale: 'default',
   uiDensity: 'comfortable',
   uiCornerStyle: 'chamfered',
-  uiBackdropStyle: 'full',
+  uiBackdropStyle: 'grid',
   uiReducedMotion: false,
+  themeMode: 'manual',
+  calmModeEnabled: false,
+  cinematicWashEnabled: false,
+  pointerGlowEnabled: true,
+  speedFlashEnabled: true,
   defaultLandingTab: 'studio',
   showMobileNavLabels: true,
   compactHeaderEnabled: false,
   fastForwardModeEnabled: false,
+  liveDeviceSyncEnabled: true,
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -323,7 +342,8 @@ export function normalizeVeloxSettings(
   const rawFontScale = parsed.uiFontScale as UiFontScaleId | undefined;
   const rawDensity = parsed.uiDensity as UiDensityId | undefined;
   const rawCornerStyle = parsed.uiCornerStyle as UiCornerStyleId | undefined;
-  const rawBackdrop = parsed.uiBackdropStyle as UiBackdropStyleId | undefined;
+  const rawBackdrop = parsed.uiBackdropStyle;
+  const rawThemeMode = parsed.themeMode as ThemeMode | undefined;
   const rawLandingTab = parsed.defaultLandingTab as LandingTabId | undefined;
 
   return {
@@ -424,11 +444,14 @@ export function normalizeVeloxSettings(
       rawCornerStyle && VALID_CORNER_STYLES.has(rawCornerStyle)
         ? rawCornerStyle
         : base.uiCornerStyle,
-    uiBackdropStyle:
-      rawBackdrop && VALID_BACKDROP_STYLES.has(rawBackdrop)
-        ? rawBackdrop
-        : base.uiBackdropStyle,
+    uiBackdropStyle: normalizeBackdropStyle(rawBackdrop, base.uiBackdropStyle),
     uiReducedMotion: pickBool('uiReducedMotion', base.uiReducedMotion),
+    themeMode:
+      rawThemeMode && VALID_THEME_MODES.has(rawThemeMode) ? rawThemeMode : base.themeMode,
+    calmModeEnabled: pickBool('calmModeEnabled', base.calmModeEnabled),
+    cinematicWashEnabled: pickBool('cinematicWashEnabled', base.cinematicWashEnabled),
+    pointerGlowEnabled: pickBool('pointerGlowEnabled', base.pointerGlowEnabled),
+    speedFlashEnabled: pickBool('speedFlashEnabled', base.speedFlashEnabled),
     defaultLandingTab:
       rawLandingTab && VALID_LANDING_TABS.has(rawLandingTab)
         ? rawLandingTab
@@ -436,6 +459,7 @@ export function normalizeVeloxSettings(
     showMobileNavLabels: pickBool('showMobileNavLabels', base.showMobileNavLabels),
     compactHeaderEnabled: pickBool('compactHeaderEnabled', base.compactHeaderEnabled),
     fastForwardModeEnabled: pickBool('fastForwardModeEnabled', base.fastForwardModeEnabled),
+    liveDeviceSyncEnabled: pickBool('liveDeviceSyncEnabled', base.liveDeviceSyncEnabled),
   };
 }
 

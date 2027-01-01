@@ -232,6 +232,86 @@ export const PerformanceAndPipSettingsSection: React.FC<PerformanceAndPipSetting
             />
           </div>
         </div>
+
+        {/* Atmosphere & Feedback toggles */}
+        <div className="pt-4 border-t border-[#1E2A42] divide-y divide-[#1E2A42]">
+          <div className="flex items-center justify-between gap-3 py-3 first:pt-0">
+            <div>
+              <h4 className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">
+                Cinematic page color wash
+              </h4>
+              <p className="text-xs text-[#8A9BB8] mt-0.5 leading-relaxed">
+                Gently washes the page background with the playing video&apos;s colors and stops at
+                the header. Pauses on embeds, low power, and High Contrast.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.cinematicWashEnabled}
+              aria-label="Toggle Cinematic page color wash"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  cinematicWashEnabled: !settings.cinematicWashEnabled,
+                })
+              }
+              className="min-h-[40px] inline-flex items-center px-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
+              <TogglePill checked={settings.cinematicWashEnabled} />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 py-3">
+            <div>
+              <h4 className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">Pointer glow</h4>
+              <p className="text-xs text-[#8A9BB8] mt-0.5 leading-relaxed">
+                Soft accent light along card and primary button edges as your cursor moves. Whisper-soft
+                in Calm and Daylight themes; off on touch screens and reduced motion.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.pointerGlowEnabled}
+              aria-label="Toggle Pointer glow"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  pointerGlowEnabled: !settings.pointerGlowEnabled,
+                })
+              }
+              className="min-h-[40px] inline-flex items-center px-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
+              <TogglePill checked={settings.pointerGlowEnabled} />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
+            <div>
+              <h4 className="text-xs sm:text-sm font-semibold text-[#E6F1FF]">Speed change flash</h4>
+              <p className="text-xs text-[#8A9BB8] mt-0.5 leading-relaxed">
+                Briefly shows a large speed readout (such as 2.0×) in the center of the player when
+                you change speed. Never blocks clicks.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.speedFlashEnabled}
+              aria-label="Toggle Speed change flash"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  speedFlashEnabled: !settings.speedFlashEnabled,
+                })
+              }
+              className="min-h-[40px] inline-flex items-center px-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+            >
+              <TogglePill checked={settings.speedFlashEnabled} />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Customizable Mini-Player (PiP) Controls */}

@@ -35,6 +35,7 @@ import { parseVideoLink } from '../utils/videoLinkParser';
 import { evaluateLinkCompatibilityLocal } from '../utils/fileCompatibility';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { EmptyStateCard } from './StateViews';
+import { VideoCard } from './VideoCard';
 import { VirtualList } from './VirtualList';
 
 interface LinkQueueSpotProps {
@@ -645,10 +646,10 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
           ) : (
             <VirtualList
               items={visibleEntries}
-              estimateRowHeight={92}
+              estimateRowHeight={104}
               overscan={4}
               ariaLabel="Video queue items"
-              className="max-h-[58dvh] rounded-lg border border-[#23304C] bg-[#070910]"
+              className="max-h-[58dvh] pr-0.5"
               getKey={(entry) => entry.item.id}
               renderRow={({ item, index, ytId, thumbSrc, isDirectVideo, assessment }) => {
                 const isActive = item.id === activeQueueId;
@@ -672,20 +673,20 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
                 const isExpanded = expandedPreview?.id === item.id;
 
                 return (
-                  <li
-                    key={item.id}
-                    className={`transition ${
-                      isActive ? 'bg-[#00F0FF]/10' : 'hover:bg-[#151B2B]/55'
-                    }`}
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 px-3 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onPlayQueueItem(item)}
-                        className="flex-1 min-w-0 flex items-center gap-3 text-left group"
-                      >
+                  <li key={item.id} className="py-1">
+                    <VideoCard
+                      active={isActive}
+                      thumbnailWidthClass="w-28 sm:w-32"
+                      onPrimaryClick={() => onPlayQueueItem(item)}
+                      primaryAriaLabel={`Play queue item ${index + 1}: ${item.title}`}
+                      leading={
+                        <span className={isActive ? 'font-bold text-[var(--vx-accent)]' : 'font-bold'}>
+                          #{String(index + 1).padStart(2, '0')}
+                        </span>
+                      }
+                      thumbnail={
                         <div
-                          className="relative shrink-0"
+                          className="h-full w-full"
                           title={`AI likelihood scale: ${assessment.score}% (${assessment.tierLabel}) — ${assessment.reasons.join(', ')}`}
                         >
                           <AnimatedVideoThumbnail
@@ -698,144 +699,133 @@ export const LinkQueueSpot: React.FC<LinkQueueSpotProps> = ({
                             durationLabel={item.durationLabel}
                             fallbackIcon={
                               item.sourceKind === 'YouTube' ? (
-                                <Youtube className="w-5 h-5 text-[#FF2A6D]/80" />
+                                <Youtube className="w-5 h-5 text-[var(--vx-status-danger)]" />
                               ) : (
-                                <Film className="w-5 h-5 text-[#00F0FF]/80" />
+                                <Film className="w-5 h-5 text-[var(--vx-accent)]" />
                               )
                             }
-                            className="w-28 sm:w-32 aspect-video rounded-md"
+                            className="w-full h-full"
                           />
-                          {/* AI Likelihood Scale Label + Meter directly on Queue Thumbnail */}
+                        </div>
+                      }
+                      overlayTopLeft={
+                        <div
+                          className={`rounded border px-1.5 py-0.5 leading-none backdrop-blur-sm ${scaleColors}`}
+                        >
+                          <div className="text-[9px] font-mono tabular-nums font-bold whitespace-nowrap">
+                            {assessment.shortLabel}
+                          </div>
                           <div
-                            className={`pointer-events-none absolute top-1 left-1 rounded border px-1.5 py-0.5 leading-none backdrop-blur-sm ${scaleColors}`}
+                            aria-hidden="true"
+                            className="mt-0.5 h-[2px] w-full rounded-full bg-black/45 overflow-hidden"
                           >
-                            <div className="text-[9px] font-mono-tabular font-bold whitespace-nowrap">
-                              {assessment.shortLabel}
-                            </div>
                             <div
-                              aria-hidden="true"
-                              className="mt-0.5 h-[2px] w-full rounded-full bg-black/45 overflow-hidden"
-                            >
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${assessment.score}%`,
-                                  backgroundColor: meterColor,
-                                }}
-                              />
-                            </div>
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${assessment.score}%`,
+                                backgroundColor: meterColor,
+                              }}
+                            />
                           </div>
                         </div>
-
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
-                                isActive ? 'text-[#00F0FF]' : 'text-[#8A9BB8]'
-                              }`}
-                            >
-                              #{String(index + 1).padStart(2, '0')}
-                            </span>
-                            <span
-                              className={`block text-xs sm:text-sm font-medium line-clamp-2 leading-snug ${
-                                isActive
-                                  ? 'text-[#00F0FF]'
-                                  : 'text-[#E6F1FF] group-hover:text-[#00F0FF]'
-                              } transition`}
-                            >
-                              {item.title}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-[#8A9BB8] truncate">
-                            {item.channelTitle ? `${item.channelTitle} · ` : ''}
-                            {item.sourceKind} · {item.hostname}
-                            {item.durationLabel ? ` · ${item.durationLabel}` : ''}
-                            {isActive ? ' · Playing' : ''}
-                          </p>
-                        </div>
-                      </button>
-
-                      <div className="flex items-center justify-end gap-1 shrink-0">
-                        {linkPreviewsEnabled && (
-                          <button
-                            type="button"
-                            onClick={() => void handleInspectQueueItem(item)}
-                            disabled={previewingId === item.id}
-                            aria-label={`Preview details for ${item.title}`}
-                            className={`min-h-[38px] px-2 inline-flex items-center gap-1 rounded border text-[11px] font-medium transition whitespace-nowrap ${
-                              isExpanded
-                                ? 'bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]'
-                                : 'bg-[#151B2B] border-[#293858] text-[#C7D4EA] hover:border-[#00F0FF]/50'
-                            }`}
-                          >
-                            {previewingId === item.id ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Eye className="w-3 h-3 text-[#00F0FF]" />
-                            )}
-                            Preview
-                          </button>
-                        )}
-                        {item.channelTitle &&
-                          item.channelTitle !== 'YouTube' &&
-                          item.channelTitle !== 'Vimeo' && (
+                      }
+                      title={item.title}
+                      meta={
+                        <>
+                          {item.channelTitle ? `${item.channelTitle} · ` : ''}
+                          {item.sourceKind} · {item.hostname}
+                          {item.durationLabel ? ` · ${item.durationLabel}` : ''}
+                          {isActive ? ' · Playing' : ''}
+                        </>
+                      }
+                      actions={
+                        <>
+                          {linkPreviewsEnabled && (
                             <button
                               type="button"
-                              onClick={() => onHideChannel(item.channelTitle!)}
-                              aria-label={`Hide channel ${item.channelTitle}`}
-                              title={`Hide channel ${item.channelTitle}`}
-                              className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded border border-transparent text-[#8A9BB8] hover:text-[#FF6B9A] hover:border-[#FF2A6D]/40 transition"
+                              onClick={() => void handleInspectQueueItem(item)}
+                              disabled={previewingId === item.id}
+                              aria-label={`Preview details for ${item.title}`}
+                              className={`min-h-[36px] px-2 inline-flex items-center gap-1 rounded border vx-type-label font-medium transition whitespace-nowrap ${
+                                isExpanded
+                                  ? 'bg-[var(--vx-accent-soft)] border-[var(--vx-accent-border)] text-[var(--vx-accent)]'
+                                  : 'bg-[var(--vx-surface-raised)] border-[var(--vx-border)] text-[var(--vx-text-secondary)] hover:border-[var(--vx-accent-border)]'
+                              }`}
                             >
-                              <Ban className="w-3.5 h-3.5" />
+                              {previewingId === item.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Eye className="w-3 h-3 text-[var(--vx-accent)]" />
+                              )}
+                              Preview
                             </button>
                           )}
-                        <button
-                          type="button"
-                          onClick={() => onMoveQueueItem(item.id, 'up')}
-                          disabled={index === 0}
-                          aria-label={`Move ${item.title} up`}
-                          className="min-h-[40px] min-w-[34px] flex items-center justify-center text-[#8A9BB8] hover:text-[#E6F1FF] disabled:opacity-30 transition"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onMoveQueueItem(item.id, 'down')}
-                          disabled={index === queue.length - 1}
-                          aria-label={`Move ${item.title} down`}
-                          className="min-h-[40px] min-w-[34px] flex items-center justify-center text-[#8A9BB8] hover:text-[#E6F1FF] disabled:opacity-30 transition"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRemoveQueueItem(item.id)}
-                          aria-label={`Remove ${item.title} from queue`}
-                          className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#8A9BB8] hover:text-[#FF6B9A] transition"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {isExpanded && expandedPreview && (
-                      <div className="mx-3 mb-2.5 rounded-md bg-[#0D111C] border border-[#23304C] p-2.5 text-xs space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-[#E6F1FF]">
-                            {expandedPreview.data.title}
-                          </span>
-                          <span className="font-mono-tabular text-[11px] text-[#00F0FF]">
-                            {expandedPreview.data.channel}
-                            {expandedPreview.data.durationLabel
-                              ? ` · ${expandedPreview.data.durationLabel}`
-                              : ''}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#8A9BB8]">
-                          AI Likelihood: <strong className="text-[#E6F1FF]">{assessment.shortLabel}</strong> ({assessment.reasons.join(' · ')})
-                        </p>
-                      </div>
-                    )}
+                          {item.channelTitle &&
+                            item.channelTitle !== 'YouTube' &&
+                            item.channelTitle !== 'Vimeo' && (
+                              <button
+                                type="button"
+                                onClick={() => onHideChannel(item.channelTitle!)}
+                                aria-label={`Hide channel ${item.channelTitle}`}
+                                title={`Hide channel ${item.channelTitle}`}
+                                className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded border border-transparent text-[var(--vx-text-muted)] hover:text-[var(--vx-status-danger)] transition"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => onMoveQueueItem(item.id, 'up')}
+                            disabled={index === 0}
+                            aria-label={`Move ${item.title} up`}
+                            className="min-h-[36px] min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onMoveQueueItem(item.id, 'down')}
+                            disabled={index === queue.length - 1}
+                            aria-label={`Move ${item.title} down`}
+                            className="min-h-[36px] min-w-[32px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-text-primary)] disabled:opacity-30 transition"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveQueueItem(item.id)}
+                            aria-label={`Remove ${item.title} from queue`}
+                            className="min-h-[36px] min-w-[34px] flex items-center justify-center text-[var(--vx-text-muted)] hover:text-[var(--vx-status-danger)] transition"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      }
+                      footer={
+                        isExpanded && expandedPreview ? (
+                          <div className="vx-content-reveal space-y-1 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[var(--vx-text-primary)]">
+                                {expandedPreview.data.title}
+                              </span>
+                              <span className="font-mono tabular-nums vx-type-label text-[var(--vx-accent)]">
+                                {expandedPreview.data.channel}
+                                {expandedPreview.data.durationLabel
+                                  ? ` · ${expandedPreview.data.durationLabel}`
+                                  : ''}
+                              </span>
+                            </div>
+                            <p className="vx-type-label text-[var(--vx-text-muted)]">
+                              AI Likelihood:{' '}
+                              <strong className="text-[var(--vx-text-primary)]">
+                                {assessment.shortLabel}
+                              </strong>{' '}
+                              ({assessment.reasons.join(' · ')})
+                            </p>
+                          </div>
+                        ) : undefined
+                      }
+                    />
                   </li>
                 );
               }}

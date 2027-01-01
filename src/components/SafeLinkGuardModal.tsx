@@ -6,7 +6,6 @@ import {
   ExternalLink,
   ShieldAlert,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import {
   addTrustedDomain,
@@ -15,6 +14,7 @@ import {
   SafeLinkRequest,
   subscribeSafeLinkGuard,
 } from '../utils/safeLinkGuard';
+import { AppDialog } from './AppDialog';
 
 const SOURCE_LABELS: Record<SafeLinkRequest['source'], string> = {
   bookmark: 'Saved Bookmark',
@@ -78,43 +78,55 @@ export const SafeLinkGuardModal: React.FC = () => {
   const dangerTone = !evaluation.valid || evaluation.isDifferentFromSaved || evaluation.isInsecureHttp;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="vx-safe-link-title"
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-      onClick={handleClose}
-    >
-      <div
-        className="w-full max-w-lg rounded-xl border border-[#23304C] bg-[#0D111C] p-5 sm:p-6 space-y-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
-            {dangerTone ? (
-              <ShieldAlert className="w-6 h-6 text-[#FF6B9A] shrink-0 mt-0.5" />
-            ) : (
-              <AlertTriangle className="w-6 h-6 text-[#FFC857] shrink-0 mt-0.5" />
-            )}
-            <div className="min-w-0">
-              <h2 id="vx-safe-link-title" className="font-display text-base sm:text-lg font-bold text-[#E6F1FF]">
-                {evaluation.valid ? 'Review External Link' : 'Blocked Unsafe Link'}
-              </h2>
-              <p className="text-xs text-[#8A9BB8] mt-0.5">
-                Source: <span className="text-[#C7D4EA] font-medium">{SOURCE_LABELS[req.source]}</span>
-                {req.label ? ` · ${req.label}` : ''}
-              </p>
-            </div>
-          </div>
+    <AppDialog
+      open={Boolean(pending)}
+      onClose={handleClose}
+      size="md"
+      zIndexClass="z-[110]"
+      title={evaluation.valid ? 'Review External Link' : 'Blocked Unsafe Link'}
+      subtitle={`Source: ${SOURCE_LABELS[req.source]}${req.label ? ` · ${req.label}` : ''}`}
+      icon={
+        dangerTone ? (
+          <ShieldAlert className="w-5 h-5 text-[#FF6B9A]" />
+        ) : (
+          <AlertTriangle className="w-5 h-5 text-[#FFC857]" />
+        )
+      }
+      footer={
+        <>
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Close link guard"
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md border border-[#23304C] text-[#8A9BB8] hover:text-[#E6F1FF]"
+            className="min-h-[38px] px-3.5 rounded-lg border border-[#23304C] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
           >
-            <X className="w-4 h-4" />
+            Cancel
           </button>
-        </div>
+          {evaluation.valid && (
+            <>
+              <button
+                type="button"
+                onClick={() => proceed(false)}
+                className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-[#293858] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Once
+              </button>
+              {!evaluation.isInsecureHttp && (
+                <button
+                  type="button"
+                  onClick={() => proceed(true)}
+                  className="vx-btn-primary min-h-[38px] px-4 inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Trust Domain &amp; Open
+                </button>
+              )}
+            </>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
 
         <div
           className={`rounded-lg border p-3 text-xs leading-relaxed ${
@@ -172,38 +184,7 @@ export const SafeLinkGuardModal: React.FC = () => {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="min-h-[38px] px-3.5 rounded-lg border border-[#23304C] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
-          >
-            Cancel
-          </button>
-          {evaluation.valid && (
-            <>
-              <button
-                type="button"
-                onClick={() => proceed(false)}
-                className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-[#293858] bg-[#151B2B] text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Open Once
-              </button>
-              {!evaluation.isInsecureHttp && (
-                <button
-                  type="button"
-                  onClick={() => proceed(true)}
-                  className="min-h-[38px] px-4 inline-flex items-center gap-1.5 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Trust Domain &amp; Open
-                </button>
-              )}
-            </>
-          )}
-        </div>
       </div>
-    </div>
+    </AppDialog>
   );
 };

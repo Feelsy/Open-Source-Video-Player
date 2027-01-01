@@ -234,8 +234,11 @@ function generateId(prefix: string): string {
 
 function sanitizeMedia(raw: z.infer<typeof WatchRoomMediaSchema>): WatchRoomMedia | null {
   const trimmedUrl = raw.url.trim();
-  const isSampleRef = trimmedUrl === 'sample' || trimmedUrl.startsWith('/api/');
-  if (!isSampleRef && !parseSafeHttpUrl(trimmedUrl)) {
+  const isSafeLocalPlaybackRef =
+    trimmedUrl === 'sample' ||
+    trimmedUrl.startsWith('/api/proxy-stream?') ||
+    trimmedUrl.startsWith('/api/hls-relay/playlist?');
+  if (!isSafeLocalPlaybackRef && !parseSafeHttpUrl(trimmedUrl)) {
     return null;
   }
   const safeThumb =
@@ -350,8 +353,62 @@ export function attachWatchRoomServer(httpServer: http.Server, app: Express): vo
   const cleanupTimer = setInterval(pruneExpiredRooms, CLEANUP_INTERVAL_MS);
   cleanupTimer.unref?.();
 
+  const createIpLimiter = (windowMs: number, maxRequests: number) => {
+    const hits = new Map<string, number[]>();
+    return (req: Request, res: Response, next: () => void) => {
+      const now = Date.now();
+      const key = String(req.ip || req.socket.remoteAddress || 'unknown');
+      if (hits.size > 4000) {
+        const oldest = hits.keys().next().value;
+        if (oldest) hits.delete(oldest);
+      }
+      const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
+      if (recent.length >= maxRequests) {
+        res.status(429).json({ error: 'Too many watch room requests. Please wait a moment.' });
+        return;
+      }
+      recent.push(now);
+      hits.set(key, recent);
+      next();
+    };
+  };
+
+  const watchRoomCreateLimiter = createIpLimiter(60_000, 10);
+  const watchRoomLookupLimiter = createIpLimiter(60_000, 30);
+
+  const isAllowedWsOrigin = (request: http.IncomingMessage): boolean => {
+    const originHeader = request.headers.origin;
+    if (!originHeader || typeof originHeader !== 'string') {
+      return true;
+    }
+    let originUrl: URL;
+    try {
+      originUrl = new URL(originHeader);
+    } catch {
+      return false;
+    }
+    if (originUrl.protocol !== 'https:' && originUrl.protocol !== 'http:') {
+      return false;
+    }
+    const hostHeader = String(request.headers.host || '').trim().toLowerCase();
+    if (hostHeader && originUrl.host.toLowerCase() === hostHeader) {
+      return true;
+    }
+    const configuredAppUrl = (process.env.APP_URL || '').trim();
+    if (configuredAppUrl) {
+      try {
+        if (new URL(configuredAppUrl).origin.toLowerCase() === originUrl.origin.toLowerCase()) {
+          return true;
+        }
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+    return false;
+  };
+
   // REST: Create a new shared Watch Room
-  app.post('/api/watch-rooms', (req: Request, res: Response) => {
+  app.post('/api/watch-rooms', watchRoomCreateLimiter, (req: Request, res: Response) => {
     pruneExpiredRooms();
     if (rooms.size >= MAX_ACTIVE_ROOMS) {
       res.status(503).json({ error: 'Watch room capacity reached. Try again shortly.' });
@@ -406,7 +463,7 @@ export function attachWatchRoomServer(httpServer: http.Server, app: Express): vo
   });
 
   // REST: Check room existence & public preview before joining
-  app.get('/api/watch-rooms/:code', (req: Request, res: Response) => {
+  app.get('/api/watch-rooms/:code', watchRoomLookupLimiter, (req: Request, res: Response) => {
     const parsedCode = WatchRoomCodeSchema.safeParse(req.params.code);
     if (!parsedCode.success) {
       res.status(400).json({ error: 'Invalid room code.' });
@@ -440,6 +497,11 @@ export function attachWatchRoomServer(httpServer: http.Server, app: Express): vo
       if (reqUrl.pathname !== WATCH_ROOM_WS_PATH) {
         return;
       }
+      if (!isAllowedWsOrigin(request)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
@@ -451,6 +513,7 @@ export function attachWatchRoomServer(httpServer: http.Server, app: Express): vo
   wss.on('connection', (ws) => {
     let activeRoom: InternalWatchRoom | null = null;
     let activeConn: InternalRoomConnection | null = null;
+    let msgWindowTimestamps: number[] = [];
 
     const detachFromRoom = () => {
       if (!activeRoom || !activeConn) return;
@@ -466,6 +529,14 @@ export function attachWatchRoomServer(httpServer: http.Server, app: Express): vo
     };
 
     ws.on('message', (rawData) => {
+      const nowMs = Date.now();
+      msgWindowTimestamps = msgWindowTimestamps.filter((t) => nowMs - t < 5000);
+      if (msgWindowTimestamps.length >= 30) {
+        sendJson(ws, { type: 'room:error', message: 'Sending messages too fast. Please slow down.' });
+        return;
+      }
+      msgWindowTimestamps.push(nowMs);
+
       let decoded: unknown;
       try {
         decoded = JSON.parse(String(rawData));

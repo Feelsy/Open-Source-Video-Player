@@ -44,19 +44,22 @@ export interface StateAction {
 }
 
 const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
-  // Subtle geometric line-art matching Velox's dark studio palette
-  const stroke = '#2D3E5E';
-  const accent = '#00F0FF';
-  const muted = '#5E708F';
+  // Theme-reactive geometric line-art adapting to every theme, Daylight, High-Contrast & custom accents
+  const surface = 'var(--vx-svg-surface)';
+  const deep = 'var(--vx-surface-deep)';
+  const stroke = 'var(--vx-svg-stroke)';
+  const accent = 'var(--vx-accent)';
+  const muted = 'var(--vx-svg-muted)';
+  const soft = 'var(--vx-text-soft)';
 
   switch (kind) {
     case 'presets':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="6" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <rect x="26" y="8" width="16" height="16" rx="4" fill="#101626" stroke={accent} strokeWidth="1.5" />
-          <rect x="46" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <rect x="66" y="8" width="16" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
+          <rect x="6" y="8" width="16" height="16" rx="4" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <rect x="26" y="8" width="16" height="16" rx="4" fill={surface} stroke={accent} strokeWidth="1.5" />
+          <rect x="46" y="8" width="16" height="16" rx="4" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <rect x="66" y="8" width="16" height="16" rx="4" fill={surface} stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
           <line x1="12" y1="38" x2="76" y2="38" stroke={stroke} strokeWidth="3" strokeLinecap="round" />
           <line x1="12" y1="38" x2="40" y2="38" stroke={accent} strokeWidth="3" strokeLinecap="round" />
           <rect x="35" y="32" width="10" height="12" rx="2" fill={accent} />
@@ -65,10 +68,10 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'rules':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <circle cx="44" cy="28" r="19" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="44" cy="28" r="19" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <ellipse cx="44" cy="28" rx="9" ry="19" fill="none" stroke={stroke} strokeWidth="1.3" />
           <line x1="25" y1="28" x2="63" y2="28" stroke={stroke} strokeWidth="1.3" />
-          <circle cx="62" cy="16" r="8" fill="#070910" stroke={accent} strokeWidth="1.5" />
+          <circle cx="62" cy="16" r="8" fill={deep} stroke={accent} strokeWidth="1.5" />
           <path d="M58.5 16l2.3 2.3 4.5-4.6" fill="none" stroke={accent} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
@@ -77,18 +80,18 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'playlists':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="12" y="9" width="64" height="11" rx="3" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <rect x="12" y="23" width="64" height="11" rx="3" fill="#101626" stroke={accent} strokeWidth="1.3" strokeOpacity="0.6" />
-          <rect x="12" y="37" width="48" height="11" rx="3" fill="#101626" stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
+          <rect x="12" y="9" width="64" height="11" rx="3" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <rect x="12" y="23" width="64" height="11" rx="3" fill={surface} stroke={accent} strokeWidth="1.3" strokeOpacity="0.7" />
+          <rect x="12" y="37" width="48" height="11" rx="3" fill={surface} stroke={stroke} strokeWidth="1.5" strokeDasharray="3 2" />
           <polygon points="18,26 18,31 23,28.5" fill={accent} />
           <line x1="28" y1="14.5" x2="54" y2="14.5" stroke={muted} strokeWidth="2" strokeLinecap="round" />
-          <line x1="28" y1="28.5" x2="62" y2="28.5" stroke="#C7D4EA" strokeWidth="2" strokeLinecap="round" strokeOpacity="0.6" />
+          <line x1="28" y1="28.5" x2="62" y2="28.5" stroke={soft} strokeWidth="2" strokeLinecap="round" strokeOpacity="0.65" />
         </svg>
       );
     case 'history':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <circle cx="44" cy="28" r="19" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="44" cy="28" r="19" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <path d="M44 17v11l7.5 4.5" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M25 18.5a21 21 0 0 1 6-6" fill="none" stroke={muted} strokeWidth="1.5" strokeLinecap="round" />
           <polyline points="23,12 24.5,19 31,17.5" fill="none" stroke={muted} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -97,8 +100,8 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'clips':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="10" y="13" width="68" height="30" rx="5" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <rect x="26" y="13" width="36" height="30" fill={accent} fillOpacity="0.1" stroke={accent} strokeWidth="1.5" />
+          <rect x="10" y="13" width="68" height="30" rx="5" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <rect x="26" y="13" width="36" height="30" fill={accent} fillOpacity="0.14" stroke={accent} strokeWidth="1.5" />
           <line x1="26" y1="8" x2="26" y2="48" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           <line x1="62" y1="8" x2="62" y2="48" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           <polygon points="41,23 41,33 50,28" fill={accent} />
@@ -108,7 +111,7 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'chapters':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="18" y="8" width="52" height="40" rx="5" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="18" y="8" width="52" height="40" rx="5" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <line x1="26" y1="19" x2="40" y2="19" stroke={accent} strokeWidth="2.5" strokeLinecap="round" />
           <line x1="45" y1="19" x2="62" y2="19" stroke={muted} strokeWidth="2" strokeLinecap="round" />
           <line x1="26" y1="29" x2="36" y2="29" stroke={accent} strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.7" />
@@ -119,7 +122,7 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'offline':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="16" y="30" width="56" height="16" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <rect x="16" y="30" width="56" height="16" rx="4" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <circle cx="62" cy="38" r="2.2" fill={accent} />
           <line x1="44" y1="8" x2="44" y2="26" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
           <polyline points="37,20 44,27 51,20" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -128,8 +131,8 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'extensions':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <rect x="18" y="14" width="22" height="22" rx="4" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <rect x="46" y="14" width="22" height="22" rx="4" fill="#101626" stroke={accent} strokeWidth="1.5" strokeDasharray="4 3" />
+          <rect x="18" y="14" width="22" height="22" rx="4" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <rect x="46" y="14" width="22" height="22" rx="4" fill={surface} stroke={accent} strokeWidth="1.5" strokeDasharray="4 3" />
           <line x1="57" y1="20" x2="57" y2="30" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           <line x1="52" y1="25" x2="62" y2="25" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           <line x1="18" y1="44" x2="68" y2="44" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
@@ -138,9 +141,9 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'shared':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <circle cx="22" cy="28" r="7" fill="#101626" stroke={stroke} strokeWidth="1.5" />
-          <circle cx="66" cy="16" r="7" fill="#101626" stroke={accent} strokeWidth="1.5" />
-          <circle cx="66" cy="40" r="7" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="22" cy="28" r="7" fill={surface} stroke={stroke} strokeWidth="1.5" />
+          <circle cx="66" cy="16" r="7" fill={surface} stroke={accent} strokeWidth="1.5" />
+          <circle cx="66" cy="40" r="7" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <line x1="28.5" y1="26" x2="59.5" y2="18" stroke={accent} strokeWidth="1.5" strokeDasharray="3 2" />
           <line x1="28.5" y1="30" x2="59.5" y2="38" stroke={stroke} strokeWidth="1.5" />
         </svg>
@@ -148,17 +151,17 @@ const EmptyVisualSvg: React.FC<{ kind: EmptyVisualKind }> = ({ kind }) => {
     case 'chat':
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <path d="M16 12h42a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H34l-10 8v-8h-8a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4z" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <path d="M16 12h42a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H34l-10 8v-8h-8a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4z" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <line x1="24" y1="21" x2="50" y2="21" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           <line x1="24" y1="29" x2="42" y2="29" stroke={muted} strokeWidth="2" strokeLinecap="round" />
-          <circle cx="70" cy="20" r="5" fill="#101626" stroke={accent} strokeWidth="1.5" />
+          <circle cx="70" cy="20" r="5" fill={surface} stroke={accent} strokeWidth="1.5" />
         </svg>
       );
     case 'filter':
     default:
       return (
         <svg viewBox="0 0 88 56" className="w-[88px] h-[56px]" aria-hidden="true">
-          <circle cx="40" cy="25" r="14" fill="#101626" stroke={stroke} strokeWidth="1.5" />
+          <circle cx="40" cy="25" r="14" fill={surface} stroke={stroke} strokeWidth="1.5" />
           <line x1="50" y1="35" x2="62" y2="47" stroke={accent} strokeWidth="2.5" strokeLinecap="round" />
           <line x1="34" y1="25" x2="46" y2="25" stroke={muted} strokeWidth="2" strokeLinecap="round" />
         </svg>
@@ -176,7 +179,7 @@ export const EmptyStateCard: React.FC<{
 }> = ({ visual, title, description, actions = [], compact = false, className = '' }) => {
   return (
     <div
-      className={`rounded-xl bg-[#0D111C] border border-[#23304C] flex flex-col items-center justify-center text-center ${
+      className={`rounded-xl bg-[var(--vx-surface)] border border-[var(--vx-border)] flex flex-col items-center justify-center text-center ${
         compact ? 'px-4 py-5 gap-2.5' : 'px-5 py-7 gap-3'
       } ${className}`}
     >
@@ -184,10 +187,10 @@ export const EmptyStateCard: React.FC<{
         <EmptyVisualSvg kind={visual} />
       </div>
       <div className="space-y-1 max-w-md">
-        <h3 className={`font-display font-bold text-[#E6F1FF] ${compact ? 'text-xs' : 'text-sm'}`}>
+        <h3 className={`vx-type-heading text-[var(--vx-text)] ${compact ? 'text-sm' : ''}`}>
           {title}
         </h3>
-        <p className="text-xs text-[#8A9BB8] leading-relaxed">{description}</p>
+        <p className="vx-type-body text-xs text-[var(--vx-text-muted)]">{description}</p>
       </div>
       {actions.length > 0 && (
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -195,10 +198,10 @@ export const EmptyStateCard: React.FC<{
             const variant = action.variant || 'secondary';
             const classes =
               variant === 'primary'
-                ? 'rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 font-semibold'
+                ? 'rounded-lg border border-[var(--vx-accent-border)] bg-[var(--vx-accent-soft)] text-[var(--vx-accent)] hover:bg-[var(--vx-accent)] hover:text-[var(--vx-accent-contrast)] font-semibold'
                 : variant === 'ghost'
-                  ? 'bg-transparent text-[#00F0FF] hover:underline px-2 font-medium'
-                  : 'rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 font-semibold';
+                  ? 'bg-transparent text-[var(--vx-accent)] hover:underline px-2 font-medium'
+                  : 'rounded-lg border border-[var(--vx-border)] bg-[var(--vx-surface-raised)] text-[var(--vx-text)] hover:border-[var(--vx-accent-border)] font-semibold';
             return (
               <button
                 key={action.label}
@@ -325,16 +328,15 @@ export function classifyAppError(rawMessage: string, fallbackKind: ErrorVisualKi
 }
 
 const ErrorVisualBadge: React.FC<{ kind: ErrorVisualKind }> = ({ kind }) => {
-  if (kind === 'network') {
-    return (
-      <div className="w-10 h-10 rounded-lg bg-[#24121D] border border-[#FF4D7D]/40 flex items-center justify-center shrink-0">
-        <WifiOff className="w-5 h-5 text-[#FF6B9A]" />
-      </div>
+  const icon =
+    kind === 'network' ? (
+      <WifiOff className="w-5 h-5 text-[var(--vx-status-danger)]" />
+    ) : (
+      <AlertTriangle className="w-5 h-5 text-[var(--vx-status-danger)]" />
     );
-  }
   return (
-    <div className="w-10 h-10 rounded-lg bg-[#24121D] border border-[#FF4D7D]/40 flex items-center justify-center shrink-0">
-      <AlertTriangle className="w-5 h-5 text-[#FF6B9A]" />
+    <div className="w-10 h-10 rounded-lg bg-[var(--vx-magenta-soft)] border border-[var(--vx-magenta-border)] flex items-center justify-center shrink-0">
+      {icon}
     </div>
   );
 };
@@ -380,23 +382,23 @@ export const ActionableErrorBanner: React.FC<{
   return (
     <div
       role="alert"
-      className={`rounded-xl bg-[#140B14] border border-[#FF2A6D]/40 ${
+      className={`rounded-xl bg-[var(--vx-surface)] border border-[var(--vx-magenta-border)] ${
         compact ? 'p-3' : 'p-4'
       } space-y-2.5 ${className}`}
     >
       <div className="flex items-start gap-3">
         <ErrorVisualBadge kind={info.kind} />
         <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="font-display text-sm font-bold text-[#FFE3EC]">{finalTitle}</p>
-          <p className="text-xs text-[#E8C5D1] leading-relaxed">{finalSummary}</p>
-          <p className="text-[11px] text-[#B996A3] leading-relaxed">{finalHint}</p>
+          <p className="vx-type-heading text-sm text-[var(--vx-text)]">{finalTitle}</p>
+          <p className="vx-type-body text-xs text-[var(--vx-text-soft)]">{finalSummary}</p>
+          <p className="text-xs text-[var(--vx-text-muted)] leading-relaxed">{finalHint}</p>
         </div>
         {onDismiss && (
           <button
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss error message"
-            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#B996A3] hover:text-white transition shrink-0"
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[var(--vx-text-muted)] hover:text-[var(--vx-text)] transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -410,8 +412,8 @@ export const ActionableErrorBanner: React.FC<{
               const variant = action.variant || 'secondary';
               const classes =
                 variant === 'primary'
-                  ? 'rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 font-semibold'
-                  : 'rounded-lg border border-[#23304C] bg-[#151B2B] text-[#E6F1FF] hover:border-[#00F0FF]/50 font-semibold';
+                  ? 'rounded-lg border border-[var(--vx-accent-border)] bg-[var(--vx-accent-soft)] text-[var(--vx-accent)] hover:bg-[var(--vx-accent)] hover:text-[var(--vx-accent-contrast)] font-semibold'
+                  : 'rounded-lg border border-[var(--vx-border)] bg-[var(--vx-surface-raised)] text-[var(--vx-text)] hover:border-[var(--vx-accent-border)] font-semibold';
               return (
                 <button
                   key={action.label}
@@ -431,7 +433,7 @@ export const ActionableErrorBanner: React.FC<{
             <button
               type="button"
               onClick={() => setShowDetail((v) => !v)}
-              className="min-h-[32px] inline-flex items-center gap-1 text-[11px] font-medium text-[#B996A3] hover:text-[#FFE3EC]"
+              className="min-h-[32px] inline-flex items-center gap-1 text-xs font-medium text-[var(--vx-text-muted)] hover:text-[var(--vx-text)]"
             >
               {showDetail ? 'Hide details' : 'View details'}
               {showDetail ? (
@@ -445,8 +447,8 @@ export const ActionableErrorBanner: React.FC<{
       )}
 
       {showDetail && hasDistinctRawDetail && (
-        <div className="rounded-lg bg-[#0B0D14] border border-[#2C2031] p-2.5 flex items-start justify-between gap-2">
-          <p className="text-[11px] font-mono-tabular text-[#D9B8C4] break-words flex-1">
+        <div className="rounded-lg bg-[var(--vx-surface-deep)] border border-[var(--vx-border)] p-2.5 flex items-start justify-between gap-2">
+          <p className="text-xs font-mono-tabular text-[var(--vx-text-soft)] break-words flex-1">
             {error}
           </p>
           <button
@@ -454,9 +456,13 @@ export const ActionableErrorBanner: React.FC<{
             onClick={() => void handleCopy()}
             title="Copy error details"
             aria-label="Copy error details"
-            className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[#151B2B] border border-[#293858] text-[#C7D4EA] hover:text-[#00F0FF] shrink-0"
+            className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[var(--vx-surface-raised)] border border-[var(--vx-border-soft)] text-[var(--vx-text-soft)] hover:text-[var(--vx-accent)] shrink-0"
           >
-            {copied ? <Check className="w-3 h-3 text-[#00F0FF]" /> : <Copy className="w-3 h-3" />}
+            {copied ? (
+              <Check className="w-3 h-3 text-[var(--vx-accent)]" />
+            ) : (
+              <Copy className="w-3 h-3" />
+            )}
           </button>
         </div>
       )}
@@ -576,29 +582,29 @@ export class TabErrorBoundary extends React.Component<
     return (
       <section
         role="alert"
-        className="rounded-xl border border-[#FF2A6D]/35 bg-[#0C0F18] p-6 sm:p-8 flex flex-col items-center text-center gap-4"
+        className="rounded-xl border border-[var(--vx-magenta-border)] bg-[var(--vx-surface)] p-6 sm:p-8 flex flex-col items-center text-center gap-4"
       >
         <svg viewBox="0 0 112 72" className="w-[112px] h-[72px]" aria-hidden="true">
-          <rect x="10" y="10" width="92" height="52" rx="8" fill="#101626" stroke="#2D3E5E" strokeWidth="1.5" />
-          <line x1="22" y1="24" x2="54" y2="24" stroke="#2D3E5E" strokeWidth="2.5" strokeLinecap="round" />
-          <line x1="22" y1="34" x2="46" y2="34" stroke="#2D3E5E" strokeWidth="2" strokeLinecap="round" strokeDasharray="4 3" />
-          <circle cx="76" cy="36" r="14" fill="#24121D" stroke="#FF4D7D" strokeWidth="1.5" />
-          <line x1="76" y1="29" x2="76" y2="37" stroke="#FF6B9A" strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="76" cy="42" r="1.4" fill="#FF6B9A" />
+          <rect x="10" y="10" width="92" height="52" rx="8" fill="var(--vx-svg-surface)" stroke="var(--vx-svg-stroke)" strokeWidth="1.5" />
+          <line x1="22" y1="24" x2="54" y2="24" stroke="var(--vx-svg-stroke)" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="22" y1="34" x2="46" y2="34" stroke="var(--vx-svg-stroke)" strokeWidth="2" strokeLinecap="round" strokeDasharray="4 3" />
+          <circle cx="76" cy="36" r="14" fill="var(--vx-magenta-soft)" stroke="var(--vx-status-danger)" strokeWidth="1.5" />
+          <line x1="76" y1="29" x2="76" y2="37" stroke="var(--vx-status-danger)" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="76" cy="42" r="1.4" fill="var(--vx-status-danger)" />
         </svg>
 
         <div className="space-y-1.5 max-w-md">
-          <h2 className="font-display text-lg font-bold text-[#E6F1FF]">
+          <h2 className="vx-type-heading text-[var(--vx-text)]">
             {this.state.isChunkError
               ? `${this.props.sectionName} needs a quick refresh`
               : `${this.props.sectionName} paused safely`}
           </h2>
-          <p className="text-xs text-[#8A9BB8] leading-relaxed">
+          <p className="vx-type-body text-xs text-[var(--vx-text-muted)]">
             {this.state.isChunkError
               ? 'A newer version of Velox was loaded in the background or your connection dropped briefly while fetching this view.'
               : `${info.summary} The rest of Velox is still working and your saved library, rules, and presets were not affected.`}
           </p>
-          <p className="text-[11px] text-[#6D80A1] leading-relaxed">
+          <p className="text-xs text-[var(--vx-text-muted)] leading-relaxed">
             {this.state.isChunkError
               ? 'Refresh App Cache clears stale temporary files without removing your saved videos or settings.'
               : info.hint}
@@ -616,7 +622,7 @@ export class TabErrorBoundary extends React.Component<
                 showTechnical: false,
               })
             }
-            className="rounded-lg border border-[#00F0FF]/45 bg-[#00F0FF]/12 text-[#00F0FF] hover:bg-[#00F0FF]/20 min-h-[42px] inline-flex items-center gap-1.5 px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="rounded-lg border border-[var(--vx-accent-border)] bg-[var(--vx-accent-soft)] text-[var(--vx-accent)] hover:bg-[var(--vx-accent)] hover:text-[var(--vx-accent-contrast)] min-h-[42px] inline-flex items-center gap-1.5 px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Retry Section
@@ -626,7 +632,7 @@ export class TabErrorBoundary extends React.Component<
               type="button"
               disabled={this.state.clearingCache}
               onClick={() => void this.handleRefreshCache()}
-              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#121726] border border-[#FF2A6D]/45 px-4 text-xs font-semibold text-[#FF6B9A] hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[var(--vx-surface-raised)] border border-[var(--vx-magenta-border)] px-4 text-xs font-semibold text-[var(--vx-status-danger)] hover:text-[var(--vx-text)] transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               {this.state.clearingCache ? 'Refreshing...' : 'Refresh App Cache'}
@@ -636,7 +642,7 @@ export class TabErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.props.onGoHome}
-              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-4 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition-colors whitespace-nowrap shrink-0"
+              className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[var(--vx-surface-raised)] border border-[var(--vx-border-soft)] px-4 text-xs font-semibold text-[var(--vx-text)] hover:border-[var(--vx-accent-border)] transition-colors whitespace-nowrap shrink-0"
             >
               Return to Speed Lab
             </button>
@@ -644,7 +650,7 @@ export class TabErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#C7D4EA] hover:text-white transition-colors whitespace-nowrap shrink-0"
+            className="rounded-lg min-h-[42px] inline-flex items-center gap-1.5 bg-[var(--vx-surface-raised)] border border-[var(--vx-border-soft)] px-3.5 text-xs font-semibold text-[var(--vx-text-soft)] hover:text-[var(--vx-text)] transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reload App
@@ -658,7 +664,7 @@ export class TabErrorBoundary extends React.Component<
               onClick={() =>
                 this.setState((s) => ({ showTechnical: !s.showTechnical }))
               }
-              className="text-[11px] font-medium text-[#8A9BB8] hover:text-[#E6F1FF] inline-flex items-center gap-1"
+              className="text-xs font-medium text-[var(--vx-text-muted)] hover:text-[var(--vx-text)] inline-flex items-center gap-1"
             >
               {this.state.showTechnical ? 'Hide details' : 'View technical details'}
               {this.state.showTechnical ? (
@@ -668,18 +674,18 @@ export class TabErrorBoundary extends React.Component<
               )}
             </button>
             {this.state.showTechnical && (
-              <div className="mt-2 rounded-lg bg-[#070910] border border-[#23304C] p-2.5 flex items-start justify-between gap-2 text-left">
-                <p className="text-[11px] font-mono-tabular text-[#C7D4EA] break-words flex-1">
+              <div className="mt-2 rounded-lg bg-[var(--vx-surface-deep)] border border-[var(--vx-border)] p-2.5 flex items-start justify-between gap-2 text-left">
+                <p className="text-xs font-mono-tabular text-[var(--vx-text-soft)] break-words flex-1">
                   {this.state.errorMessage}
                 </p>
                 <button
                   type="button"
                   onClick={() => void this.handleCopy()}
                   aria-label="Copy error details"
-                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[#151B2B] border border-[#293858] text-[#C7D4EA] hover:text-[#00F0FF] shrink-0"
+                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded bg-[var(--vx-surface-raised)] border border-[var(--vx-border-soft)] text-[var(--vx-text-soft)] hover:text-[var(--vx-accent)] shrink-0"
                 >
                   {this.state.copied ? (
-                    <Check className="w-3 h-3 text-[#00F0FF]" />
+                    <Check className="w-3 h-3 text-[var(--vx-accent)]" />
                   ) : (
                     <Copy className="w-3 h-3" />
                   )}

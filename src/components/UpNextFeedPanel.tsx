@@ -13,6 +13,7 @@ import { UpNextVideoItem } from '../types';
 import { assessAiContentLikelihood, shouldHideAiItem } from '../utils/aiContentDetector';
 import { AnimatedVideoThumbnail } from './AnimatedVideoThumbnail';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { VideoCard } from './VideoCard';
 
 interface UpNextFeedPanelProps {
   isCheckingAuth: boolean;
@@ -262,95 +263,88 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
           ) : (
             <>
               {/* Spotlight Next Up Card */}
-              <div className="rounded-lg bg-[#070910] border border-[#00F0FF]/40 p-3 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#00F0FF]">
-                    Next Up
-                  </span>
-                  <span className="text-[#8A9BB8]">
-                    {nextUpEntry.item.source === 'subscription' ? 'Subscription' : 'Liked Feed'}
-                  </span>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <div className="relative shrink-0">
-                    <AnimatedVideoThumbnail
-                      animatedEnabled={animatedThumbnails}
-                      kind="youtube"
-                      videoId={nextUpEntry.item.videoId}
-                      staticSrc={nextUpEntry.item.thumbnailUrl}
-                      alt={nextUpEntry.item.title}
-                      durationLabel={nextUpEntry.item.durationLabel}
-                      fallbackIcon={<Youtube className="w-5 h-5 text-[#FF2A6D]/80" />}
-                      className="w-32 aspect-video rounded-md"
-                    />
-                    <span
-                      className={`pointer-events-none absolute top-1 left-1 rounded px-1.5 py-0.5 text-[9px] font-mono-tabular font-bold leading-none ${getBadgeTone(
-                        nextUpEntry.assessment.tier
-                      )}`}
-                    >
-                      {nextUpEntry.assessment.shortLabel}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs sm:text-sm font-semibold text-[#E6F1FF] line-clamp-2 leading-snug">
-                      {nextUpEntry.item.title}
-                    </p>
-                    <p className="text-[11px] text-[#8A9BB8] truncate mt-1">
-                      {nextUpEntry.item.channelTitle}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPlayVideo(nextUpEntry.item)}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#00F0FF] px-3 py-2 text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] active:scale-[0.98] transition whitespace-nowrap"
+              <VideoCard
+                className="vx-content-reveal border-[var(--vx-accent-border)]"
+                active
+                vtThumbnail
+                thumbnailWidthClass="w-32 sm:w-40"
+                onPrimaryClick={() => onPlayVideo(nextUpEntry.item)}
+                primaryAriaLabel={`Play Next Up: ${nextUpEntry.item.title}`}
+                thumbnail={
+                  <AnimatedVideoThumbnail
+                    animatedEnabled={animatedThumbnails}
+                    kind="youtube"
+                    videoId={nextUpEntry.item.videoId}
+                    staticSrc={nextUpEntry.item.thumbnailUrl}
+                    alt={nextUpEntry.item.title}
+                    durationLabel={nextUpEntry.item.durationLabel}
+                    fallbackIcon={<Youtube className="w-5 h-5 text-[var(--vx-status-danger)]" />}
+                    className="w-full h-full"
+                  />
+                }
+                overlayTopLeft={
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-bold leading-none ${getBadgeTone(
+                      nextUpEntry.assessment.tier
+                    )}`}
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    Play Next Up
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAddToQueue(nextUpEntry.item)}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 py-2 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[#00F0FF]" />
-                    Queue
-                  </button>
-                  {onHideChannel && nextUpEntry.item.channelTitle && (
+                    {nextUpEntry.assessment.shortLabel}
+                  </span>
+                }
+                title={nextUpEntry.item.title}
+                meta={
+                  <>
+                    Next Up · {nextUpEntry.item.channelTitle}
+                    {nextUpEntry.item.durationLabel ? ` · ${nextUpEntry.item.durationLabel}` : ''}
+                    {` · ${nextUpEntry.item.source === 'subscription' ? 'Subscription' : 'Liked Feed'}`}
+                  </>
+                }
+                actions={
+                  <>
                     <button
                       type="button"
-                      onClick={() => onHideChannel(nextUpEntry.item.channelTitle)}
-                      aria-label={`Hide channel ${nextUpEntry.item.channelTitle}`}
-                      title={`Hide channel ${nextUpEntry.item.channelTitle}`}
-                      className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#FF6B9A] transition shrink-0"
+                      onClick={() => onPlayVideo(nextUpEntry.item)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--vx-accent)] px-3.5 vx-type-label font-bold text-[var(--vx-accent-contrast)] hover:opacity-90 active:scale-[0.98] transition whitespace-nowrap"
                     >
-                      <Ban className="w-3.5 h-3.5" />
+                      <Play className="w-3.5 h-3.5" />
+                      Play Next Up
                     </button>
-                  )}
-                </div>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => onAddToQueue(nextUpEntry.item)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] px-3 vx-type-label font-semibold text-[var(--vx-text-primary)] hover:border-[var(--vx-accent-border)] transition whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[var(--vx-accent)]" />
+                      Queue
+                    </button>
+                    {onHideChannel && nextUpEntry.item.channelTitle && (
+                      <button
+                        type="button"
+                        onClick={() => onHideChannel(nextUpEntry.item.channelTitle)}
+                        aria-label={`Hide channel ${nextUpEntry.item.channelTitle}`}
+                        title={`Hide channel ${nextUpEntry.item.channelTitle}`}
+                        className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-lg bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] text-[var(--vx-text-muted)] hover:text-[var(--vx-status-danger)] transition shrink-0"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </>
+                }
+              />
 
               {/* Scrollable Up Next List */}
               {remainingEntries.length > 0 && (
-                <ul className="max-h-80 overflow-y-auto divide-y divide-[#23304C] rounded-lg border border-[#23304C] bg-[#070910]">
+                <ul className="max-h-80 overflow-y-auto space-y-2 pr-0.5">
                   {remainingEntries.map(({ item, assessment }) => {
                     const isActive = activeVideoId === item.videoId;
                     return (
-                      <li
-                        key={item.videoId}
-                        className={`flex items-center gap-3 p-2.5 transition ${
-                          isActive ? 'bg-[#00F0FF]/8' : 'hover:bg-[#101626]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onPlayVideo(item)}
-                          className="flex items-start gap-2.5 min-w-0 flex-1 text-left group"
-                        >
-                          <div className="relative shrink-0">
+                      <li key={item.videoId}>
+                        <VideoCard
+                          active={isActive}
+                          thumbnailWidthClass="w-24 sm:w-28"
+                          onPrimaryClick={() => onPlayVideo(item)}
+                          primaryAriaLabel={`Play ${item.title}`}
+                          thumbnail={
                             <AnimatedVideoThumbnail
                               animatedEnabled={animatedThumbnails}
                               kind="youtube"
@@ -358,60 +352,59 @@ export const UpNextFeedPanel: React.FC<UpNextFeedPanelProps> = ({
                               staticSrc={item.thumbnailUrl}
                               alt={item.title}
                               durationLabel={item.durationLabel}
-                              fallbackIcon={<Youtube className="w-5 h-5 text-[#FF2A6D]/80" />}
-                              className="w-24 aspect-video rounded"
+                              fallbackIcon={<Youtube className="w-5 h-5 text-[var(--vx-status-danger)]" />}
+                              className="w-full h-full"
                             />
+                          }
+                          overlayTopLeft={
                             <span
-                              className={`pointer-events-none absolute top-1 left-1 rounded px-1 py-0.5 text-[8px] font-mono-tabular font-bold leading-none ${getBadgeTone(
+                              className={`rounded px-1 py-0.5 text-[9px] font-mono tabular-nums font-bold leading-none ${getBadgeTone(
                                 assessment.tier
                               )}`}
                             >
                               {assessment.score}% AI
                             </span>
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-medium text-[#E6F1FF] group-hover:text-[#00F0FF] line-clamp-2 leading-snug transition">
-                              {item.title}
-                            </p>
-                            <p className="text-[11px] text-[#8A9BB8] truncate mt-1">
+                          }
+                          title={item.title}
+                          meta={
+                            <>
                               {item.channelTitle}
-                              <span aria-hidden="true"> · </span>
-                              <span className="font-mono-tabular">
-                                {item.source === 'subscription' ? 'Sub' : 'Liked'}
-                              </span>
-                            </p>
-                          </div>
-                        </button>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          {onHideChannel && item.channelTitle && (
-                            <button
-                              type="button"
-                              onClick={() => onHideChannel(item.channelTitle)}
-                              aria-label={`Hide channel ${item.channelTitle}`}
-                              title={`Hide channel ${item.channelTitle}`}
-                              className="min-h-[40px] min-w-[34px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-[#FF6B9A] transition"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onPlayVideo(item)}
-                            aria-label={`Play ${item.title}`}
-                            className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[#00F0FF] hover:border-[#00F0FF]/50 transition"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAddToQueue(item)}
-                            aria-label={`Queue ${item.title}`}
-                            className="min-h-[40px] px-2.5 flex items-center justify-center rounded-md bg-[#151B2B] border border-[#293858] text-[11px] font-medium text-[#E6F1FF] hover:border-[#00F0FF]/50 transition whitespace-nowrap"
-                          >
-                            + Queue
-                          </button>
-                        </div>
+                              {item.durationLabel ? ` · ${item.durationLabel}` : ''}
+                              {` · ${item.source === 'subscription' ? 'Sub' : 'Liked'}`}
+                            </>
+                          }
+                          actions={
+                            <>
+                              {onHideChannel && item.channelTitle && (
+                                <button
+                                  type="button"
+                                  onClick={() => onHideChannel(item.channelTitle)}
+                                  aria-label={`Hide channel ${item.channelTitle}`}
+                                  title={`Hide channel ${item.channelTitle}`}
+                                  className="min-h-[38px] min-w-[34px] flex items-center justify-center rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] text-[var(--vx-text-muted)] hover:text-[var(--vx-status-danger)] transition"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onPlayVideo(item)}
+                                aria-label={`Play ${item.title}`}
+                                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] text-[var(--vx-accent)] hover:border-[var(--vx-accent-border)] transition"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAddToQueue(item)}
+                                aria-label={`Queue ${item.title}`}
+                                className="min-h-[38px] px-2.5 flex items-center justify-center rounded-md bg-[var(--vx-surface-raised)] border border-[var(--vx-border)] vx-type-label font-medium text-[var(--vx-text-primary)] hover:border-[var(--vx-accent-border)] transition whitespace-nowrap"
+                              >
+                                + Queue
+                              </button>
+                            </>
+                          }
+                        />
                       </li>
                     );
                   })}

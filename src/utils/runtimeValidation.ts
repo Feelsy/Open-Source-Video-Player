@@ -646,8 +646,13 @@ export const VeloxSettingsSchema = z.object({
   uiFontScale: z.enum(['compact', 'default', 'large', 'xl']).optional(),
   uiDensity: z.enum(['compact', 'comfortable', 'spacious']).optional(),
   uiCornerStyle: z.enum(['chamfered', 'rounded', 'sharp']).optional(),
-  uiBackdropStyle: z.enum(['full', 'subtle', 'minimal']).optional(),
+  uiBackdropStyle: z.enum(['grid', 'wash', 'plain', 'full', 'subtle', 'minimal']).optional(),
   uiReducedMotion: z.boolean().optional(),
+  themeMode: z.enum(['manual', 'system']).optional(),
+  calmModeEnabled: z.boolean().optional(),
+  cinematicWashEnabled: z.boolean().optional(),
+  pointerGlowEnabled: z.boolean().optional(),
+  speedFlashEnabled: z.boolean().optional(),
   defaultLandingTab: z
     .enum(['studio', 'multisync', 'history', 'bridge', 'sites', 'guide', 'settings'])
     .optional(),
@@ -661,7 +666,15 @@ export const VeloxCustomizationBackupSchema = z.object({
   version: z.literal(1),
   exportedAt: z.number().finite().nonnegative().optional(),
   themeId: z
-    .enum(['cyber-dark', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night'])
+    .enum([
+      'cyber-dark',
+      'daylight',
+      'high-contrast',
+      'eye-care-dark',
+      'amoled-oled',
+      'warm-amber',
+      'forest-night',
+    ])
     .optional(),
   eyeComfortDim: z.boolean().optional(),
   accentColor: z.string().max(16).optional(),

@@ -119,9 +119,35 @@ export async function fetchServerShareCode(code: string): Promise<LocalShareBund
   return validated.data as LocalShareBundle;
 }
 
-export function buildInAppShareLink(shareCode: string): string {
+export interface BrandedShareLinkMeta {
+  title?: string;
+  startSec?: number;
+  speed?: number;
+  accentHex?: string;
+  themeBg?: 'dark' | 'light';
+}
+
+export function buildInAppShareLink(shareCode: string, meta?: BrandedShareLinkMeta): string {
   const url = new URL(window.location.origin);
   url.searchParams.set('vxshare', shareCode.trim().toUpperCase());
+  if (meta?.title) {
+    url.searchParams.set('vtitle', meta.title.trim().slice(0, 120));
+  }
+  if (typeof meta?.startSec === 'number' && Number.isFinite(meta.startSec) && meta.startSec > 0) {
+    url.searchParams.set('vt', String(Math.round(meta.startSec)));
+  }
+  if (typeof meta?.speed === 'number' && Number.isFinite(meta.speed)) {
+    url.searchParams.set(
+      'vs',
+      meta.speed.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+    );
+  }
+  if (meta?.accentHex && /^#?[0-9a-fA-F]{6}$/.test(meta.accentHex.trim())) {
+    url.searchParams.set('va', meta.accentHex.trim().replace('#', '').toUpperCase());
+  }
+  if (meta?.themeBg === 'light' || meta?.themeBg === 'dark') {
+    url.searchParams.set('vbg', meta.themeBg);
+  }
   return url.toString();
 }
 

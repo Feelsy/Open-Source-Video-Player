@@ -1,9 +1,10 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
-    --font-display: 'Chakra Petch', sans-serif;
-    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
     --vx-bg: #07080D;
@@ -26,7 +27,13 @@
     --vx-yellow-soft: rgba(252, 238, 10, 0.08);
     --vx-green: #00FF88;
     --vx-green-soft: rgba(0, 255, 136, 0.1);
-    --vx-grid-line: rgba(0, 240, 255, 0.02);
+    --vx-status-success: #34D399;
+    --vx-status-warn: #FBBF24;
+    --vx-status-danger: #FB7185;
+    --vx-svg-surface: #101626;
+    --vx-svg-stroke: #2D3E5E;
+    --vx-svg-muted: #5E708F;
+    --vx-grid-line: rgba(0, 240, 255, 0.032);
     --vx-wash-left: rgba(0, 240, 255, 0.11);
     --vx-wash-right: rgba(255, 42, 109, 0.09);
     --vx-slider-track: #182034;
@@ -61,6 +68,108 @@
     --vx-dur-fast: 130ms;
     --vx-dur-base: 190ms;
     --vx-dur-slow: 280ms;
+  }
+
+  html[data-theme="daylight"] {
+    color-scheme: light;
+    --vx-bg: #F5F7FA;
+    --vx-surface: #FFFFFF;
+    --vx-surface-deep: #EDF1F7;
+    --vx-surface-raised: #E8EEF6;
+    --vx-border: #CBD5E1;
+    --vx-border-soft: #94A3B8;
+    --vx-text: #0F172A;
+    --vx-text-muted: #475569;
+    --vx-text-soft: #334155;
+    --vx-accent: #0284C7;
+    --vx-accent-contrast: #FFFFFF;
+    --vx-accent-soft: rgba(2, 132, 199, 0.11);
+    --vx-accent-border: rgba(2, 132, 199, 0.48);
+    --vx-magenta: #BE123C;
+    --vx-magenta-soft: rgba(190, 18, 60, 0.08);
+    --vx-magenta-border: rgba(190, 18, 60, 0.42);
+    --vx-yellow: #B45309;
+    --vx-yellow-soft: rgba(180, 83, 9, 0.1);
+    --vx-green: #047857;
+    --vx-green-soft: rgba(4, 120, 87, 0.09);
+    --vx-status-success: #047857;
+    --vx-status-warn: #B45309;
+    --vx-status-danger: #BE123C;
+    --vx-svg-surface: #E8EEF6;
+    --vx-svg-stroke: #94A3B8;
+    --vx-svg-muted: #64748B;
+    --vx-grid-line: rgba(15, 23, 42, 0.045);
+    --vx-wash-left: rgba(2, 132, 199, 0.09);
+    --vx-wash-right: rgba(99, 102, 241, 0.07);
+    --vx-slider-track: #CBD5E1;
+    --vx-buffer-fill: rgba(71, 85, 105, 0.28);
+    --vx-glow-on: 0;
+    --vx-surface-hover: #DCE5F2;
+    --vx-surface-active: #CFDCEF;
+    --vx-divider: rgba(148, 163, 184, 0.42);
+    --vx-hairline: rgba(15, 23, 42, 0.06);
+    --vx-glass-bg: rgba(255, 255, 255, 0.88);
+    --vx-glass-strong: rgba(255, 255, 255, 0.96);
+    --vx-glass-border: rgba(203, 213, 225, 0.9);
+    --vx-scrim: rgba(15, 23, 42, 0.46);
+    --vx-focus-ring: rgba(2, 132, 199, 0.52);
+    --vx-scrollbar-thumb: rgba(100, 116, 139, 0.34);
+    --vx-scrollbar-thumb-hover: rgba(2, 132, 199, 0.6);
+    --vx-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --vx-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+    --vx-shadow-lg: 0 20px 44px rgba(15, 23, 42, 0.14);
+    --vx-shadow-glow: 0 0 0 transparent;
+  }
+
+  html[data-theme="high-contrast"] {
+    color-scheme: dark;
+    --vx-bg: #000000;
+    --vx-surface: #0A0A0A;
+    --vx-surface-deep: #000000;
+    --vx-surface-raised: #141414;
+    --vx-border: #FFFFFF;
+    --vx-border-soft: #FFFFFF;
+    --vx-text: #FFFFFF;
+    --vx-text-muted: #E2E2E2;
+    --vx-text-soft: #F5F5F5;
+    --vx-accent: #00F5FF;
+    --vx-accent-contrast: #000000;
+    --vx-accent-soft: rgba(0, 245, 255, 0.22);
+    --vx-accent-border: #00F5FF;
+    --vx-magenta: #FF6B9A;
+    --vx-magenta-soft: rgba(255, 107, 154, 0.2);
+    --vx-magenta-border: #FF6B9A;
+    --vx-yellow: #FFEE33;
+    --vx-yellow-soft: rgba(255, 238, 51, 0.2);
+    --vx-green: #33FF99;
+    --vx-green-soft: rgba(51, 255, 153, 0.2);
+    --vx-status-success: #33FF99;
+    --vx-status-warn: #FFEE33;
+    --vx-status-danger: #FF6B9A;
+    --vx-svg-surface: #0A0A0A;
+    --vx-svg-stroke: #FFFFFF;
+    --vx-svg-muted: #D4D4D4;
+    --vx-grid-line: transparent;
+    --vx-wash-left: transparent;
+    --vx-wash-right: transparent;
+    --vx-slider-track: #262626;
+    --vx-buffer-fill: rgba(255, 255, 255, 0.45);
+    --vx-glow-on: 0;
+    --vx-surface-hover: #222222;
+    --vx-surface-active: #2E2E2E;
+    --vx-divider: rgba(255, 255, 255, 0.65);
+    --vx-hairline: rgba(255, 255, 255, 0.35);
+    --vx-glass-bg: #000000;
+    --vx-glass-strong: #000000;
+    --vx-glass-border: #FFFFFF;
+    --vx-scrim: rgba(0, 0, 0, 0.88);
+    --vx-focus-ring: #00F5FF;
+    --vx-scrollbar-thumb: rgba(255, 255, 255, 0.65);
+    --vx-scrollbar-thumb-hover: #00F5FF;
+    --vx-shadow-sm: none;
+    --vx-shadow-md: none;
+    --vx-shadow-lg: none;
+    --vx-shadow-glow: 0 0 0 transparent;
   }
 
   html[data-theme="eye-care-dark"] {
@@ -244,7 +353,7 @@
 
   ::selection {
     background-color: var(--vx-accent-soft);
-    color: #ffffff;
+    color: var(--vx-text);
   }
 
   /* Tactile keyboard shortcut keycaps */
@@ -516,7 +625,78 @@ html[data-theme]:not([data-theme="cyber-dark"]) .border-\[\#00F0FF\]\/60 {
   border-color: var(--vx-accent-border) !important;
 }
 
-/* Optional per-user custom accent color override (works cleanly on all 5 themes) */
+/* Expanded Daylight contrast & surface mapping (preserves video HUD scrims & active buttons) */
+html[data-theme="daylight"] .text-white:not(.vx-keep-white):not(.bg-\[\#00F0FF\]):not(.vx-hud-top-scrim *):not(.vx-hud-bottom-scrim *),
+html[data-theme="daylight"] .text-slate-100:not(.vx-hud-top-scrim *):not(.vx-hud-bottom-scrim *),
+html[data-theme="daylight"] .text-slate-200:not(.vx-hud-top-scrim *):not(.vx-hud-bottom-scrim *) {
+  color: var(--vx-text);
+}
+
+html[data-theme="daylight"] .text-slate-300:not(.vx-hud-top-scrim *):not(.vx-hud-bottom-scrim *),
+html[data-theme="daylight"] .text-slate-400:not(.vx-hud-top-scrim *):not(.vx-hud-bottom-scrim *) {
+  color: var(--vx-text-muted);
+}
+
+html[data-theme="daylight"] .bg-black\/20,
+html[data-theme="daylight"] .bg-black\/25,
+html[data-theme="daylight"] .bg-black\/30,
+html[data-theme="daylight"] .bg-black\/40 {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="daylight"] .border-white\/10,
+html[data-theme="daylight"] .border-white\/15,
+html[data-theme="daylight"] .border-white\/20 {
+  border-color: var(--vx-border);
+}
+
+html[data-theme="daylight"] .vx-header-glass {
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="daylight"] .vx-panel,
+html[data-theme="daylight"] .vx-stat-card {
+  border-color: var(--vx-border);
+  background-image: none;
+}
+
+html[data-theme="daylight"] button.bg-\[\#151B2B\]:not(:disabled) {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+html[data-theme="daylight"] button.bg-\[\#151B2B\]:hover:not(:disabled) {
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.09);
+}
+
+html[data-theme="daylight"] kbd {
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme="daylight"] pre {
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="high-contrast"] :is(button, a, input, select, textarea, summary, [role="button"], [role="switch"], [role="tab"]):focus-visible {
+  outline: 3px solid var(--vx-accent);
+  outline-offset: 2px;
+}
+
+html[data-theme="high-contrast"] .vx-panel::before,
+html[data-theme="high-contrast"] .vx-panel::after,
+html[data-theme="high-contrast"] .vx-stat-card::before,
+html[data-theme="high-contrast"] .vx-stat-card::after,
+html[data-theme="high-contrast"] .vx-header-glass::after {
+  display: none;
+}
+
+html[data-theme="high-contrast"] .vx-panel,
+html[data-theme="high-contrast"] .vx-stat-card,
+html[data-theme="high-contrast"] .vx-card {
+  border: 1.5px solid #FFFFFF;
+  background-image: none;
+}
+
+/* Optional per-user custom accent color override (works cleanly on all themes) */
 html[data-custom-accent="true"] {
   --vx-accent: var(--vx-user-accent) !important;
   --vx-accent-contrast: var(--vx-user-accent-ink) !important;
@@ -1619,48 +1799,232 @@ html[data-corners="sharp"] main section {
   border-radius: 2px !important;
 }
 
-/* Background grid & ambient glow intensity */
-html[data-backdrop="subtle"] {
-  --vx-grid-line: rgba(138, 155, 184, 0.012);
-  --vx-wash-left: rgba(0, 240, 255, 0.04);
-  --vx-wash-right: rgba(255, 42, 109, 0.03);
+/* Background style options tied directly to the active theme's tokens */
+html[data-backdrop="grid"] body {
+  background-image:
+    linear-gradient(to bottom, var(--vx-grid-line) 1px, transparent 1px),
+    linear-gradient(to right, var(--vx-grid-line) 1px, transparent 1px);
+  background-size: 36px 36px, 36px 36px;
+  background-attachment: scroll, scroll;
+}
+
+html[data-backdrop="grid"] .vx-app-shell {
+  background: var(--vx-bg);
+}
+
+html[data-backdrop="wash"] body {
+  background-image:
+    radial-gradient(ellipse 58% 44% at 12% 16%, var(--vx-wash-left), transparent 72%),
+    radial-gradient(ellipse 54% 40% at 88% 18%, var(--vx-wash-right), transparent 72%);
+  background-size: 100% 100%, 100% 100%;
+  background-attachment: fixed, fixed;
+}
+
+html[data-backdrop="wash"] .vx-app-shell {
+  background:
+    radial-gradient(ellipse 54% 40% at 10% 14%, var(--vx-wash-left), transparent 72%),
+    radial-gradient(ellipse 48% 36% at 92% 16%, var(--vx-wash-right), transparent 72%),
+    var(--vx-bg);
+}
+
+html[data-backdrop="plain"] {
+  --vx-grid-line: transparent;
+  --vx-wash-left: transparent;
+  --vx-wash-right: transparent;
   --vx-shadow-glow: 0 0 0 transparent;
 }
 
-html[data-backdrop="subtle"] .vx-glow-cyan,
-html[data-backdrop="subtle"] .vx-glow-magenta,
-html[data-backdrop="subtle"] .vx-glow-yellow,
-html[data-backdrop="subtle"] .vx-glow-green,
-html[data-backdrop="subtle"] .vx-nav-active {
+html[data-backdrop="plain"] body,
+html[data-backdrop="plain"] .vx-app-shell {
+  background: var(--vx-bg);
+  background-image: none;
+}
+
+/* Calm look mode: disables glow, mutes secondary colors, simplifies chamfered frames */
+html[data-calm="true"] {
+  --vx-shadow-glow: 0 0 0 transparent;
+  --vx-magenta: var(--vx-text-soft);
+  --vx-magenta-soft: var(--vx-surface-raised);
+  --vx-magenta-border: var(--vx-border-soft);
+  --vx-yellow: var(--vx-text-soft);
+  --vx-yellow-soft: var(--vx-surface-raised);
+  --vx-green: var(--vx-accent);
+  --vx-green-soft: var(--vx-accent-soft);
+}
+
+html[data-calm="true"] .vx-glow-cyan,
+html[data-calm="true"] .vx-glow-magenta,
+html[data-calm="true"] .vx-glow-yellow,
+html[data-calm="true"] .vx-glow-green,
+html[data-calm="true"] .vx-nav-active,
+html[data-calm="true"] .vx-title-link:hover,
+html[data-calm="true"] .vx-title-link:focus-visible {
   text-shadow: none !important;
+  box-shadow: none;
 }
 
-html[data-backdrop="minimal"] {
-  --vx-grid-line: transparent !important;
-  --vx-wash-left: transparent !important;
-  --vx-wash-right: transparent !important;
-  --vx-shadow-glow: 0 0 0 transparent !important;
+html[data-calm="true"] .vx-nav-active {
+  box-shadow: inset 0 -2px 0 var(--vx-accent);
 }
 
-html[data-backdrop="minimal"] body,
-html[data-backdrop="minimal"] .vx-app-shell {
-  background-image: none !important;
+html[data-calm="true"] .vx-panel::before,
+html[data-calm="true"] .vx-panel::after,
+html[data-calm="true"] .vx-stat-card::before,
+html[data-calm="true"] .vx-stat-card::after,
+html[data-calm="true"] .vx-header-glass::after {
+  display: none;
 }
 
-html[data-backdrop="minimal"] .vx-glow-cyan,
-html[data-backdrop="minimal"] .vx-glow-magenta,
-html[data-backdrop="minimal"] .vx-glow-yellow,
-html[data-backdrop="minimal"] .vx-glow-green,
-html[data-backdrop="minimal"] .vx-nav-active,
-html[data-backdrop="minimal"] .vx-title-link:hover {
-  text-shadow: none !important;
+html[data-calm="true"] .vx-panel,
+html[data-calm="true"] .vx-stat-card,
+html[data-calm="true"] .vx-chamfer-md {
+  border-radius: var(--vx-radius-md);
+  background-image: none;
 }
 
-html[data-backdrop="minimal"] .vx-panel::before,
-html[data-backdrop="minimal"] .vx-panel::after,
-html[data-backdrop="minimal"] .vx-stat-card::before,
-html[data-backdrop="minimal"] .vx-stat-card::after {
-  opacity: 0.35;
+html[data-calm="true"] .vx-chamfer-sm,
+html[data-calm="true"] .vx-btn-cyber,
+html[data-calm="true"] .vx-btn-dashed,
+html[data-calm="true"] .vx-btn-green {
+  border-radius: var(--vx-radius-sm);
+  box-shadow: none;
+}
+
+html[data-calm="true"] .vx-btn-dashed {
+  border-style: solid;
+  border-color: var(--vx-border-soft);
+  background-color: var(--vx-surface-raised);
+  color: var(--vx-text-soft);
+}
+
+html[data-calm="true"] .vx-btn-green {
+  background-color: var(--vx-surface-raised);
+  border-color: var(--vx-border-soft);
+  color: var(--vx-text);
+}
+
+html[data-calm="true"] .vx-player-frame:hover {
+  box-shadow: var(--vx-shadow-md);
+}
+
+html[data-calm="true"] [role="switch"][aria-checked="true"] {
+  box-shadow: none;
+}
+
+/* 4-step unified type scale (Space Grotesk + JetBrains Mono) */
+.vx-type-display {
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 1.15rem + 0.85vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+.vx-type-heading {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.vx-type-body {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.vx-type-label {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Semantic surface helpers */
+.vx-surface {
+  background-color: var(--vx-surface);
+  border: 1px solid var(--vx-border);
+  color: var(--vx-text);
+}
+
+.vx-surface-deep {
+  background-color: var(--vx-surface-deep);
+  border: 1px solid var(--vx-border);
+  color: var(--vx-text);
+}
+
+.vx-card {
+  background-color: var(--vx-surface);
+  border: 1px solid var(--vx-border);
+  border-radius: var(--vx-radius-md);
+  color: var(--vx-text);
+  transition:
+    border-color var(--vx-dur-fast) ease,
+    background-color var(--vx-dur-fast) ease,
+    transform var(--vx-dur-fast) var(--vx-ease-out);
+}
+
+.vx-card:hover {
+  border-color: var(--vx-accent-border);
+}
+
+/* Origin-aware launcher panel reveal & skeleton-to-content cross-fade */
+@keyframes vx-panel-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes vx-content-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.vx-panel-reveal {
+  animation: vx-panel-reveal 170ms var(--vx-ease-out);
+  transform-origin: top right;
+}
+
+.vx-panel-reveal-up {
+  animation: vx-panel-reveal 170ms var(--vx-ease-out);
+  transform-origin: bottom right;
+}
+
+.vx-content-reveal {
+  animation: vx-content-reveal 220ms var(--vx-ease-out);
+}
+
+/* View Transitions shared-element handoff for card -> player and tab changes */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion="true"])::view-transition-old(root),
+  html:not([data-reduced-motion="true"])::view-transition-new(root) {
+    animation-duration: 210ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html:not([data-reduced-motion="true"]) .vx-vt-player {
+    view-transition-name: vx-player;
+  }
+
+  html:not([data-reduced-motion="true"])::view-transition-group(vx-player) {
+    animation-duration: 290ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
 }
 
 /* Explicit in-app reduced motion toggle */
@@ -1673,4 +2037,216 @@ html[data-reduced-motion="true"] *::after {
   scroll-behavior: auto !important;
 }
 
+/* Semantic token aliases ensuring consistent theming across all shared primitives */
+:root {
+  --vx-text-primary: var(--vx-text);
+  --vx-text-secondary: var(--vx-text-soft);
+  --vx-border-strong: var(--vx-border-soft);
+  --vx-radius: var(--vx-radius-md);
+  --vx-cinema-c1: transparent;
+  --vx-cinema-c2: transparent;
+  --vx-header-height: 4rem;
+}
 
+/* Styled tooltip entrance */
+@keyframes vx-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.vx-tooltip {
+  animation: vx-tooltip-in 120ms ease-out;
+}
+
+/* Unified toast progress bar */
+@keyframes vx-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.vx-toast-progress {
+  animation-name: vx-toast-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* Unified AppDialog responsive motion: mobile bottom-sheet slide-up, desktop gentle pop */
+@keyframes vx-sheet-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vx-modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vx-dialog-sheet {
+  animation: vx-sheet-up 210ms var(--vx-ease-out);
+}
+
+@media (min-width: 640px) {
+  .vx-dialog-sheet {
+    animation: vx-modal-pop 190ms var(--vx-ease-out);
+  }
+}
+
+/* Pointer glow: subtle 1px accent border highlight following cursor on fine pointers */
+html[data-pointer-glow="true"] .vx-glow-surface,
+html[data-pointer-glow="true"] article,
+html[data-pointer-glow="true"] .vx-btn-primary {
+  position: relative;
+}
+
+html[data-pointer-glow="true"] .vx-glow-surface::after,
+html[data-pointer-glow="true"] article::after,
+html[data-pointer-glow="true"] .vx-btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  background: radial-gradient(
+    220px circle at var(--vx-mx, -999px) var(--vx-my, -999px),
+    var(--vx-accent),
+    transparent 68%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+html[data-pointer-glow="true"] [data-glow-active="true"]::after {
+  opacity: 0.72;
+}
+
+html[data-pointer-glow="true"][data-calm="true"] [data-glow-active="true"]::after,
+html[data-pointer-glow="true"][data-theme="daylight"] [data-glow-active="true"]::after {
+  opacity: 0.34;
+}
+
+html[data-theme="high-contrast"] [data-glow-active="true"]::after,
+html[data-reduced-motion="true"] [data-glow-active="true"]::after {
+  display: none;
+}
+
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .vx-glow-surface::after,
+  article::after,
+  .vx-btn-primary::after {
+    display: none !important;
+  }
+}
+
+/* Cinematic whole-page color wash (stops cleanly below the header border) */
+.vx-cinema-wash {
+  position: fixed;
+  top: var(--vx-header-height);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 600ms ease, background 700ms ease;
+  background:
+    radial-gradient(ellipse 68% 58% at 24% 18%, var(--vx-cinema-c1), transparent 72%),
+    radial-gradient(ellipse 62% 52% at 78% 22%, var(--vx-cinema-c2), transparent 74%);
+}
+
+.vx-cinema-wash[data-active="true"] {
+  opacity: 0.42;
+}
+
+html[data-theme="daylight"] .vx-cinema-wash[data-active="true"] {
+  opacity: 0.2;
+}
+
+html[data-theme="high-contrast"] .vx-cinema-wash,
+html[data-reduced-motion="true"] .vx-cinema-wash {
+  display: none;
+}
+
+/* Centered speed change flash (e.g. 2.0×) */
+@keyframes vx-speed-flash-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  34% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+.vx-speed-flash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 35;
+  pointer-events: none;
+  animation: vx-speed-flash-pop 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-speed-flash {
+    animation-duration: 380ms;
+  }
+}
+
+/* Red glow underline beneath the VELOX brand wordmark */
+.vx-brand-glow-line {
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #FF1F3D 0%, #FF4D63 50%, #FF1F3D 100%);
+  box-shadow:
+    0 0 6px rgba(255, 31, 61, 0.95),
+    0 0 12px rgba(255, 31, 61, 0.55),
+    0 1px 18px rgba(255, 31, 61, 0.3);
+  pointer-events: none;
+}
+
+html[data-theme="daylight"] .vx-brand-glow-line {
+  background: linear-gradient(90deg, #DC2626 0%, #EF4444 50%, #DC2626 100%);
+  box-shadow:
+    0 0 5px rgba(220, 38, 38, 0.65),
+    0 0 10px rgba(220, 38, 38, 0.32);
+}
+
+html[data-theme="high-contrast"] .vx-brand-glow-line {
+  background: #FF2E43;
+  box-shadow: none;
+}

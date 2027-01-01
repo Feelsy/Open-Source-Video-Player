@@ -325,7 +325,24 @@ export function createHlsRelayHandlers(safePublicFetch: SafePublicFetchFn) {
         return;
       }
 
-      const ct = (response.headers.get('content-type') || 'video/mp2t').split(';')[0].trim();
+      const rawCt = (response.headers.get('content-type') || 'video/mp2t')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const isAllowedSegmentCt =
+        rawCt.startsWith('video/') ||
+        rawCt.startsWith('audio/') ||
+        rawCt === 'application/octet-stream' ||
+        rawCt === 'binary/octet-stream' ||
+        rawCt === 'application/vnd.apple.mpegurl' ||
+        rawCt === 'application/x-mpegurl' ||
+        rawCt === 'application/mp4' ||
+        rawCt === 'application/dash+xml';
+      if (!isAllowedSegmentCt) {
+        res.status(415).json({ error: 'Upstream HLS segment returned an unsupported content type.' });
+        return;
+      }
+      const ct = rawCt;
       if (!rangeHeader && response.status === 200 && buf.byteLength <= SEGMENT_CACHE_MAX_BYTES / 3) {
         pruneSegmentCache(buf.byteLength);
         segmentCache.set(cacheKey, {

@@ -222,11 +222,7 @@ export async function verifyTotpOrRecoveryCode(
   const res = await fetch('/api/security/totp/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({
-      encryptedSecret: mfa.encryptedSecret,
-      hashedRecoveryCodes: mfa.hashedRecoveryCodes,
-      code,
-    }),
+    body: JSON.stringify({ code }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;

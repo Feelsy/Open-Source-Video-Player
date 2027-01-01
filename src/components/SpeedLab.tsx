@@ -55,8 +55,10 @@ import {
   SkipForward,
   Sliders,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   StickyNote,
+  Tablet,
   Tv,
   Unlock,
   Users,
@@ -76,7 +78,9 @@ import {
   LinkShareRequest,
   LocalShareBundle,
   OfflineVideoRecord,
+  PairedDeviceRecord,
   PitchMode,
+  PlaybackHandoffPayload,
   PlaybackHealthReport,
   QueueItem,
   RecommendedVideoItem,
@@ -371,6 +375,18 @@ interface SpeedLabProps {
   } | null;
   senderDisplayName?: string;
   onSignIn?: () => void;
+  canCrossDeviceSync?: boolean;
+  pairedDevices?: PairedDeviceRecord[];
+  localDeviceId?: string;
+  incomingHandoff?: PlaybackHandoffPayload | null;
+  onSendToDevice?: (payload: {
+    targetDeviceId: string;
+    url: string;
+    title: string;
+    positionSec: number;
+    playbackSpeed: number;
+  }) => Promise<void>;
+  onDismissHandoff?: (sentAtMs: number) => void;
 }
 
 type MediaSourceType =
@@ -430,6 +446,12 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   authUser = null,
   senderDisplayName,
   onSignIn,
+  canCrossDeviceSync = false,
+  pairedDevices = [],
+  localDeviceId = '',
+  incomingHandoff = null,
+  onSendToDevice,
+  onDismissHandoff,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const samplePipVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -760,6 +782,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       ? Math.round(defaultUserSpeed * 100) / 100
       : 1;
   const [speed, setSpeed] = useState<number>(resolvedDefaultSpeed);
+  const [hasFirstFrame, setHasFirstFrame] = useState<boolean>(false);
+  const [speedFlash, setSpeedFlash] = useState<{ speed: number; nonce: number } | null>(null);
+  const prevSpeedRef = useRef<number>(resolvedDefaultSpeed);
+  const speedFlashNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (Math.abs(prevSpeedRef.current - speed) < 0.001) return;
+    prevSpeedRef.current = speed;
+    if (!appSettings.speedFlashEnabled) return;
+    speedFlashNonceRef.current += 1;
+    const nonce = speedFlashNonceRef.current;
+    setSpeedFlash({ speed, nonce });
+    const timer = window.setTimeout(() => {
+      setSpeedFlash((curr) => (curr && curr.nonce === nonce ? null : curr));
+    }, 820);
+    return () => window.clearTimeout(timer);
+  }, [speed, appSettings.speedFlashEnabled]);
+
   const [pitchMode, setPitchMode] = useState<PitchMode>('vocal-boost');
   const [clarityBoost, setClarityBoost] = useState<number>(70);
   const [volumeBoost, setVolumeBoost] = useState<number>(() => {
@@ -4269,6 +4309,19 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const recommendedItems = buildRecommendedItems();
   const nextPlayableRecommendation = recommendedItems[0] || null;
   const activeVideoKey = `${sourceType}:${embedVideoId || activeOriginalUrl || activeMediaUrl || 'sample'}`;
+  const resolvedPosterUrl =
+    videoDetails?.thumbnailUrl ||
+    (sourceType === 'youtube' && embedVideoId
+      ? `https://i.ytimg.com/vi/${encodeURIComponent(embedVideoId)}/hqdefault.jpg`
+      : '');
+  const showBlurredPoster = Boolean(
+    resolvedPosterUrl &&
+      sourceType !== 'sample' &&
+      (!hasFirstFrame || isBuffering || ytEmbedError || urlError)
+  );
+  useEffect(() => {
+    setHasFirstFrame(false);
+  }, [activeVideoKey]);
   const originalVideoUrl = resolveOriginalVideoUrl({
     sourceType,
     activeOriginalUrl,
@@ -4426,6 +4479,154 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             ? 'sample'
             : '');
   const canHostCurrentMedia = Boolean(watchRoomCurrentUrl);
+  const isSyncableHttpUrl = Boolean(
+    watchRoomCurrentUrl && /^https?:\/\//i.test(watchRoomCurrentUrl)
+  );
+  const canSendToDevice = Boolean(canCrossDeviceSync && onSendToDevice && isSyncableHttpUrl);
+  const otherPairedDevices = pairedDevices.filter((d) => d.deviceId !== localDeviceId);
+  const [deviceHandoffMenu, setDeviceHandoffMenu] = useState<'toolbar' | 'fullscreen' | null>(null);
+  const [deviceHandoffBusy, setDeviceHandoffBusy] = useState(false);
+  const [deviceHandoffNotice, setDeviceHandoffNotice] = useState('');
+  const [deviceHandoffError, setDeviceHandoffError] = useState('');
+  const deviceHandoffToolbarRef = useRef<HTMLDivElement | null>(null);
+  const deviceHandoffFullscreenRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!deviceHandoffMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inToolbar = deviceHandoffToolbarRef.current?.contains(target);
+      const inFullscreen = deviceHandoffFullscreenRef.current?.contains(target);
+      if (!inToolbar && !inFullscreen) {
+        setDeviceHandoffMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [deviceHandoffMenu]);
+
+  const handleSendPlaybackToTarget = async (targetDeviceId: string) => {
+    if (!onSendToDevice || !canSendToDevice) return;
+    setDeviceHandoffBusy(true);
+    setDeviceHandoffError('');
+    try {
+      await onSendToDevice({
+        targetDeviceId,
+        url: watchRoomCurrentUrl,
+        title: sourceLabel || 'Video',
+        positionSec: Number.isFinite(currentTime) && currentTime > 0 ? currentTime : 0,
+        playbackSpeed: Number.isFinite(speed) ? speed : 1,
+      });
+      setDeviceHandoffMenu(null);
+      setDeviceHandoffNotice('Synced');
+      window.setTimeout(() => setDeviceHandoffNotice(''), 2600);
+    } catch (err) {
+      setDeviceHandoffError(
+        err instanceof Error ? err.message : 'Could not sync video to that device.'
+      );
+    } finally {
+      setDeviceHandoffBusy(false);
+    }
+  };
+
+  const renderSyncMenuPanel = () => (
+    <div
+      role="menu"
+      aria-label="Sync to another device"
+      onClick={(e) => e.stopPropagation()}
+      className="vx-panel-reveal absolute right-0 top-[calc(100%+8px)] z-50 w-[min(264px,calc(100vw-2rem))] rounded-xl border border-[var(--vx-border-strong)] bg-[var(--vx-surface)]/96 backdrop-blur-md p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] text-[var(--vx-text-primary)]"
+    >
+      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        Sync to another device
+      </div>
+      {!canCrossDeviceSync ? (
+        <div className="space-y-2 px-2 pb-1.5 pt-0.5">
+          <p className="text-[11px] leading-relaxed text-slate-300">
+            Sign in and verify your email to sync playback between your phone and computer.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setDeviceHandoffMenu(null);
+              void exitAnyFullscreen(videoRef.current).finally(() => onOpenSettings());
+            }}
+            className="w-full rounded-md border border-[#00F0FF]/50 bg-[#00F0FF]/12 px-2.5 py-1.5 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 transition"
+          >
+            Open Account &amp; Sync
+          </button>
+        </div>
+      ) : !isSyncableHttpUrl ? (
+        <p className="px-2 pb-1.5 pt-0.5 text-[11px] leading-relaxed text-slate-300">
+          Open a web video link (YouTube, Vimeo, HLS, or direct URL) to sync it to another device.
+        </p>
+      ) : (
+        <>
+          <p className="px-2 pb-2 text-[11px] text-slate-400 truncate font-mono-tabular">
+            At {formatTime(currentTime)} · {speed.toFixed(2).replace(/\.00$/, '')}x
+          </p>
+          {deviceHandoffError && (
+            <div className="mb-1.5 rounded border border-[#FF2A6D]/40 bg-[#FF2A6D]/10 px-2 py-1 text-[11px] text-[#FF85AB]">
+              {deviceHandoffError}
+            </div>
+          )}
+          <div className="space-y-1">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={deviceHandoffBusy}
+              onClick={() => void handleSendPlaybackToTarget('all')}
+              className="flex w-full items-center gap-2 rounded-md border border-[#23304C] bg-[#151B2B] px-2.5 py-2 text-left text-xs text-white transition hover:border-[#00F0FF]/60 disabled:opacity-50"
+            >
+              <Cast className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
+              <span className="truncate font-medium">All linked devices</span>
+            </button>
+            {otherPairedDevices.map((dev) => (
+              <button
+                key={dev.deviceId}
+                type="button"
+                role="menuitem"
+                disabled={deviceHandoffBusy}
+                onClick={() => void handleSendPlaybackToTarget(dev.deviceId)}
+                className="flex w-full items-center gap-2 rounded-md border border-[#23304C] bg-[#070910] px-2.5 py-2 text-left text-xs text-slate-200 transition hover:border-[#00F0FF]/60 hover:text-white disabled:opacity-50"
+              >
+                {dev.platform === 'mobile' ? (
+                  <Smartphone className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
+                ) : dev.platform === 'tablet' ? (
+                  <Tablet className="w-3.5 h-3.5 text-[#FFC857] shrink-0" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{dev.label}</div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {dev.os} · {dev.browser}
+                  </div>
+                </div>
+              </button>
+            ))}
+            {otherPairedDevices.length === 0 && (
+              <p className="px-2 pt-1 text-[11px] text-slate-500">
+                Pair your phone in Settings to target a specific device.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const handleResumeFromHandoff = () => {
+    if (!incomingHandoff || !incomingHandoff.url) return;
+    const clampedSpeed = Math.min(20, Math.max(0.25, incomingHandoff.playbackSpeed || 1));
+    setSpeed(clampedSpeed);
+    setCustomUrlInput(incomingHandoff.url);
+    void loadVideoUrl(incomingHandoff.url, {
+      titleOverride: incomingHandoff.title,
+      resumeSec: incomingHandoff.positionSec > 0 ? incomingHandoff.positionSec : 0,
+    });
+    onDismissHandoff?.(incomingHandoff.sentAtMs);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const watchRoom = useWatchRoom({
     onRemotePlayback: (playback, projectedSec) => {
@@ -5879,6 +6080,56 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           </div>
         </div>
 
+        {/* Continue Watching Handoff Banner from another signed-in device */}
+        {incomingHandoff && (
+          <div
+            role="region"
+            aria-label="Continue watching from another device"
+            className="mb-3 rounded-lg bg-[#091824]/90 border border-[#00FF88]/45 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <div className="min-w-0 flex-1 flex items-start sm:items-center gap-2.5">
+              <div className="mt-0.5 sm:mt-0 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#00FF88]/30 bg-[#00FF88]/10">
+                {incomingHandoff.fromPlatform === 'mobile' ? (
+                  <Smartphone className="w-4 h-4 text-[#00FF88]" />
+                ) : incomingHandoff.fromPlatform === 'tablet' ? (
+                  <Tablet className="w-4 h-4 text-[#00FF88]" />
+                ) : (
+                  <Monitor className="w-4 h-4 text-[#00FF88]" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-[#E6F1FF] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-[#00FF88]">
+                    Continue from {incomingHandoff.fromDeviceLabel}
+                  </span>
+                  <span className="truncate">{incomingHandoff.title}</span>
+                </p>
+                <p className="text-[11px] text-slate-400 font-mono-tabular mt-0.5">
+                  Resume at {formatTime(incomingHandoff.positionSec)} ·{' '}
+                  {incomingHandoff.playbackSpeed.toFixed(2).replace(/\.00$/, '')}x
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleResumeFromHandoff}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#00FF88]/60 bg-[#00FF88]/15 px-3 py-1.5 text-xs font-semibold text-[#00FF88] hover:bg-[#00FF88]/25 transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Resume Now
+              </button>
+              <button
+                type="button"
+                onClick={() => onDismissHandoff?.(incomingHandoff.sentAtMs)}
+                className="inline-flex items-center rounded-md border border-[#293858] bg-[#151B2B] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white transition"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Incoming Pending Link / File Request Banner */}
         {totalPendingShareCount > 0 && (() => {
           const topCloud = pendingCloudShares[0];
@@ -6263,6 +6514,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         >
         <AmbilightBackdrop
           enabled={appSettings.ambilightEnabled && !isFullscreen}
+          cinematicEnabled={appSettings.cinematicWashEnabled && !isFullscreen}
           videoRef={videoRef}
           isEmbedSource={isEmbedSource}
           blurPx={appSettings.ambilightBlurPx}
@@ -6286,7 +6538,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               setControlsVisible(false);
             }
           }}
-          className={`vx-player-frame relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
+          className={`vx-player-frame vx-vt-player relative z-[1] w-full h-full rounded-lg overflow-hidden bg-[#070910] border ${
             privateMode ? 'border-[#A78BFA]/55' : 'border-[#00F0FF]/25'
           } ${
             videoTransform.zoom > 1 && !isEmbedSource
@@ -6358,8 +6610,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             </defs>
           </svg>
 
+          {/* Blurred, darkened poster behind the player during load, buffering, or error */}
+          {showBlurredPoster && resolvedPosterUrl && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden transition-opacity duration-300"
+            >
+              <img
+                src={resolvedPosterUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover scale-110 blur-2xl brightness-[0.38] saturate-125"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-black/55" />
+            </div>
+          )}
+
           <div
-            className={`w-full h-full origin-center vx-video-clarity relative ${isPanningVideo ? '' : 'transition-[transform,filter,clip-path] duration-150 ease-out'}`}
+            className={`w-full h-full origin-center vx-video-clarity relative z-[1] ${isPanningVideo ? '' : 'transition-[transform,filter,clip-path] duration-150 ease-out'}`}
             style={{
               transform: buildVideoTransformCss(videoTransform),
               filter: customShaderEnabled && !isEmbedSource
@@ -6428,7 +6696,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             playsInline
             preload={effectiveBufferingSpec.preloadAttr}
             {...({ 'x-webkit-airplay': 'allow' } as Record<string, string>)}
-            className={`w-full h-full object-contain bg-black ${
+            className={`w-full h-full object-contain bg-transparent ${
               sourceType === 'file' || sourceType === 'url' || sourceType === 'hls'
                 ? isTabThrottled && appSettings.backgroundTabMode === 'drop-video'
                   ? 'block opacity-0'
@@ -6483,6 +6751,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               }
             }}
             onLoadedData={(e) => {
+              setHasFirstFrame(true);
               syncBufferedFromMedia(e.currentTarget);
               captureActiveVideoHistoryThumbnail(e.currentTarget);
             }}
@@ -6496,7 +6765,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
             }}
             onWaiting={() => setIsBuffering(true)}
             onStalled={() => setIsBuffering(true)}
-            onPlaying={() => setIsBuffering(false)}
+            onPlaying={() => {
+              setHasFirstFrame(true);
+              setIsBuffering(false);
+            }}
             onProgress={(e) => syncBufferedFromMedia(e.currentTarget)}
             onSeeked={(e) => {
               setIsBuffering(false);
@@ -6609,6 +6881,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 onPlayStateChange={(playing) => {
                   setIsPlaying(playing);
                   if (playing) {
+                    setHasFirstFrame(true);
                     setIsBuffering(false);
                     if (hasEndedRef.current) {
                       hasEndedRef.current = false;
@@ -6790,6 +7063,23 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 <Loader2 className="w-5 h-5 text-[#00F0FF] animate-spin" />
               </div>
               <div className="absolute inset-x-4 bottom-2.5 h-1 rounded-full vx-skeleton-track" />
+            </div>
+          )}
+
+          {/* Centered speed change flash readout (non-blocking) */}
+          {appSettings.speedFlashEnabled && speedFlash && (
+            <div
+              key={speedFlash.nonce}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[28] flex items-center justify-center"
+            >
+              <div className="vx-speed-flash rounded-2xl bg-black/70 border border-white/15 px-6 py-3 shadow-2xl backdrop-blur-sm">
+                <span className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white tabular-nums">
+                  {speedFlash.speed % 1 === 0
+                    ? `${speedFlash.speed.toFixed(1)}×`
+                    : `${Number(speedFlash.speed.toFixed(2))}×`}
+                </span>
+              </div>
             </div>
           )}
 
@@ -7088,6 +7378,38 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 >
                   <Share2 className="w-4 h-4" />
                 </button>
+                <div className="relative" ref={deviceHandoffFullscreenRef}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeviceHandoffError('');
+                      setDeviceHandoffMenu((prev) =>
+                        prev === 'fullscreen' ? null : 'fullscreen'
+                      );
+                    }}
+                    data-tip="Sync"
+                    title="Sync current video to another device"
+                    aria-label="Sync"
+                    aria-haspopup="menu"
+                    aria-expanded={deviceHandoffMenu === 'fullscreen'}
+                    className={`vx-tip vx-tip-below min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition whitespace-nowrap ${
+                      deviceHandoffNotice
+                        ? 'bg-[#00FF88]/20 border-[#00FF88]/70 text-[#00FF88]'
+                        : deviceHandoffMenu === 'fullscreen'
+                          ? 'bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]'
+                          : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
+                    }`}
+                  >
+                    {deviceHandoffNotice ? (
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{deviceHandoffNotice || 'Sync'}</span>
+                  </button>
+                  {deviceHandoffMenu === 'fullscreen' && renderSyncMenuPanel()}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -8570,13 +8892,47 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   )}
                 </div>
 
+                {/* Sync button right beside Share & Save in normal player view */}
+                <div className="relative" ref={deviceHandoffToolbarRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenToolbarMenu(null);
+                      setDeviceHandoffError('');
+                      setDeviceHandoffMenu((prev) =>
+                        prev === 'toolbar' ? null : 'toolbar'
+                      );
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={deviceHandoffMenu === 'toolbar'}
+                    aria-label="Sync"
+                    title="Sync current video to another device"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
+                      deviceHandoffNotice
+                        ? 'bg-[#00FF88]/15 border-[#00FF88]/60 text-[#00FF88]'
+                        : deviceHandoffMenu === 'toolbar'
+                          ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
+                          : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
+                    }`}
+                  >
+                    {deviceHandoffNotice ? (
+                      <Check className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
+                    )}
+                    <span>{deviceHandoffNotice || 'Sync'}</span>
+                  </button>
+                  {deviceHandoffMenu === 'toolbar' && renderSyncMenuPanel()}
+                </div>
+
                 {/* Section 2: Clip, Share, Cast & Offline Save */}
                 <div className="sm:relative">
                   <button
                     type="button"
-                    onClick={() =>
-                      setOpenToolbarMenu((prev) => (prev === 'share' ? null : 'share'))
-                    }
+                    onClick={() => {
+                      setDeviceHandoffMenu(null);
+                      setOpenToolbarMenu((prev) => (prev === 'share' ? null : 'share'));
+                    }}
                     aria-haspopup="menu"
                     aria-expanded={openToolbarMenu === 'share'}
                     aria-controls="vx-toolbar-menu-share"

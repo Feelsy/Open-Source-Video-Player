@@ -198,6 +198,7 @@ export interface UiCustomizationConfig {
   uiCornerStyle: UiCornerStyleId;
   uiBackdropStyle: UiBackdropStyleId;
   uiReducedMotion: boolean;
+  calmModeEnabled?: boolean;
 }
 
 export function applyUiCustomizationToDocument(config: UiCustomizationConfig): void {
@@ -206,8 +207,9 @@ export function applyUiCustomizationToDocument(config: UiCustomizationConfig): v
   root.setAttribute('data-font-scale', config.uiFontScale || 'default');
   root.setAttribute('data-density', config.uiDensity || 'comfortable');
   root.setAttribute('data-corners', config.uiCornerStyle || 'chamfered');
-  root.setAttribute('data-backdrop', config.uiBackdropStyle || 'full');
+  root.setAttribute('data-backdrop', config.uiBackdropStyle || 'grid');
   root.setAttribute('data-reduced-motion', config.uiReducedMotion ? 'true' : 'false');
+  root.setAttribute('data-calm', config.calmModeEnabled ? 'true' : 'false');
 }
 
 export interface SpeedPresetPack {

@@ -11,10 +11,14 @@ export type AppTab =
 
 export type VeloxThemeId =
   | 'cyber-dark'
+  | 'daylight'
+  | 'high-contrast'
   | 'eye-care-dark'
   | 'amoled-oled'
   | 'warm-amber'
   | 'forest-night';
+
+export type ThemeMode = 'manual' | 'system';
 
 export type YouTubeRatingValue = 'like' | 'dislike' | 'none';
 
@@ -305,10 +309,16 @@ export interface VeloxAppSettings {
   uiCornerStyle: UiCornerStyleId;
   uiBackdropStyle: UiBackdropStyleId;
   uiReducedMotion: boolean;
+  themeMode: ThemeMode;
+  calmModeEnabled: boolean;
+  cinematicWashEnabled: boolean;
+  pointerGlowEnabled: boolean;
+  speedFlashEnabled: boolean;
   defaultLandingTab: LandingTabId;
   showMobileNavLabels: boolean;
   compactHeaderEnabled: boolean;
   fastForwardModeEnabled: boolean;
+  liveDeviceSyncEnabled: boolean;
 }
 
 export type UiFontScaleId = 'compact' | 'default' | 'large' | 'xl';
@@ -317,7 +327,7 @@ export type UiDensityId = 'compact' | 'comfortable' | 'spacious';
 
 export type UiCornerStyleId = 'chamfered' | 'rounded' | 'sharp';
 
-export type UiBackdropStyleId = 'full' | 'subtle' | 'minimal';
+export type UiBackdropStyleId = 'grid' | 'wash' | 'plain';
 
 export type LandingTabId = Exclude<AppTab, 'admin'>;
 
@@ -561,7 +571,31 @@ export interface UserCustomization {
   defaultSpeed: number;
 }
 
-export type UserSyncDocId = 'preferences' | 'presets' | 'queue' | 'history';
+export type UserSyncDocId = 'preferences' | 'presets' | 'queue' | 'history' | 'handoff';
+
+export type DevicePlatform = 'desktop' | 'mobile' | 'tablet';
+
+export interface PairedDeviceRecord {
+  deviceId: string;
+  label: string;
+  platform: DevicePlatform;
+  browser: string;
+  os: string;
+  lastSeenAtMs: number;
+  updatedAt?: number;
+}
+
+export interface PlaybackHandoffPayload {
+  fromDeviceId: string;
+  fromDeviceLabel: string;
+  fromPlatform: DevicePlatform;
+  targetDeviceId: string; // 'all' or specific deviceId
+  url: string;
+  title: string;
+  positionSec: number;
+  playbackSpeed: number;
+  sentAtMs: number;
+}
 
 export type CloudSyncStatus =
   | 'signed-out'

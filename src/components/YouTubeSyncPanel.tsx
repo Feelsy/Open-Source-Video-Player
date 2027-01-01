@@ -21,6 +21,7 @@ import {
 } from '../utils/youtubeAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ActionableErrorBanner, EmptyStateCard } from './StateViews';
+import { AppDialog } from './AppDialog';
 
 interface YouTubeSyncPanelProps {
   activeYouTubeId: string | null;
@@ -554,49 +555,41 @@ export const YouTubeSyncPanel: React.FC<YouTubeSyncPanelProps> = ({
       )}
 
       {/* Confirmation Dialog for Creating / Modifying User's YouTube Playlist */}
-      {showConfirmModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="yt-confirm-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-        >
-          <div className="w-full max-w-md rounded-xl bg-[#0D111C] border border-[#00F0FF]/40 p-5 shadow-2xl space-y-4">
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-[#00F0FF] shrink-0 mt-0.5" />
-              <div>
-                <h3 id="yt-confirm-title" className="font-display text-base font-bold text-[#E6F1FF]">
-                  {showConfirmModal.mode === 'enable-auto'
-                    ? `Create & Sync "${VELOX_HISTORY_PLAYLIST_TITLE}"?`
-                    : `Save Video to "${VELOX_HISTORY_PLAYLIST_TITLE}"?`}
-                </h3>
-                <p className="text-xs text-[#8A9BB8] mt-1.5 leading-relaxed">
-                  {showConfirmModal.mode === 'enable-auto'
-                    ? `This will create a private playlist named "${VELOX_HISTORY_PLAYLIST_TITLE}" on your YouTube account (${channel?.title || 'connected channel'}) if it doesn't already exist, and automatically add YouTube videos you play in Velox.`
-                    : `This will add "${showConfirmModal.videoTitle || showConfirmModal.videoId}" to a private "${VELOX_HISTORY_PLAYLIST_TITLE}" playlist on your YouTube account (${channel?.title || 'connected channel'}).`}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowConfirmModal(null)}
-                className="min-h-[44px] px-4 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/40 transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPlaylistMutation}
-                className="min-h-[44px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition"
-              >
-                Confirm &amp; Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AppDialog
+        open={Boolean(showConfirmModal)}
+        onClose={() => setShowConfirmModal(null)}
+        size="sm"
+        title={
+          showConfirmModal?.mode === 'enable-auto'
+            ? `Create & Sync "${VELOX_HISTORY_PLAYLIST_TITLE}"?`
+            : `Save Video to "${VELOX_HISTORY_PLAYLIST_TITLE}"?`
+        }
+        icon={<ShieldCheck className="w-5 h-5" />}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowConfirmModal(null)}
+              className="min-h-[40px] px-4 rounded-lg bg-[#151B2B] border border-[#293858] text-xs font-medium text-[#E6F1FF] hover:border-[#00F0FF]/40 transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmPlaylistMutation}
+              className="vx-btn-primary min-h-[40px] px-4 rounded-lg bg-[#00F0FF] text-xs font-bold text-[#07080D] hover:bg-[#4DF5FF] transition"
+            >
+              Confirm &amp; Save
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs sm:text-sm text-[#8A9BB8] leading-relaxed">
+          {showConfirmModal?.mode === 'enable-auto'
+            ? `This will create a private playlist named "${VELOX_HISTORY_PLAYLIST_TITLE}" on your YouTube account (${channel?.title || 'connected channel'}) if it doesn't already exist, and automatically add YouTube videos you play in Velox.`
+            : `This will add "${showConfirmModal?.videoTitle || showConfirmModal?.videoId}" to a private "${VELOX_HISTORY_PLAYLIST_TITLE}" playlist on your YouTube account (${channel?.title || 'connected channel'}).`}
+        </p>
+      </AppDialog>
     </section>
   );
 };

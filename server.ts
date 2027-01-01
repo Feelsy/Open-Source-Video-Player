@@ -45,6 +45,10 @@ import {
   createCompressedStaticMiddleware,
   createResponseCompressionMiddleware,
 } from './server/staticCompression.ts';
+import {
+  handleSharePosterRequest,
+  injectBrandedShareOgMeta,
+} from './server/sharePoster.ts';
 import { z } from 'zod';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -3110,7 +3114,11 @@ function isBlockedStaticPath(reqPath: string, originalUrl = reqPath): boolean {
   }
   if (base === 'firebase-applet-config.json') {
     // Allow Vite dev ES module import (?import) so Firebase auth initializes in dev; block direct static reads and all production reads.
-    return isProduction || !originalUrl.includes('import');
+    if (isProduction) return true;
+    const qIdx = originalUrl.indexOf('?');
+    if (qIdx < 0) return true;
+    const params = new URLSearchParams(originalUrl.slice(qIdx + 1));
+    return !params.has('import');
   }
   const forbiddenNames = new Set([
     'package.json',
@@ -3185,10 +3193,20 @@ async function startServer() {
     maxRequests: 300,
     keyPrefix: 'api-image-proxy',
   });
+  const totpVerifyLimiter = createSlidingWindowLimiter({
+    windowMs: 15 * 60_000,
+    maxRequests: 10,
+    keyPrefix: 'api-totp-verify',
+  });
 
   // Public thumbnail & hover-preview image optimization endpoint (guests + signed-in)
   const handleImageProxy = createImageOptimizerHandler(safePublicFetch);
   app.get('/api/image-proxy', publicImageLimiter, handleImageProxy);
+
+  // Public branded share link poster endpoint (SVG -> PNG with live theme accent)
+  app.get('/api/share-poster', publicImageLimiter, (req, res) => {
+    void handleSharePosterRequest(req, res);
+  });
 
   app.use('/api', apiGeneralLimiter);
 
@@ -4095,16 +4113,64 @@ async function startServer() {
     });
   });
 
-  app.post('/api/security/totp/verify', apiHeavyLimiter, requireFirebaseAuth, (req: AuthenticatedMediaRequest, res) => {
+  app.post('/api/security/totp/verify', totpVerifyLimiter, requireFirebaseAuth, async (req: AuthenticatedMediaRequest, res) => {
     if (!req.mediaUser) {
       res.status(401).json({ error: 'Sign in required.' });
       return;
     }
-    const encryptedSecret = typeof req.body?.encryptedSecret === 'string' ? req.body.encryptedSecret : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
-    const recoveryHashes = Array.isArray(req.body?.hashedRecoveryCodes)
-      ? req.body.hashedRecoveryCodes.filter((h: unknown): h is string => typeof h === 'string')
-      : [];
+    const authHeader = String(req.headers.authorization || '');
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!bearerToken) {
+      res.status(401).json({ error: 'Missing Authorization bearer token.' });
+      return;
+    }
+
+    const fbConfig = await loadServerFirebaseConfig();
+    if (!fbConfig) {
+      res.status(503).json({ error: 'Verification service is temporarily unavailable.' });
+      return;
+    }
+
+    // Zero-IAM authoritative read: fetch the caller's own MFA doc via Firestore REST using their verified token
+    const dbId = fbConfig.firestoreDatabaseId || '(default)';
+    const mfaDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fbConfig.projectId
+    )}/databases/${encodeURIComponent(dbId)}/documents/users/${encodeURIComponent(
+      req.mediaUser.uid
+    )}/security/mfa`;
+
+    let encryptedSecret = '';
+    let recoveryHashes: string[] = [];
+    try {
+      const mfaRes = await fetch(mfaDocUrl, {
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!mfaRes.ok) {
+        res.status(400).json({ error: 'Authenticator app is not configured for this account.' });
+        return;
+      }
+      const mfaJson = (await mfaRes.json()) as {
+        fields?: {
+          enabled?: { booleanValue?: boolean };
+          encryptedSecret?: { stringValue?: string };
+          hashedRecoveryCodes?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+        };
+      };
+      if (!mfaJson.fields?.enabled?.booleanValue) {
+        res.status(400).json({ error: 'Authenticator app is not enabled for this account.' });
+        return;
+      }
+      encryptedSecret = String(mfaJson.fields.encryptedSecret?.stringValue || '');
+      const rawValues = mfaJson.fields.hashedRecoveryCodes?.arrayValue?.values || [];
+      recoveryHashes = rawValues
+        .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue : ''))
+        .filter((h) => h.length > 0);
+    } catch {
+      res.status(503).json({ error: 'Unable to verify authenticator status right now.' });
+      return;
+    }
 
     const secret = encryptedSecret ? decryptTotpSecret(req.mediaUser.uid, encryptedSecret) : null;
     if (secret && /^\d{6}$/.test(code.replace(/\s+/g, '')) && verifyTotpCode(secret, code)) {
@@ -4113,7 +4179,7 @@ async function startServer() {
       return;
     }
     const normalizedRecovery = hashRecoveryCode(code);
-    const matchIdx = recoveryHashes.findIndex((h: string) => h === normalizedRecovery);
+    const matchIdx = recoveryHashes.findIndex((h) => h === normalizedRecovery);
     if (matchIdx >= 0) {
       res.setHeader('Cache-Control', 'no-store');
       res.json({
@@ -7089,7 +7155,7 @@ async function startServer() {
   );
 
   // Subtitle & Transcript Translation via Gemini Helium (auto-detects source language)
-  app.post('/api/transcript/translate', async (req: Request, res: Response) => {
+  app.post('/api/transcript/translate', apiHeavyLimiter, async (req: Request, res: Response) => {
     const parsed = TranscriptTranslateBodySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -7286,9 +7352,48 @@ async function startServer() {
         setHeaders: (res, filePath) => applyStaticCacheHeaders(res, filePath),
       })
     );
-    app.get('*', (_req, res) => {
+    let cachedIndexHtml: string | null = null;
+    app.get('*', async (req, res) => {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      res.sendFile(path.join(distDir, 'index.html'));
+      const hasShareMeta =
+        typeof req.query.vxshare === 'string' ||
+        (typeof req.query.vtitle === 'string' && req.query.vtitle.trim().length > 0);
+      if (!hasShareMeta) {
+        res.sendFile(path.join(distDir, 'index.html'));
+        return;
+      }
+      try {
+        if (!cachedIndexHtml) {
+          cachedIndexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf8');
+        }
+        let origin = '';
+        const configuredOrigin = (process.env.APP_URL || '').trim();
+        if (configuredOrigin) {
+          try {
+            const parsedAppUrl = new URL(configuredOrigin);
+            if (parsedAppUrl.protocol === 'https:' || parsedAppUrl.protocol === 'http:') {
+              origin = parsedAppUrl.origin;
+            }
+          } catch {
+            // Fall through to validated host header
+          }
+        }
+        if (!origin) {
+          const host = String(req.get('host') || '').trim();
+          const proto = req.protocol === 'https' ? 'https' : 'http';
+          if (/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) {
+            origin = `${proto}://${host}`;
+          }
+        }
+        const html = injectBrandedShareOgMeta(
+          cachedIndexHtml,
+          origin,
+          req.query as Record<string, unknown>
+        );
+        res.type('html').send(html);
+      } catch {
+        res.sendFile(path.join(distDir, 'index.html'));
+      }
     });
   }
 

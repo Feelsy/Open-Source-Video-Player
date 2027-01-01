@@ -119,7 +119,7 @@ service cloud.firestore {
             && data.keys().hasAll(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'updatedAt'])
             && data.keys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'clientUpdatedAt', 'updatedAt'])
             && data.settings is map && data.settings.size() <= 80
-            && data.themeId is string && data.themeId in ['cyber-dark', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night']
+            && data.themeId is string && data.themeId in ['cyber-dark', 'daylight', 'high-contrast', 'eye-care-dark', 'amoled-oled', 'warm-amber', 'forest-night']
             && data.eyeComfortDim is bool
           )
           || (
@@ -145,7 +145,34 @@ service cloud.firestore {
             && (data.items.size() == 0 || data.items[0] is map)
             && (!('deletedItems' in data) || isValidTombstoneList(data.deletedItems))
           )
+          || (
+            docId == 'handoff'
+            && data.keys().hasAll(['ownerId', 'kind', 'version', 'fromDeviceId', 'fromDeviceLabel', 'fromPlatform', 'targetDeviceId', 'url', 'title', 'positionSec', 'playbackSpeed', 'sentAtMs', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'version', 'fromDeviceId', 'fromDeviceLabel', 'fromPlatform', 'targetDeviceId', 'url', 'title', 'positionSec', 'playbackSpeed', 'sentAtMs', 'clientUpdatedAt', 'updatedAt'])
+            && data.fromDeviceId is string && data.fromDeviceId.size() >= 4 && data.fromDeviceId.size() <= 64 && isValidId(data.fromDeviceId)
+            && data.fromDeviceLabel is string && data.fromDeviceLabel.size() >= 1 && data.fromDeviceLabel.size() <= 80
+            && data.fromPlatform is string && data.fromPlatform in ['desktop', 'mobile', 'tablet']
+            && data.targetDeviceId is string && data.targetDeviceId.size() <= 64 && (data.targetDeviceId == '' || isValidId(data.targetDeviceId))
+            && isOptionalHttpsUrl(data.url)
+            && data.title is string && data.title.size() <= 200
+            && data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 86400
+            && data.playbackSpeed is number && data.playbackSpeed >= 0.25 && data.playbackSpeed <= 20
+            && data.sentAtMs is int && data.sentAtMs >= 0 && data.sentAtMs <= 9999999999999
+          )
         );
+    }
+
+    function isValidDeviceDoc(data, userId, deviceId) {
+      return data.keys().hasAll(['ownerId', 'deviceId', 'label', 'platform', 'browser', 'os', 'lastSeenAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceId', 'label', 'platform', 'browser', 'os', 'lastSeenAtMs', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.deviceId is string && data.deviceId == deviceId && deviceId.size() >= 4 && deviceId.size() <= 64 && isValidId(data.deviceId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.platform is string && data.platform in ['desktop', 'mobile', 'tablet']
+        && data.browser is string && data.browser.size() >= 1 && data.browser.size() <= 48
+        && data.os is string && data.os.size() >= 1 && data.os.size() <= 48
+        && data.lastSeenAtMs is int && data.lastSeenAtMs >= 0 && data.lastSeenAtMs <= 9999999999999
+        && data.updatedAt is timestamp;
     }
 
     function isValidSecurityDoc(data, userId, docId) {
@@ -445,7 +472,7 @@ service cloud.firestore {
       match /sync/{docId} {
         allow get: if isValidId(userId)
           && isValidId(docId)
-          && docId in ['preferences', 'presets', 'queue', 'history']
+          && docId in ['preferences', 'presets', 'queue', 'history', 'handoff']
           && isEmailVerified()
           && isSelf(userId)
           && exists(userDocPath(userId));
@@ -454,7 +481,7 @@ service cloud.firestore {
 
         allow create: if isValidId(userId)
           && isValidId(docId)
-          && docId in ['preferences', 'presets', 'queue', 'history']
+          && docId in ['preferences', 'presets', 'queue', 'history', 'handoff']
           && isEmailVerified()
           && isSelf(userId)
           && isValidSyncDoc(incoming(), userId, docId)
@@ -463,19 +490,86 @@ service cloud.firestore {
 
         allow update: if isValidId(userId)
           && isValidId(docId)
-          && docId in ['preferences', 'presets', 'queue', 'history']
+          && docId in ['preferences', 'presets', 'queue', 'history', 'handoff']
           && isEmailVerified()
           && isSelf(userId)
           && isValidSyncDoc(incoming(), userId, docId)
           && incoming().ownerId == existing().ownerId
           && incoming().kind == existing().kind
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'kind', 'version', 'settings', 'themeId', 'eyeComfortDim', 'items', 'deletedItems', 'clientUpdatedAt', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerId',
+            'kind',
+            'version',
+            'settings',
+            'themeId',
+            'eyeComfortDim',
+            'items',
+            'deletedItems',
+            'clientUpdatedAt',
+            'fromDeviceId',
+            'fromDeviceLabel',
+            'fromPlatform',
+            'targetDeviceId',
+            'url',
+            'title',
+            'positionSec',
+            'playbackSpeed',
+            'sentAtMs',
+            'updatedAt'
+          ])
           && exists(userDocPath(userId));
 
         allow delete: if isValidId(userId)
           && isValidId(docId)
-          && docId in ['preferences', 'presets', 'queue', 'history']
+          && docId in ['preferences', 'presets', 'queue', 'history', 'handoff']
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+      }
+
+      // --- Subcollection: /users/{userId}/devices/{deviceId} (Paired mobile & desktop devices) ---
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId)
+          && isValidId(deviceId)
+          && isEmailVerified()
+          && isSelf(userId)
+          && exists(userDocPath(userId));
+
+        allow list: if isValidId(userId)
+          && isEmailVerified()
+          && isSelf(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(userDocPath(userId));
+
+        allow create: if isValidId(userId)
+          && isValidId(deviceId)
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidDeviceDoc(incoming(), userId, deviceId)
+          && incoming().updatedAt == request.time
+          && exists(userDocPath(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(deviceId)
+          && isEmailVerified()
+          && isSelf(userId)
+          && isValidDeviceDoc(incoming(), userId, deviceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label',
+            'platform',
+            'browser',
+            'os',
+            'lastSeenAtMs',
+            'updatedAt'
+          ])
+          && exists(userDocPath(userId));
+
+        allow delete: if isValidId(userId)
+          && isValidId(deviceId)
           && isEmailVerified()
           && isSelf(userId)
           && exists(userDocPath(userId));

@@ -99,7 +99,7 @@ const YouTubeSyncSlot: React.FC<YouTubeSyncSlotProps> = ({
 
     const mountTarget = document.createElement('div');
     mountTarget.className = 'w-full h-full';
-    container.innerHTML = '';
+    container.replaceChildren();
     container.appendChild(mountTarget);
 
     loadYouTubeApi()
@@ -170,7 +170,7 @@ const YouTubeSyncSlot: React.FC<YouTubeSyncSlotProps> = ({
         // Ignore destroy errors
       }
       if (container) {
-        container.innerHTML = '';
+        container.replaceChildren();
       }
     };
   }, [slotId, videoId, label]);

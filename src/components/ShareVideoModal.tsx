@@ -21,6 +21,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { AppDialog } from './AppDialog';
 import { LinkShareRequest, LocalShareBundle, VideoDetailsMetadata } from '../types';
 import {
   MAX_EMBEDDED_SHARE_BYTES,
@@ -39,6 +40,12 @@ import { evaluateLinkCompatibilityLocal } from '../utils/fileCompatibility';
 import { sendLinkShareToUser } from '../utils/linkShareService';
 import { formatFriendlyFirestoreError } from '../utils/firebaseClient';
 import { requestSafeLinkOpen } from '../utils/safeLinkGuard';
+import {
+  buildSharePosterUrl,
+  readLiveDocumentAccentHex,
+  readLiveDocumentThemeBg,
+} from '../utils/sharePoster';
+import { VeloxBrandMark } from './VeloxBrandMark';
 
 interface ShareAuthUserSummary {
   uid: string;
@@ -333,7 +340,15 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
       const payload = buildBasePayload();
       const { shareCode, bundle } = await createServerShareCode(payload);
       setGeneratedCode(shareCode);
-      setGeneratedLink(buildInAppShareLink(shareCode));
+      setGeneratedLink(
+        buildInAppShareLink(shareCode, {
+          title: payload.title,
+          startSec: payload.resumeSec,
+          speed: payload.playbackSpeed,
+          accentHex: readLiveDocumentAccentHex(),
+          themeBg: readLiveDocumentThemeBg(),
+        })
+      );
       onSaveToInbox({ ...bundle, approvalStatus: 'accepted' });
       setStatusMsg(
         `Created share code ${shareCode}. Recipients will be prompted to accept or decline before playing.`
@@ -482,32 +497,15 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Send or accept shared links and link files"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <AppDialog
+      open={isOpen}
+      onClose={onClose}
+      size="lg"
+      title="Send & Receive Links"
+      subtitle="Send a link or link file to someone directly, or review incoming links before accepting."
+      icon={<VeloxBrandMark size={22} />}
     >
-      <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#0D111C] border border-[#293858] p-5 sm:p-6 shadow-2xl space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Share2 className="w-5 h-5 text-[#00F0FF]" />
-              Send &amp; Receive Links
-            </h2>
-            <p className="text-xs text-[#8A9BB8] mt-0.5">
-              Send a link or link file to someone directly, or review incoming links before accepting.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close share dialog"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      <div className="space-y-4">
 
         {/* Mode Switcher */}
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#070910] border border-[#23304C]">
@@ -851,6 +849,20 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
                     {copiedId === 'link' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     Link
                   </button>
+                </div>
+                <div className="overflow-hidden rounded-[var(--vx-radius-sm)] border border-[var(--vx-border)] bg-[var(--vx-surface-deep)]">
+                  <img
+                    src={buildSharePosterUrl({
+                      title: effectiveSendTitle,
+                      startSec: sendSourceMode === 'current' && includeTimestamp ? currentTime : 0,
+                      speed,
+                      accentHex: readLiveDocumentAccentHex(),
+                      themeBg: readLiveDocumentThemeBg(),
+                    })}
+                    alt={`Share preview card for ${effectiveSendTitle}`}
+                    loading="lazy"
+                    className="w-full aspect-[1200/630] object-cover"
+                  />
                 </div>
               </div>
             )}
@@ -1213,6 +1225,6 @@ export const ShareVideoModal: React.FC<ShareVideoModalProps> = ({
           </p>
         )}
       </div>
-    </div>
+    </AppDialog>
   );
 };

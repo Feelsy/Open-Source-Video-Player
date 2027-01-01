@@ -1,10 +1,12 @@
-import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Columns2, Gauge, Globe, History, Layers, MoreHorizontal, Settings, Shield, ShieldCheck, X } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Columns2, Gauge, Globe, History, Layers, MoreHorizontal, Settings, Shield, ShieldCheck } from 'lucide-react';
 import {
   AppTab,
   CloudSyncStatus,
   InjectorConfig,
   OfflineVideoRecord,
+  PairedDeviceRecord,
+  PlaybackHandoffPayload,
   QueueItem,
   SiteRule,
   SpeedPreset,
@@ -54,9 +56,21 @@ import {
   saveUserPreferencesDoc,
   saveUserPresetsDoc,
   saveUserQueueDoc,
+  subscribeUserSyncDocs,
   wipeUserLocalStorageOnSignOut,
 } from './utils/userCloudSync';
 import type { LocalSyncMeta } from './utils/userCloudSync';
+import {
+  clearPlaybackHandoff,
+  getOrCreateLocalDeviceId,
+  isHandoffForDevice,
+  removePairedDevice,
+  renamePairedDevice,
+  sendPlaybackHandoff,
+  subscribePairedDevices,
+  subscribePlaybackHandoff,
+  upsertCurrentDevice,
+} from './utils/deviceSync';
 import {
   OFFLINE_QUEUE_STORAGE_KEY,
   clearAllOfflineVideos,
@@ -72,16 +86,20 @@ import {
 } from './utils/runtimeValidation';
 import {
   applyVeloxTheme,
+  resolveSystemTheme,
   VELOX_EYE_COMFORT_KEY,
   VELOX_THEME_STORAGE_KEY,
   VELOX_THEMES,
 } from './utils/themes';
+import { runSharedElementTransition } from './utils/viewMotion';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
+import { VeloxBrandMark } from './components/VeloxBrandMark';
 import { OfflineBanner } from './components/OfflineBanner';
 import { ActionableErrorBanner, TabErrorBoundary } from './components/StateViews';
 import { TabContentSkeleton } from './components/CyberSkeletons';
 import { AccountAvatar, AccountCloudCard } from './components/AccountCloudCard';
+import { DeviceSyncPanel } from './components/DeviceSyncPanel';
 import { AdminAccessGate } from './components/admin/AdminAccessGate';
 import { SafeLinkGuardModal } from './components/SafeLinkGuardModal';
 import { lockVaultNow } from './utils/vaultCrypto';
@@ -124,6 +142,17 @@ import {
   reauthenticateWithVeloxGoogle,
 } from './utils/firebaseClient';
 import { isEditableEventTarget } from './utils/keyboardShortcuts';
+import { TooltipProvider } from './components/TooltipProvider';
+import { notifyToast, ToastProvider } from './components/ToastProvider';
+import { PointerGlowHost } from './components/PointerGlowHost';
+import { AppDialog } from './components/AppDialog';
+import { WelcomeTourModal } from './components/WelcomeTourModal';
+import { captureLookSnapshot, VeloxLookPreset } from './utils/lookPresets';
+import {
+  hasSeenWelcomeTour,
+  markWelcomeTourSeen,
+  resetWelcomeTourSeen,
+} from './utils/onboarding';
 
 const ADMIN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const ADMIN_IDLE_WARN_SEC = 60;
@@ -264,15 +293,27 @@ export default function App() {
     }
   });
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
+  const [welcomeTourOpen, setWelcomeTourOpen] = useState<boolean>(false);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!mobileMoreOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMoreOpen(false);
+    const el = headerRef.current;
+    if (!el) return;
+    const syncHeaderHeight = () => {
+      document.documentElement.style.setProperty('--vx-header-height', `${el.offsetHeight}px`);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMoreOpen]);
+    syncHeaderHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeaderHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [appSettings.compactHeaderEnabled]);
+
+  useEffect(() => {
+    if (hasSeenWelcomeTour()) return;
+    const timer = window.setTimeout(() => setWelcomeTourOpen(true), 420);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [presets, setPresets] = useState<SpeedPreset[]>(() =>
     loadValidatedStorage('velox_presets', SpeedPresetsArraySchema, DEFAULT_PRESETS)
   );
@@ -378,15 +419,43 @@ export default function App() {
     }
   });
 
+  const activeResolvedThemeId: VeloxThemeId = useMemo(() => {
+    if (appSettings.themeMode !== 'system') return themeId;
+    if (typeof window === 'undefined' || !window.matchMedia) return 'cyber-dark';
+    return resolveSystemTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }, [appSettings.themeMode, themeId]);
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
   useEffect(() => {
-    applyVeloxTheme(themeId, eyeComfortDim);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, []);
+
+  const effectiveThemeId: VeloxThemeId =
+    appSettings.themeMode === 'system'
+      ? resolveSystemTheme(systemPrefersDark)
+      : activeResolvedThemeId;
+
+  useEffect(() => {
+    applyVeloxTheme(effectiveThemeId, eyeComfortDim);
     try {
       localStorage.setItem(VELOX_THEME_STORAGE_KEY, themeId);
       localStorage.setItem(VELOX_EYE_COMFORT_KEY, String(eyeComfortDim));
     } catch {
       // Ignore storage quota errors
     }
-  }, [themeId, eyeComfortDim]);
+  }, [effectiveThemeId, themeId, eyeComfortDim]);
 
   const [userCustomization, setUserCustomization] = useState<UserCustomization>(() =>
     loadLocalUserCustomization()
@@ -399,6 +468,13 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('signed-out');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [signOutNotice, setSignOutNotice] = useState<string>('');
+  const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
+  const [pairedDevices, setPairedDevices] = useState<PairedDeviceRecord[]>([]);
+  const [incomingHandoff, setIncomingHandoff] = useState<PlaybackHandoffPayload | null>(null);
+  const [pairHighlightActive, setPairHighlightActive] = useState<boolean>(false);
+  const localDeviceIdRef = useRef<string>(getOrCreateLocalDeviceId());
+  const dismissedHandoffAtRef = useRef<number>(0);
+  const remoteSuppressTimerRef = useRef<number | null>(null);
   const cloudHydratedUidRef = useRef<string | null>(null);
   const suppressSyncRef = useRef<boolean>(false);
   const syncMetaRef = useRef<LocalSyncMeta>(loadLocalSyncMeta());
@@ -445,6 +521,7 @@ export default function App() {
       uiCornerStyle: appSettings.uiCornerStyle,
       uiBackdropStyle: appSettings.uiBackdropStyle,
       uiReducedMotion: appSettings.uiReducedMotion,
+      calmModeEnabled: appSettings.calmModeEnabled,
     });
   }, [
     appSettings.uiFontScale,
@@ -452,6 +529,7 @@ export default function App() {
     appSettings.uiCornerStyle,
     appSettings.uiBackdropStyle,
     appSettings.uiReducedMotion,
+    appSettings.calmModeEnabled,
   ]);
 
   const {
@@ -762,6 +840,7 @@ export default function App() {
         saveLocalSyncMeta(meta);
         markAccountUsedOnBrowser();
         cloudHydratedUidRef.current = uid;
+        setCloudHydratedUid(uid);
         setSyncStatus('synced');
         setLastSyncedAt(Date.now());
         window.setTimeout(() => {
@@ -775,22 +854,198 @@ export default function App() {
     [flushDirtyDocsForUid]
   );
 
+  const runSuppressedRemoteApply = useCallback((applyFn: () => void) => {
+    suppressSyncRef.current = true;
+    applyFn();
+    if (remoteSuppressTimerRef.current) {
+      window.clearTimeout(remoteSuppressTimerRef.current);
+    }
+    remoteSuppressTimerRef.current = window.setTimeout(() => {
+      suppressSyncRef.current = false;
+      remoteSuppressTimerRef.current = null;
+    }, 350);
+  }, []);
+
+  // Open Account & Device Sync directly when launched via QR pairing link (/?pair=sync)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('pair') === 'sync') {
+        setActiveTab('settings');
+        setPairHighlightActive(true);
+        params.delete('pair');
+        const nextQuery = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {
+      // Ignore URL API restrictions
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pairHighlightActive || activeTab !== 'settings') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('velox-device-sync-panel')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [pairHighlightActive, activeTab]);
+
   // Trigger initial cloud sync once a verified user signs in
   useEffect(() => {
     if (!adminUser) {
       cloudHydratedUidRef.current = null;
+      setCloudHydratedUid(null);
+      setPairedDevices([]);
+      setIncomingHandoff(null);
       setSyncStatus('signed-out');
       setLastSyncedAt(null);
       return;
     }
     if (!adminUser.emailVerified) {
       cloudHydratedUidRef.current = null;
+      setCloudHydratedUid(null);
+      setPairedDevices([]);
+      setIncomingHandoff(null);
       setSyncStatus('unverified');
       return;
     }
     if (cloudHydratedUidRef.current === adminUser.uid) return;
     void hydrateAndMergeCloudData(adminUser.uid, 'signin');
   }, [adminUser, hydrateAndMergeCloudData]);
+
+  // Register this device, subscribe to paired devices & incoming playback handoffs
+  useEffect(() => {
+    const uid = adminUser?.uid;
+    if (!uid || !adminUser?.emailVerified || cloudHydratedUid !== uid) {
+      return;
+    }
+    const localDeviceId = localDeviceIdRef.current;
+
+    void upsertCurrentDevice(uid, { force: true }).catch(() => {});
+
+    const unsubDevices = subscribePairedDevices(
+      uid,
+      (devices) => setPairedDevices(devices),
+      () => {}
+    );
+
+    const unsubHandoff = subscribePlaybackHandoff(
+      uid,
+      localDeviceId,
+      (handoff) => {
+        if (!handoff) {
+          setIncomingHandoff(null);
+          return;
+        }
+        if (isHandoffForDevice(handoff, localDeviceId, Date.now(), dismissedHandoffAtRef.current)) {
+          setIncomingHandoff(handoff);
+        } else {
+          setIncomingHandoff(null);
+        }
+      },
+      () => {}
+    );
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void upsertCurrentDevice(uid).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      unsubDevices();
+      unsubHandoff();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [adminUser, cloudHydratedUid]);
+
+  // Live real-time sync between mobile and desktop accounts (opt-out via liveDeviceSyncEnabled)
+  useEffect(() => {
+    const uid = adminUser?.uid;
+    if (
+      !uid ||
+      !adminUser?.emailVerified ||
+      cloudHydratedUid !== uid ||
+      !appSettings.liveDeviceSyncEnabled
+    ) {
+      return;
+    }
+
+    const unsubLive = subscribeUserSyncDocs(uid, {
+      onPreferences: (remote) => {
+        if (dirtyDocsRef.current.has('preferences')) return;
+        const meta = syncMetaRef.current;
+        if (remote.clientUpdatedAt <= meta.docUpdatedAt.preferences) return;
+        runSuppressedRemoteApply(() => {
+          setAppSettings((prev) => normalizeVeloxSettings(remote.settings, prev));
+          setThemeId(remote.themeId);
+          setEyeComfortDim(remote.eyeComfortDim);
+        });
+        meta.docUpdatedAt.preferences = remote.clientUpdatedAt;
+        saveLocalSyncMeta(meta);
+        setLastSyncedAt(Date.now());
+        setSyncStatus('synced');
+      },
+      onPresets: (remote) => {
+        if (dirtyDocsRef.current.has('presets')) return;
+        const meta = syncMetaRef.current;
+        if (remote.clientUpdatedAt <= meta.docUpdatedAt.presets) return;
+        runSuppressedRemoteApply(() => {
+          setPresets(remote.items);
+        });
+        meta.docUpdatedAt.presets = remote.clientUpdatedAt;
+        saveLocalSyncMeta(meta);
+        setLastSyncedAt(Date.now());
+        setSyncStatus('synced');
+      },
+      onQueue: (remote) => {
+        if (dirtyDocsRef.current.has('queue')) return;
+        const meta = syncMetaRef.current;
+        if (remote.clientUpdatedAt <= meta.docUpdatedAt.queue) return;
+        const mergedDeleted = mergeTombstones(meta.deletedQueue, remote.deletedItems);
+        const localQueue = latestLocalStateRef.current.syncedQueueSnapshot || [];
+        const mergedQueue = mergeQueueLists(localQueue, remote.items, mergedDeleted);
+        meta.deletedQueue = mergedDeleted;
+        meta.docUpdatedAt.queue = remote.clientUpdatedAt;
+        saveLocalSyncMeta(meta);
+        runSuppressedRemoteApply(() => {
+          prevQueueMapRef.current = new Map(mergedQueue.map((item) => [queueKeyOf(item), item]));
+          setSyncedQueueSnapshot(mergedQueue);
+          setCloudQueuePayload({ items: mergedQueue, nonce: Date.now() });
+        });
+        setLastSyncedAt(Date.now());
+        setSyncStatus('synced');
+      },
+      onHistory: (remote) => {
+        if (dirtyDocsRef.current.has('history')) return;
+        const meta = syncMetaRef.current;
+        if (remote.clientUpdatedAt <= meta.docUpdatedAt.history) return;
+        const mergedDeleted = mergeTombstones(meta.deletedHistory, remote.deletedItems);
+        const localHistory = latestLocalStateRef.current.appHistory;
+        const mergedHistory = mergeHistoryLists(localHistory, remote.items, mergedDeleted);
+        meta.deletedHistory = mergedDeleted;
+        meta.docUpdatedAt.history = remote.clientUpdatedAt;
+        saveLocalSyncMeta(meta);
+        runSuppressedRemoteApply(() => {
+          setAppHistory(mergedHistory);
+        });
+        setLastSyncedAt(Date.now());
+        setSyncStatus('synced');
+      },
+      onError: () => {
+        setSyncStatus('error');
+      },
+    });
+
+    return () => {
+      unsubLive();
+    };
+  }, [adminUser, cloudHydratedUid, appSettings.liveDeviceSyncEnabled, runSuppressedRemoteApply]);
 
   // Flush pending cloud writes when the user leaves, backgrounds, or closes the tab
   useEffect(() => {
@@ -889,6 +1144,10 @@ export default function App() {
     // 2. Suppress outbound sync while resetting local state & wiping storage
     suppressSyncRef.current = true;
     cloudHydratedUidRef.current = null;
+    setCloudHydratedUid(null);
+    setPairedDevices([]);
+    setIncomingHandoff(null);
+    dismissedHandoffAtRef.current = 0;
     await handleVeloxSignOut();
 
     // 3. Wipe every user-scoped browser storage key for privacy (keeping browser account-used flag)
@@ -1085,12 +1344,99 @@ export default function App() {
       queueProfileCustomizationSync(next);
       return next;
     });
+    notifyToast({
+      kind: 'info',
+      title: 'Look reset to default',
+      description: 'Theme, corners, density, and accent restored.',
+    });
   }, [queueProfileCustomizationSync]);
+
+  const handleApplyLookPreset = useCallback(
+    (preset: VeloxLookPreset) => {
+      const snapshot = captureLookSnapshot(themeId, userCustomization.accentColor, appSettings);
+      setThemeId(preset.themeId);
+      setAppSettings((prev) => ({
+        ...prev,
+        themeMode: preset.themeMode,
+        uiCornerStyle: preset.uiCornerStyle,
+        uiFontScale: preset.uiFontScale,
+        uiDensity: preset.uiDensity,
+        uiBackdropStyle: preset.uiBackdropStyle,
+        calmModeEnabled: preset.calmModeEnabled,
+      }));
+      handleChangeAccentColor(preset.accentColor);
+      notifyToast({
+        kind: 'success',
+        title: `Applied "${preset.name}"`,
+        description: 'Theme, accent, corners, density, and backdrop updated.',
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            setThemeId(snapshot.themeId);
+            setAppSettings((prev) => ({
+              ...prev,
+              themeMode: snapshot.themeMode,
+              uiCornerStyle: snapshot.uiCornerStyle,
+              uiFontScale: snapshot.uiFontScale,
+              uiDensity: snapshot.uiDensity,
+              uiBackdropStyle: snapshot.uiBackdropStyle,
+              calmModeEnabled: snapshot.calmModeEnabled,
+            }));
+            handleChangeAccentColor(snapshot.accentColor);
+          },
+        },
+      });
+    },
+    [appSettings, handleChangeAccentColor, themeId, userCustomization.accentColor]
+  );
 
   const handleSyncNow = useCallback(async () => {
     if (!adminUser || !adminUser.emailVerified) return;
     await hydrateAndMergeCloudData(adminUser.uid, 'refresh');
   }, [adminUser, hydrateAndMergeCloudData]);
+
+  const handleRenameDevice = useCallback(
+    async (deviceId: string, label: string) => {
+      if (!adminUser || !adminUser.emailVerified) return;
+      await renamePairedDevice(adminUser.uid, deviceId, label);
+    },
+    [adminUser]
+  );
+
+  const handleRemoveDevice = useCallback(
+    async (deviceId: string) => {
+      if (!adminUser || !adminUser.emailVerified) return;
+      await removePairedDevice(adminUser.uid, deviceId);
+    },
+    [adminUser]
+  );
+
+  const handleSendToDevice = useCallback(
+    async (payload: {
+      targetDeviceId: string;
+      url: string;
+      title: string;
+      positionSec: number;
+      playbackSpeed: number;
+    }) => {
+      if (!adminUser || !adminUser.emailVerified) {
+        throw new Error('Sign in and verify your email to send videos between devices.');
+      }
+      await sendPlaybackHandoff(adminUser.uid, payload);
+    },
+    [adminUser]
+  );
+
+  const handleDismissHandoff = useCallback(
+    (sentAtMs: number) => {
+      dismissedHandoffAtRef.current = Math.max(dismissedHandoffAtRef.current, sentAtMs);
+      setIncomingHandoff(null);
+      if (adminUser && adminUser.emailVerified) {
+        void clearPlaybackHandoff(adminUser.uid).catch(() => {});
+      }
+    },
+    [adminUser]
+  );
 
   const handleQueueSnapshotFromPlayer = useCallback((items: QueueItem[]) => {
     if (!suppressSyncRef.current) {
@@ -1439,7 +1785,23 @@ export default function App() {
   };
 
   const handleDeletePreset = (id: string) => {
+    const removed = presets.find((p) => p.id === id);
     setPresets((prev) => prev.filter((p) => p.id !== id));
+    if (removed) {
+      notifyToast({
+        kind: 'info',
+        title: `Removed ${removed.label} preset`,
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            setPresets((prev) =>
+              prev.some((p) => p.id === removed.id)
+                ? prev
+                : [...prev, removed].sort((a, b) => a.speed - b.speed)
+            ),
+        },
+      });
+    }
   };
 
   const handleRestoreDefaultPresets = () => {
@@ -1489,7 +1851,19 @@ export default function App() {
   };
 
   const handleDeleteRule = (id: string) => {
+    const removed = rules.find((r) => r.id === id);
     setRules((prev) => prev.filter((r) => r.id !== id));
+    if (removed) {
+      notifyToast({
+        kind: 'info',
+        title: `Deleted rule for ${removed.domain}`,
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            setRules((prev) => (prev.some((r) => r.id === removed.id) ? prev : [removed, ...prev])),
+        },
+      });
+    }
   };
 
   const handleRestoreDefaultRules = () => {
@@ -1579,26 +1953,45 @@ export default function App() {
   const isOverflowTabActive = mobileOverflowItems.some((item) => item.id === activeTab);
 
   return (
-    <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
-      {/* Top Bar: Strictly 3 balanced zones */}
-      <header
-        className={`vx-header-glass sticky top-0 z-30 h-12 ${
-          appSettings.compactHeaderEnabled ? 'md:h-12' : 'md:h-16'
-        } bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45] transition-[height] duration-150`}
-      >
+    <TooltipProvider>
+      <ToastProvider>
+        <PointerGlowHost
+          enabled={appSettings.pointerGlowEnabled}
+          reducedMotion={appSettings.uiReducedMotion}
+        />
+        <div className="vx-app-shell min-h-dvh bg-[#07080D] text-[#E6F1FF] flex flex-col">
+          {/* Page-wide cinematic color wash (stops cleanly at header bottom border) */}
+          <div
+            aria-hidden="true"
+            className="vx-cinema-wash"
+            data-active={
+              appSettings.cinematicWashEnabled &&
+              effectiveThemeId !== 'high-contrast' &&
+              !appSettings.uiReducedMotion
+                ? 'true'
+                : 'false'
+            }
+          />
+          {/* Top Bar: Strictly 3 balanced zones */}
+          <header
+            ref={headerRef}
+            className={`vx-header-glass sticky top-0 z-30 h-12 ${
+              appSettings.compactHeaderEnabled ? 'md:h-12' : 'md:h-16'
+            } bg-[#07080D]/88 backdrop-blur-md border-b border-[#202C45] transition-[height] duration-150`}
+          >
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-8">
           <a
             href="#studio"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('studio');
+              runSharedElementTransition(
+                () => setActiveTab('studio'),
+                appSettings.uiReducedMotion
+              );
             }}
-            className="inline-flex items-center gap-2 font-display text-lg md:text-xl font-bold tracking-[0.14em] uppercase whitespace-nowrap shrink-0"
+            className="inline-flex items-center whitespace-nowrap shrink-0"
           >
-            <span aria-hidden="true" className="vx-glow-magenta text-base font-bold tracking-tighter">
-              //
-            </span>
-            <span className="vx-glow-cyan">Velox</span>
+            <VeloxBrandMark size={30} showWordmark wordmarkClassName="text-lg md:text-xl tracking-[0.12em]" />
           </a>
 
           <nav
@@ -1611,11 +2004,16 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() =>
+                    runSharedElementTransition(
+                      () => setActiveTab(item.id),
+                      appSettings.uiReducedMotion
+                    )
+                  }
                   className={`min-h-[44px] px-2 font-display text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     isActive
-                      ? 'vx-nav-active text-[#00F0FF] border-[#00F0FF]'
-                      : 'text-[#8A9BB8] border-transparent hover:text-[#E6F1FF]'
+                      ? 'vx-nav-active text-[var(--vx-accent)] border-[var(--vx-accent)]'
+                      : 'text-[var(--vx-text-muted)] border-transparent hover:text-[var(--vx-text)]'
                   }`}
                 >
                   {item.label}
@@ -1626,10 +2024,28 @@ export default function App() {
 
           <div className="flex items-center gap-2 shrink-0">
             <ThemeSwitcher
-              themeId={themeId}
+              themeId={effectiveThemeId}
+              themeMode={appSettings.themeMode}
               eyeComfortDim={eyeComfortDim}
-              onSelectTheme={setThemeId}
+              calmModeEnabled={appSettings.calmModeEnabled}
+              appSettings={appSettings}
+              onSelectTheme={(id) => {
+                setThemeId(id);
+                if (appSettings.themeMode === 'system') {
+                  setAppSettings((prev) => ({ ...prev, themeMode: 'manual' }));
+                }
+              }}
+              onSelectThemeMode={(mode) => {
+                setAppSettings((prev) => ({ ...prev, themeMode: mode }));
+              }}
               onToggleEyeComfort={() => setEyeComfortDim((prev) => !prev)}
+              onToggleCalmMode={() =>
+                setAppSettings((prev) => ({
+                  ...prev,
+                  calmModeEnabled: !prev.calmModeEnabled,
+                }))
+              }
+              onApplyLookPreset={handleApplyLookPreset}
               accentColor={userCustomization.accentColor}
               onChangeAccentColor={handleChangeAccentColor}
             />
@@ -1738,17 +2154,25 @@ export default function App() {
                 }
                 senderDisplayName={userCustomization.displayName}
                 onSignIn={() => void handleVeloxSignIn()}
+                canCrossDeviceSync={Boolean(adminUser?.emailVerified)}
+                pairedDevices={pairedDevices}
+                localDeviceId={localDeviceIdRef.current}
+                incomingHandoff={incomingHandoff}
+                onSendToDevice={handleSendToDevice}
+                onDismissHandoff={handleDismissHandoff}
               />
             </Suspense>
           </TabErrorBoundary>
         </div>
 
         {activeTab === 'history' && (
-          <div className="vx-view-enter">
+          <div className="vx-view-enter vx-content-reveal">
           <TabErrorBoundary
             sectionName="Watch History"
             resetKey={activeTab}
-            onGoHome={() => setActiveTab('studio')}
+            onGoHome={() =>
+              runSharedElementTransition(() => setActiveTab('studio'), appSettings.uiReducedMotion)
+            }
           >
             <Suspense fallback={<TabContentSkeleton variant="history" label="Loading watch history" />}>
               <AppWatchHistoryPanel
@@ -1758,17 +2182,23 @@ export default function App() {
                 activeHistoryId={activeHistoryId}
                 onToggleRecording={() => setRecordAppHistory((prev) => !prev)}
                 onPlayEntry={(entry, resumeFromSaved) => {
-                  setHistoryPlayRequest({ entry, resumeFromSaved, nonce: Date.now() });
-                  setActiveTab('studio');
+                  runSharedElementTransition(() => {
+                    setHistoryPlayRequest({ entry, resumeFromSaved, nonce: Date.now() });
+                    setActiveTab('studio');
+                  }, appSettings.uiReducedMotion);
                 }}
                 onAddEntryToQueue={(entry) => {
                   setHistoryQueueRequest({ entry, nonce: Date.now() });
                 }}
                 onPickLocalFile={(file) => {
-                  setHistoryFileRequest({ file, nonce: Date.now() });
-                  setActiveTab('studio');
+                  runSharedElementTransition(() => {
+                    setHistoryFileRequest({ file, nonce: Date.now() });
+                    setActiveTab('studio');
+                  }, appSettings.uiReducedMotion);
                 }}
-                onOpenSpeedLab={() => setActiveTab('studio')}
+                onOpenSpeedLab={() =>
+                  runSharedElementTransition(() => setActiveTab('studio'), appSettings.uiReducedMotion)
+                }
                 onDeleteEntry={(id) => {
                   const target = appHistory.find((item) => item.id === id);
                   if (target) {
@@ -1899,7 +2329,12 @@ export default function App() {
             onGoHome={() => setActiveTab('studio')}
           >
             <Suspense fallback={<TabContentSkeleton variant="guide" label="Loading setup guide" />}>
-              <SetupGuideView />
+              <SetupGuideView
+                onReplayWelcomeTour={() => {
+                  resetWelcomeTourSeen();
+                  setWelcomeTourOpen(true);
+                }}
+              />
             </Suspense>
           </TabErrorBoundary>
           </div>
@@ -1939,43 +2374,63 @@ export default function App() {
                 onRestoreDefaultPresets={handleRestoreDefaultPresets}
                 onImportBackup={handleImportBackup}
                 onResetAllCustomization={handleResetAllCustomization}
+                onApplyLookPreset={handleApplyLookPreset}
                 accountSlot={
-                  <AccountCloudCard
-                    authReady={authReady}
-                    email={adminUser?.email ?? null}
-                    emailVerified={Boolean(adminUser?.emailVerified)}
-                    displayName={adminUser?.displayName ?? null}
-                    photoURL={adminUser?.photoURL ?? null}
-                    profile={adminProfile}
-                    effectiveRole={effectiveRole}
-                    hasAdminAccess={hasAdminAccess}
-                    signingIn={signingIn}
-                    authError={authError}
-                    onClearAuthError={() => setAuthError('')}
-                    syncStatus={syncStatus}
-                    lastSyncedAt={lastSyncedAt}
-                    customization={userCustomization}
-                    onSignInGoogle={() => void handleVeloxSignIn()}
-                    onSignUpEmail={handleVeloxSignUpEmail}
-                    onSignInEmail={handleVeloxSignInEmail}
-                    onResetPassword={handleVeloxResetPassword}
-                    onResendVerification={handleVeloxResendVerification}
-                    onCheckVerification={handleVeloxCheckVerification}
-                    onSaveCustomization={handleSaveUserCustomization}
-                    onSyncNow={handleSyncNow}
-                    onSignOut={() => void handleSignOutAndWipe()}
-                    onOpenSecurityCenter={() => setActiveTab('security')}
-                    onOpenAdmin={() => setActiveTab('admin')}
-                    signOutNotice={signOutNotice}
-                    syncCounts={{
-                      queue: (syncedQueueSnapshot || []).length,
-                      queueLimit: MAX_SYNC_QUEUE,
-                      history: appHistory.length,
-                      historyLimit: MAX_SYNC_HISTORY,
-                      presets: presets.length,
-                      presetsLimit: MAX_SYNC_PRESETS,
-                    }}
-                  />
+                  <div className="space-y-4">
+                    <AccountCloudCard
+                      authReady={authReady}
+                      email={adminUser?.email ?? null}
+                      emailVerified={Boolean(adminUser?.emailVerified)}
+                      displayName={adminUser?.displayName ?? null}
+                      photoURL={adminUser?.photoURL ?? null}
+                      profile={adminProfile}
+                      effectiveRole={effectiveRole}
+                      hasAdminAccess={hasAdminAccess}
+                      signingIn={signingIn}
+                      authError={authError}
+                      onClearAuthError={() => setAuthError('')}
+                      syncStatus={syncStatus}
+                      lastSyncedAt={lastSyncedAt}
+                      customization={userCustomization}
+                      onSignInGoogle={() => void handleVeloxSignIn()}
+                      onSignUpEmail={handleVeloxSignUpEmail}
+                      onSignInEmail={handleVeloxSignInEmail}
+                      onResetPassword={handleVeloxResetPassword}
+                      onResendVerification={handleVeloxResendVerification}
+                      onCheckVerification={handleVeloxCheckVerification}
+                      onSaveCustomization={handleSaveUserCustomization}
+                      onSyncNow={handleSyncNow}
+                      onSignOut={() => void handleSignOutAndWipe()}
+                      onOpenSecurityCenter={() => setActiveTab('security')}
+                      onOpenAdmin={() => setActiveTab('admin')}
+                      signOutNotice={signOutNotice}
+                      syncCounts={{
+                        queue: (syncedQueueSnapshot || []).length,
+                        queueLimit: MAX_SYNC_QUEUE,
+                        history: appHistory.length,
+                        historyLimit: MAX_SYNC_HISTORY,
+                        presets: presets.length,
+                        presetsLimit: MAX_SYNC_PRESETS,
+                      }}
+                    />
+                    <DeviceSyncPanel
+                      isVerifiedSignedIn={Boolean(adminUser?.emailVerified)}
+                      email={adminUser?.email ?? null}
+                      liveSyncEnabled={appSettings.liveDeviceSyncEnabled}
+                      onToggleLiveSync={(enabled) =>
+                        setAppSettings((prev) => ({
+                          ...prev,
+                          liveDeviceSyncEnabled: enabled,
+                        }))
+                      }
+                      pairedDevices={pairedDevices}
+                      localDeviceId={localDeviceIdRef.current}
+                      onRenameDevice={handleRenameDevice}
+                      onRemoveDevice={handleRemoveDevice}
+                      onSyncNow={handleSyncNow}
+                      highlightPairing={pairHighlightActive}
+                    />
+                  </div>
                 }
               />
             </Suspense>
@@ -2091,57 +2546,37 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile "More" Drawer Sheet */}
-      {mobileMoreOpen && (
-        <div
-          className="vx-backdrop-enter md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end"
-          onClick={() => setMobileMoreOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-label="More navigation views"
-            onClick={(e) => e.stopPropagation()}
-            className="vx-sheet-enter rounded-t-2xl w-full bg-[#0A0E17] border-t border-[#23304C] px-4 pt-4 pb-6 pb-safe space-y-3 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-[#E6F1FF]">
-                More Tools
-              </h2>
+      {/* Mobile "More" Drawer Sheet (unified AppDialog frame) */}
+      <AppDialog
+        open={mobileMoreOpen}
+        onClose={() => setMobileMoreOpen(false)}
+        size="sm"
+        title="More Tools"
+      >
+        <div className="grid grid-cols-2 gap-2.5">
+          {mobileOverflowItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setMobileMoreOpen(false)}
-                aria-label="Close menu"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#8A9BB8] hover:text-white"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMoreOpen(false);
+                }}
+                className={`rounded-xl min-h-[52px] px-3.5 flex items-center gap-3 border text-left transition-colors ${
+                  isActive
+                    ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
+                    : 'bg-[#111624] border-[#22304C] text-[#E6F1FF] hover:border-[#00F0FF]/45'
+                }`}
               >
-                <X className="w-5 h-5" />
+                <span className="shrink-0">{item.icon}</span>
+                <span className="text-xs font-semibold truncate">{item.label}</span>
               </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {mobileOverflowItems.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMoreOpen(false);
-                    }}
-                    className={`rounded-xl min-h-[52px] px-3.5 flex items-center gap-3 border text-left transition-colors ${
-                      isActive
-                        ? 'bg-[#00F0FF]/12 border-[#00F0FF]/55 text-[#00F0FF]'
-                        : 'bg-[#111624] border-[#22304C] text-[#E6F1FF] hover:border-[#00F0FF]/45'
-                    }`}
-                  >
-                    <span className="shrink-0">{item.icon}</span>
-                    <span className="text-xs font-semibold truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            );
+          })}
         </div>
-      )}
+      </AppDialog>
 
       {/* Mobile Fixed 5-Slot Bottom Thumb Navigation Bar */}
       <nav
@@ -2192,7 +2627,16 @@ export default function App() {
           </button>
         </div>
       </nav>
-      <SafeLinkGuardModal />
-    </div>
+          <SafeLinkGuardModal />
+          <WelcomeTourModal
+            open={welcomeTourOpen}
+            onClose={() => {
+              markWelcomeTourSeen();
+              setWelcomeTourOpen(false);
+            }}
+          />
+        </div>
+      </ToastProvider>
+    </TooltipProvider>
   );
 }

@@ -34,6 +34,8 @@ import {
   sanitizeHexColor,
   SPEED_PRESET_PACKS,
 } from '../utils/userCustomization';
+import { VeloxLookPreset } from '../utils/lookPresets';
+import { LookPresetsGallery } from './LookPresetsGallery';
 
 export interface CustomizationBackupPayload {
   themeId?: VeloxThemeId;
@@ -58,6 +60,7 @@ interface CustomizationStudioSectionProps {
   onRestoreDefaultPresets: () => void;
   onImportBackup: (payload: CustomizationBackupPayload) => void;
   onResetAllCustomization: () => void;
+  onApplyLookPreset?: (preset: VeloxLookPreset) => void;
 }
 
 const FONT_SCALE_OPTIONS: Array<{ id: UiFontScaleId; label: string; sample: string }> = [
@@ -80,9 +83,9 @@ const CORNER_OPTIONS: Array<{ id: UiCornerStyleId; label: string; previewClass: 
 ];
 
 const BACKDROP_OPTIONS: Array<{ id: UiBackdropStyleId; label: string; detail: string }> = [
-  { id: 'full', label: 'Full', detail: 'Grid & glow' },
-  { id: 'subtle', label: 'Subtle', detail: 'Soft atmosphere' },
-  { id: 'minimal', label: 'Minimal', detail: 'Clean solid canvas' },
+  { id: 'grid', label: 'Grid', detail: 'Theme-tinted grid' },
+  { id: 'wash', label: 'Soft wash', detail: 'Ambient color wash' },
+  { id: 'plain', label: 'Plain', detail: 'Clean solid canvas' },
 ];
 
 const LANDING_TAB_OPTIONS: Array<{ id: LandingTabId; label: string }> = [
@@ -128,6 +131,7 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
   onRestoreDefaultPresets,
   onImportBackup,
   onResetAllCustomization,
+  onApplyLookPreset,
 }) => {
   const [newPresetSpeed, setNewPresetSpeed] = useState('2.5');
   const [newPresetLabel, setNewPresetLabel] = useState('');
@@ -243,8 +247,9 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="text-xs text-[#8A9BB8] max-w-2xl leading-relaxed">
-            Customize accent color, text scale, spacing, corner style, and visual atmosphere. Saves
-            automatically on this device and syncs when signed in.
+            Pick a ready-made look preset or fine-tune accent color, text scale, spacing, corner
+            style, and visual atmosphere. Saves automatically on this device and syncs when signed
+            in.
           </p>
           {!confirmReset ? (
             <button
@@ -278,6 +283,26 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
             </div>
           )}
         </div>
+
+        {/* Ready-Made Look Presets */}
+        {onApplyLookPreset && (
+          <div className="space-y-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="font-display text-xs sm:text-sm font-bold text-[#E6F1FF]">
+                Look Presets
+              </h3>
+              <span className="text-[11px] text-[#8A9BB8]">
+                Apply theme, accent, corners, density &amp; backdrop in one click
+              </span>
+            </div>
+            <LookPresetsGallery
+              themeId={themeId}
+              accentColor={cleanAccent}
+              settings={settings}
+              onApplyPreset={onApplyLookPreset}
+            />
+          </div>
+        )}
 
         {/* Live Preview Strip */}
         <div className="rounded-lg bg-[#070910] border border-[#1E2A42] p-4 flex flex-wrap items-center justify-between gap-4">
@@ -497,7 +522,49 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
             </p>
           </div>
 
-          <div className="divide-y divide-[#1E2A42]">
+          <div className="divide-y divide-[var(--vx-border)]">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.themeMode === 'system'}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  themeMode: settings.themeMode === 'system' ? 'manual' : 'system',
+                })
+              }
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left first:pt-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vx-focus-ring)] rounded-md"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--vx-text)]">Follow System Theme</p>
+                <p className="text-xs text-[var(--vx-text-muted)]">
+                  Switches automatically between Cyber Dark and Daylight.
+                </p>
+              </div>
+              <TogglePill checked={settings.themeMode === 'system'} />
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.calmModeEnabled}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  calmModeEnabled: !settings.calmModeEnabled,
+                })
+              }
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vx-focus-ring)] rounded-md"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--vx-text)]">Calm Look</p>
+                <p className="text-xs text-[var(--vx-text-muted)]">
+                  Turns off glow, corner brackets, and extra color badges so main controls stand out.
+                </p>
+              </div>
+              <TogglePill checked={settings.calmModeEnabled} />
+            </button>
+
             <button
               type="button"
               role="switch"
@@ -505,11 +572,11 @@ export const CustomizationStudioSection: React.FC<CustomizationStudioSectionProp
               onClick={() =>
                 onUpdateSettings({ ...settings, uiReducedMotion: !settings.uiReducedMotion })
               }
-              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left first:pt-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF]/40 rounded-md"
+              className="w-full min-h-[50px] flex items-center justify-between gap-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vx-focus-ring)] rounded-md"
             >
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-[#E6F1FF]">Reduce Animations</p>
-                <p className="text-[11px] text-[#8A9BB8]">
+                <p className="text-xs font-semibold text-[var(--vx-text)]">Reduce Animations</p>
+                <p className="text-xs text-[var(--vx-text-muted)]">
                   Minimize transitions and shimmer motion across the app.
                 </p>
               </div>

@@ -1,19 +1,38 @@
 import React from 'react';
-import { ShieldCheck, Sliders, Smartphone, Zap } from 'lucide-react';
+import { PlayCircle, ShieldCheck, Sliders, Smartphone, Zap } from 'lucide-react';
 import { CollapsibleSection } from './CollapsibleSection';
 
-export const SetupGuideView: React.FC = () => {
+interface SetupGuideViewProps {
+  onReplayWelcomeTour?: () => void;
+}
+
+export const SetupGuideView: React.FC<SetupGuideViewProps> = ({ onReplayWelcomeTour }) => {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <section className="rounded-xl bg-[#0D111C] border border-[#23304C] p-5 sm:p-6">
-        <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF]">
-          Mobile Setup Guide — iOS &amp; Android
-        </h1>
-        <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1.5 max-w-3xl leading-relaxed">
-          Open the section for your device to install the app, enable up to 20x playback with
-          smooth pitch correction across Brave, DuckDuckGo, Safari, Chrome, and in-app players, and
-          keep host players from resetting your speed.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-lg sm:text-xl font-bold text-[#E6F1FF]">
+              Mobile Setup Guide — iOS &amp; Android
+            </h1>
+            <p className="text-xs sm:text-sm text-[#8A9BB8] mt-1.5 max-w-3xl leading-relaxed">
+              Open the section for your device to install the app, enable up to 20x playback with
+              smooth pitch correction across Brave, DuckDuckGo, Safari, Chrome, and in-app players, and
+              keep host players from resetting your speed.
+            </p>
+          </div>
+          {onReplayWelcomeTour && (
+            <button
+              type="button"
+              onClick={onReplayWelcomeTour}
+              title="Replay the quick welcome tour"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#151B2B] border border-[#293858] px-3.5 text-xs font-semibold text-[#E6F1FF] hover:border-[#00F0FF]/60 hover:text-[#00F0FF] transition shrink-0"
+            >
+              <PlayCircle className="w-4 h-4 text-[#00F0FF]" />
+              Replay welcome tour
+            </button>
+          )}
+        </div>
       </section>
 
       <CollapsibleSection

@@ -8,7 +8,6 @@ import {
   MonitorPlay,
   Share2,
   Tv,
-  X,
 } from 'lucide-react';
 import {
   buildSmartTvServiceLinks,
@@ -19,6 +18,7 @@ import {
   startPresentationCast,
 } from '../utils/tvCasting';
 import { ActionableErrorBanner } from './StateViews';
+import { AppDialog } from './AppDialog';
 
 interface CastToTvModalProps {
   isOpen: boolean;
@@ -169,33 +169,15 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cast to TV and Smart TV Services"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <AppDialog
+      open={isOpen}
+      onClose={onClose}
+      size="lg"
+      title="Cast to TV & Smart TV Services"
+      subtitle={`Active media: ${sourceLabel}`}
+      icon={<Tv className="w-5 h-5" />}
     >
-      <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl bg-[#0D111C] border border-[#293858] p-5 sm:p-6 shadow-2xl space-y-5">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#E6F1FF] flex items-center gap-2">
-              <Tv className="w-5 h-5 text-[#00F0FF]" />
-              Cast to TV &amp; Smart TV Services
-            </h2>
-            <p className="text-xs text-[#8A9BB8] mt-1 truncate max-w-[380px]">
-              Active media: {sourceLabel}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close TV casting panel"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#151B2B] border border-[#293858] text-[#8A9BB8] hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      <div className="space-y-5">
 
         {/* 1. Native Wireless Device Casting */}
         <div className="rounded-lg bg-[#070910] border border-[#23304C] p-4 space-y-3">
@@ -373,6 +355,6 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
           />
         )}
       </div>
-    </div>
+    </AppDialog>
   );
 };

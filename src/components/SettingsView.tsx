@@ -51,6 +51,7 @@ import {
   CustomizationBackupPayload,
   CustomizationStudioSection,
 } from './CustomizationStudioSection';
+import { VeloxLookPreset } from '../utils/lookPresets';
 import { SubtitleCustomizationSection } from './SubtitleCustomizationSection';
 import { PlaybackHealthHistorySection } from './PlaybackHealthHistorySection';
 
@@ -80,6 +81,7 @@ interface SettingsViewProps {
   onRestoreDefaultPresets: () => void;
   onImportBackup: (payload: CustomizationBackupPayload) => void;
   onResetAllCustomization: () => void;
+  onApplyLookPreset?: (preset: VeloxLookPreset) => void;
   accountSlot?: React.ReactNode;
 }
 
@@ -163,6 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRestoreDefaultPresets,
   onImportBackup,
   onResetAllCustomization,
+  onApplyLookPreset,
   accountSlot,
 }) => {
   const [settingsSection, setSettingsSection] = useState<'all' | 'appearance' | 'subtitles' | 'playback' | 'shortcuts' | 'advanced'>('all');
@@ -367,6 +370,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onRestoreDefaultPresets={onRestoreDefaultPresets}
             onImportBackup={onImportBackup}
             onResetAllCustomization={onResetAllCustomization}
+            onApplyLookPreset={onApplyLookPreset}
           />
         </CollapsibleSection>
       )}
