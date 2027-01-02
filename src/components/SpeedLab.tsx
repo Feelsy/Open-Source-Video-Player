@@ -597,8 +597,11 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [overlayImage, setOverlayImage] = useState<TempOverlayImage | null>(null);
   const [drawStencil, setDrawStencil] = useState<DrawStencilImage | null>(null);
   const [fullscreenToolsMenuOpen, setFullscreenToolsMenuOpen] = useState<boolean>(false);
+  const [fullscreenShareMenuOpen, setFullscreenShareMenuOpen] = useState<boolean>(false);
+  const [syncTargetsExpanded, setSyncTargetsExpanded] = useState<boolean>(false);
   const [fullscreenToolsTab, setFullscreenToolsTab] = useState<FullscreenToolTab | null>(null);
   const fullscreenToolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenShareMenuRef = useRef<HTMLDivElement | null>(null);
   const overlayImageInputRef = useRef<HTMLInputElement | null>(null);
   const overlayGifInputRef = useRef<HTMLInputElement | null>(null);
   const [showStatsOverlay, setShowStatsOverlay] = useState<boolean>(false);
@@ -677,19 +680,25 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   const [openToolbarMenu, setOpenToolbarMenu] = useState<'library' | 'controls' | 'share' | 'view' | null>(null);
   const toolbarMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!openToolbarMenu) return;
+    if (!openToolbarMenu) {
+      setSyncTargetsExpanded(false);
+      return;
+    }
     const handlePointerDown = (event: PointerEvent) => {
       if (toolbarMenuRef.current && !toolbarMenuRef.current.contains(event.target as Node)) {
         setOpenToolbarMenu(null);
+        setSyncTargetsExpanded(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpenToolbarMenu(null);
+        setSyncTargetsExpanded(false);
       }
     };
     const handleWindowBlur = () => {
       setOpenToolbarMenu(null);
+      setSyncTargetsExpanded(false);
     };
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
@@ -727,6 +736,36 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, [fullscreenToolsMenuOpen]);
+  useEffect(() => {
+    if (!fullscreenShareMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        fullscreenShareMenuRef.current &&
+        !fullscreenShareMenuRef.current.contains(event.target as Node)
+      ) {
+        setFullscreenShareMenuOpen(false);
+        setSyncTargetsExpanded(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFullscreenShareMenuOpen(false);
+        setSyncTargetsExpanded(false);
+      }
+    };
+    const handleWindowBlur = () => {
+      setFullscreenShareMenuOpen(false);
+      setSyncTargetsExpanded(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [fullscreenShareMenuOpen]);
   const [activeLocalFile, setActiveLocalFile] = useState<File | null>(null);
   const [liveViewerText, setLiveViewerText] = useState<string>('');
   const [liveChatDetectedLive, setLiveChatDetectedLive] = useState<boolean>(false);
@@ -2823,6 +2862,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
+  const lastEmbedScrubSeekAtRef = useRef<number>(0);
+
   const scheduleScrubSeek = (val: number) => {
     setScrubPreviewTime(val);
     pendingScrubValRef.current = val;
@@ -2831,9 +2872,15 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
       scrubRafRef.current = null;
       const target = pendingScrubValRef.current;
       pendingScrubValRef.current = null;
-      if (target !== null && sourceType !== 'youtube' && sourceType !== 'vimeo') {
+      if (target === null) return;
+      if (sourceType === 'youtube' || sourceType === 'vimeo') {
+        const now = performance.now();
+        if (now - lastEmbedScrubSeekAtRef.current < 110) return;
+        lastEmbedScrubSeekAtRef.current = now;
         handleSeek(target, { fast: true });
+        return;
       }
+      handleSeek(target, { fast: true });
     });
   };
 
@@ -4924,26 +4971,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
   );
   const canSendToDevice = Boolean(canCrossDeviceSync && onSendToDevice && isSyncableHttpUrl);
   const otherPairedDevices = pairedDevices.filter((d) => d.deviceId !== localDeviceId);
-  const [deviceHandoffMenu, setDeviceHandoffMenu] = useState<'toolbar' | 'fullscreen' | null>(null);
   const [deviceHandoffBusy, setDeviceHandoffBusy] = useState(false);
   const [deviceHandoffNotice, setDeviceHandoffNotice] = useState('');
   const [deviceHandoffError, setDeviceHandoffError] = useState('');
-  const deviceHandoffToolbarRef = useRef<HTMLDivElement | null>(null);
-  const deviceHandoffFullscreenRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!deviceHandoffMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inToolbar = deviceHandoffToolbarRef.current?.contains(target);
-      const inFullscreen = deviceHandoffFullscreenRef.current?.contains(target);
-      if (!inToolbar && !inFullscreen) {
-        setDeviceHandoffMenu(null);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [deviceHandoffMenu]);
 
   const handleSendPlaybackToTarget = async (targetDeviceId: string) => {
     if (!onSendToDevice || !canSendToDevice) return;
@@ -4957,7 +4987,9 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
         positionSec: Number.isFinite(currentTime) && currentTime > 0 ? currentTime : 0,
         playbackSpeed: Number.isFinite(speed) ? speed : 1,
       });
-      setDeviceHandoffMenu(null);
+      setFullscreenShareMenuOpen(false);
+      setOpenToolbarMenu(null);
+      setSyncTargetsExpanded(false);
       setDeviceHandoffNotice('Synced');
       window.setTimeout(() => setDeviceHandoffNotice(''), 2600);
     } catch (err) {
@@ -4969,26 +5001,27 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
-  const renderSyncMenuPanel = () => (
+  const renderSyncTargetsContent = (inFullscreen: boolean) => (
     <div
-      role="menu"
-      aria-label="Sync to another device"
       onClick={(e) => e.stopPropagation()}
-      className="vx-panel-reveal absolute right-0 top-[calc(100%+8px)] z-50 w-[min(264px,calc(100vw-2rem))] rounded-xl border border-[var(--vx-border-strong)] bg-[var(--vx-surface)]/96 backdrop-blur-md p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] text-[var(--vx-text-primary)]"
+      className="mt-1 rounded-lg border border-[#1E2A42] bg-[#070910]/90 p-2 space-y-2 text-[var(--vx-text-primary)]"
     >
-      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-        Sync to another device
-      </div>
       {!canCrossDeviceSync ? (
-        <div className="space-y-2 px-2 pb-1.5 pt-0.5">
+        <div className="space-y-2">
           <p className="text-[11px] leading-relaxed text-slate-300">
             Sign in and verify your email to sync playback between your phone and computer.
           </p>
           <button
             type="button"
             onClick={() => {
-              setDeviceHandoffMenu(null);
-              void exitAnyFullscreen(videoRef.current).finally(() => onOpenSettings());
+              setFullscreenShareMenuOpen(false);
+              setOpenToolbarMenu(null);
+              setSyncTargetsExpanded(false);
+              if (inFullscreen) {
+                void exitAnyFullscreen(videoRef.current).finally(() => onOpenSettings());
+              } else {
+                onOpenSettings();
+              }
             }}
             className="w-full rounded-md border border-[#00F0FF]/50 bg-[#00F0FF]/12 px-2.5 py-1.5 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 transition"
           >
@@ -4996,16 +5029,16 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
           </button>
         </div>
       ) : !isSyncableHttpUrl ? (
-        <p className="px-2 pb-1.5 pt-0.5 text-[11px] leading-relaxed text-slate-300">
+        <p className="text-[11px] leading-relaxed text-slate-300">
           Open a web video link (YouTube, Vimeo, HLS, or direct URL) to sync it to another device.
         </p>
       ) : (
         <>
-          <p className="px-2 pb-2 text-[11px] text-slate-400 truncate font-mono-tabular">
+          <p className="text-[11px] text-slate-400 truncate font-mono-tabular">
             At {formatTime(currentTime)} · {speed.toFixed(2).replace(/\.00$/, '')}x
           </p>
           {deviceHandoffError && (
-            <div className="mb-1.5 rounded border border-[#FF2A6D]/40 bg-[#FF2A6D]/10 px-2 py-1 text-[11px] text-[#FF85AB]">
+            <div className="rounded border border-[#FF2A6D]/40 bg-[#FF2A6D]/10 px-2 py-1 text-[11px] text-[#FF85AB]">
               {deviceHandoffError}
             </div>
           )}
@@ -5027,7 +5060,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 role="menuitem"
                 disabled={deviceHandoffBusy}
                 onClick={() => void handleSendPlaybackToTarget(dev.deviceId)}
-                className="flex w-full items-center gap-2 rounded-md border border-[#23304C] bg-[#070910] px-2.5 py-2 text-left text-xs text-slate-200 transition hover:border-[#00F0FF]/60 hover:text-white disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-md border border-[#23304C] bg-[#0B101B] px-2.5 py-2 text-left text-xs text-slate-200 transition hover:border-[#00F0FF]/60 hover:text-white disabled:opacity-50"
               >
                 {dev.platform === 'mobile' ? (
                   <Smartphone className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
@@ -5045,7 +5078,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
               </button>
             ))}
             {otherPairedDevices.length === 0 && (
-              <p className="px-2 pt-1 text-[11px] text-slate-500">
+              <p className="pt-0.5 text-[11px] text-slate-500">
                 Pair your phone in Settings to target a specific device.
               </p>
             )}
@@ -5641,17 +5674,50 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     }
   };
 
+  const scrubberPreviewRafRef = useRef<number | null>(null);
+  const scrubberPendingCoordsRef = useRef<{ clientX: number; rect: DOMRect } | null>(null);
+
+  const cancelPendingScrubberPreview = () => {
+    if (scrubberPreviewRafRef.current !== null) {
+      window.cancelAnimationFrame(scrubberPreviewRafRef.current);
+      scrubberPreviewRafRef.current = null;
+    }
+    scrubberPendingCoordsRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (scrubberPreviewRafRef.current !== null) {
+        window.cancelAnimationFrame(scrubberPreviewRafRef.current);
+        scrubberPreviewRafRef.current = null;
+      }
+    };
+  }, []);
+
   const updateScrubberPreviewAtClientX = (clientX: number, rect: DOMRect) => {
     if (!rect.width) return;
-    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-    if (isLiveStreamRef.current && dvrRange.isSeekable && dvrRange.end > dvrRange.start) {
-      const time = dvrRange.start + (pct / 100) * (dvrRange.end - dvrRange.start);
-      setScrubberPreview({ time, pct });
-      return;
-    }
-    const maxDur = Math.max(1, Number.isFinite(duration) ? duration : 1);
-    const time = (pct / 100) * maxDur;
-    setScrubberPreview({ time, pct });
+    scrubberPendingCoordsRef.current = { clientX, rect };
+    if (scrubberPreviewRafRef.current !== null) return;
+    scrubberPreviewRafRef.current = window.requestAnimationFrame(() => {
+      scrubberPreviewRafRef.current = null;
+      const pending = scrubberPendingCoordsRef.current;
+      scrubberPendingCoordsRef.current = null;
+      if (!pending || !pending.rect.width) return;
+      const pct = Math.max(
+        0,
+        Math.min(100, ((pending.clientX - pending.rect.left) / pending.rect.width) * 100)
+      );
+      const time =
+        isLiveStreamRef.current && dvrRange.isSeekable && dvrRange.end > dvrRange.start
+          ? dvrRange.start + (pct / 100) * (dvrRange.end - dvrRange.start)
+          : (pct / 100) * Math.max(1, Number.isFinite(duration) ? duration : 1);
+      setScrubberPreview((prev) => {
+        if (prev && Math.abs(prev.pct - pct) < 0.08 && Math.abs(prev.time - time) < 0.05) {
+          return prev;
+        }
+        return { time, pct };
+      });
+    });
   };
 
   const handleTakeScreenshot = async () => {
@@ -6350,6 +6416,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
     isScrubbing ||
     audioClipSheetOpen ||
     fullscreenToolsMenuOpen ||
+    fullscreenShareMenuOpen ||
     fullscreenToolsTab !== null ||
     chaptersDrawerOpen ||
     skipIndicator !== null ||
@@ -7791,6 +7858,8 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setFullscreenShareMenuOpen(false);
+                      setSyncTargetsExpanded(false);
                       setFullscreenToolsMenuOpen((prev) => !prev);
                       setFullscreenToolsTab(null);
                     }}
@@ -7919,22 +7988,6 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                 >
                   <Activity className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void exitAnyFullscreen(videoRef.current).finally(() => setCastModalOpen(true));
-                  }}
-                  data-tip="Cast TV"
-                  title="Cast to TV"
-                  aria-label="Cast to TV"
-                  className={`vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition ${
-                    tvModeActive
-                      ? 'bg-[#00F0FF]/25 border-[#00F0FF] text-[#00F0FF]'
-                      : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
-                  }`}
-                >
-                  <Cast className="w-4 h-4" />
-                </button>
                 {(sourceType === 'url' || sourceType === 'file' || sourceType === 'sample') && (
                   <button
                     type="button"
@@ -7948,37 +8001,27 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     <HardDriveDownload className="w-4 h-4" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    void exitAnyFullscreen(videoRef.current).finally(() => setShareModalOpen(true));
-                  }}
-                  data-tip="Share"
-                  title="Share video locally through Velox"
-                  aria-label="Share video"
-                  className="vx-tip vx-tip-below min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-black/55 border border-white/20 text-white hover:border-[#00F0FF]/70 transition"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
-                <div className="relative" ref={deviceHandoffFullscreenRef}>
+                <div ref={fullscreenShareMenuRef} className="relative">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      setFullscreenToolsMenuOpen(false);
                       setDeviceHandoffError('');
-                      setDeviceHandoffMenu((prev) =>
-                        prev === 'fullscreen' ? null : 'fullscreen'
-                      );
+                      setFullscreenShareMenuOpen((prev) => {
+                        if (prev) setSyncTargetsExpanded(false);
+                        return !prev;
+                      });
                     }}
-                    data-tip="Sync"
-                    title="Sync current video to another device"
-                    aria-label="Sync"
                     aria-haspopup="menu"
-                    aria-expanded={deviceHandoffMenu === 'fullscreen'}
-                    className={`vx-tip vx-tip-below min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition whitespace-nowrap ${
+                    aria-expanded={fullscreenShareMenuOpen}
+                    aria-controls="vx-fullscreen-share-menu"
+                    title="Share, cast, or sync this video"
+                    aria-label="Share, Cast & Sync"
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold border transition whitespace-nowrap ${
                       deviceHandoffNotice
                         ? 'bg-[#00FF88]/20 border-[#00FF88]/70 text-[#00FF88]'
-                        : deviceHandoffMenu === 'fullscreen'
+                        : fullscreenShareMenuOpen || tvModeActive
                           ? 'bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]'
                           : 'bg-black/55 border-white/20 text-white hover:border-[#00F0FF]/70'
                     }`}
@@ -7986,11 +8029,115 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     {deviceHandoffNotice ? (
                       <Check className="w-3.5 h-3.5 shrink-0" />
                     ) : (
-                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    <span>{deviceHandoffNotice || 'Sync'}</span>
+                    <span className="hidden sm:inline">{deviceHandoffNotice || 'Share'}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        fullscreenShareMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
                   </button>
-                  {deviceHandoffMenu === 'fullscreen' && renderSyncMenuPanel()}
+
+                  {fullscreenShareMenuOpen && (
+                    <div
+                      id="vx-fullscreen-share-menu"
+                      role="menu"
+                      aria-label="Share, cast, and sync actions"
+                      onClick={(e) => e.stopPropagation()}
+                      className="vx-panel-reveal absolute right-0 top-[calc(100%+8px)] z-50 w-[min(264px,calc(100vw-2rem))] rounded-xl border border-[var(--vx-border-strong)] bg-[var(--vx-surface)]/96 backdrop-blur-md p-1.5 space-y-0.5 shadow-[0_18px_40px_rgba(0,0,0,0.65)] text-[var(--vx-text-primary)]"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenShareMenuOpen(false);
+                          setSyncTargetsExpanded(false);
+                          setShareModalTab(totalPendingShareCount > 0 ? 'receive' : 'share');
+                          void exitAnyFullscreen(videoRef.current).finally(() =>
+                            setShareModalOpen(true)
+                          );
+                        }}
+                        className="w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#151B2B] transition"
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Share2 className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Share Video</span>
+                        </span>
+                        {totalPendingShareCount > 0 ? (
+                          <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-[#00F0FF] px-1 font-mono-tabular text-[10px] font-bold text-[#07080D] shrink-0">
+                            {totalPendingShareCount}
+                          </span>
+                        ) : (
+                          shareInbox.length > 0 && (
+                            <span className="font-mono-tabular text-[11px] text-[#00F0FF] shrink-0">
+                              {shareInbox.length}
+                            </span>
+                          )
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setFullscreenShareMenuOpen(false);
+                          setSyncTargetsExpanded(false);
+                          void exitAnyFullscreen(videoRef.current).finally(() =>
+                            setCastModalOpen(true)
+                          );
+                        }}
+                        className={`w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          tvModeActive
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Cast className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          <span className="truncate">Cast to TV</span>
+                        </span>
+                        {tvModeActive && (
+                          <span className="font-mono-tabular text-[10px] text-[#00F0FF] shrink-0">
+                            ON
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="my-1 border-t border-[#1E2A42]" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-expanded={syncTargetsExpanded}
+                        onClick={() => {
+                          setDeviceHandoffError('');
+                          setSyncTargetsExpanded((prev) => !prev);
+                        }}
+                        className={`w-full min-h-[40px] flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          syncTargetsExpanded ? 'bg-[#151B2B] text-[#00F0FF]' : 'hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          {deviceHandoffNotice ? (
+                            <Check className="w-4 h-4 text-[#00FF88] shrink-0" />
+                          ) : (
+                            <Smartphone className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {deviceHandoffNotice || 'Sync to Device'}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 opacity-80 shrink-0 transition-transform ${
+                            syncTargetsExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {syncTargetsExpanded && renderSyncTargetsContent(true)}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -8467,6 +8614,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     updateScrubberPreviewAtClientX(e.clientX, e.currentTarget.getBoundingClientRect())
                   }
                   onPointerLeave={() => {
+                    cancelPendingScrubberPreview();
                     if (!isScrubbing) setScrubberPreview(null);
                   }}
                   onTouchMove={(e) => {
@@ -8479,6 +8627,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     }
                   }}
                   onTouchEnd={() => {
+                    cancelPendingScrubberPreview();
                     if (!isScrubbing) setScrubberPreview(null);
                   }}
                 >
@@ -8492,6 +8641,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       activeQualityLabel={activeQualityLabel}
                       sponsorSegments={adBlockConfig.sponsorBlockEnabled ? sponsorSegments : []}
                       chapters={visibleChapters}
+                      sampleCanvasRef={canvasRef}
+                      mainVideoRef={videoRef}
+                      isPlaying={isPlaying}
+                      fallbackPosterUrl={urlPreview?.thumbnailUrl || ''}
                     />
                   )}
 
@@ -8703,7 +8856,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       ) : (
                         <Play className="w-4 h-4" />
                       )}
-                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 bg-black/15 border-black/25 text-[#07080D] shadow-none">
+                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 bg-none bg-black/15 border border-black/25 text-[#07080D] shadow-none">
                         {formatShortcutDisplay(appSettings.keyboardShortcuts.playPause)}
                       </kbd>
                     </button>
@@ -8796,7 +8949,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     ) : (
                       <Volume2 className="w-4 h-4 text-[#00F0FF]" />
                     )}
-                    <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 opacity-75">
+                    <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 bg-none bg-white/10 border border-white/20 text-white/85 shadow-none">
                       {formatShortcutDisplay(appSettings.keyboardShortcuts.muteToggle)}
                     </kbd>
                   </button>
@@ -9076,7 +9229,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                       <Maximize className="w-4 h-4" />
                     )}
                     {!exitFullscreenArmed && (
-                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 opacity-75">F</kbd>
+                      <kbd className="hidden lg:inline-flex text-[9px] px-1 py-0 bg-none bg-white/10 border border-white/20 text-white/85 shadow-none">F</kbd>
                     )}
                   </button>
                 </div>
@@ -9606,25 +9759,24 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                   )}
                 </div>
 
-                {/* Sync button right beside Share & Save in normal player view */}
-                <div className="relative" ref={deviceHandoffToolbarRef}>
+                {/* Section 2: Clip, Share, Cast, Sync & Offline Save */}
+                <div className="sm:relative">
                   <button
                     type="button"
                     onClick={() => {
-                      setOpenToolbarMenu(null);
                       setDeviceHandoffError('');
-                      setDeviceHandoffMenu((prev) =>
-                        prev === 'toolbar' ? null : 'toolbar'
-                      );
+                      setOpenToolbarMenu((prev) => {
+                        if (prev === 'share') setSyncTargetsExpanded(false);
+                        return prev === 'share' ? null : 'share';
+                      });
                     }}
                     aria-haspopup="menu"
-                    aria-expanded={deviceHandoffMenu === 'toolbar'}
-                    aria-label="Sync"
-                    title="Sync current video to another device"
+                    aria-expanded={openToolbarMenu === 'share'}
+                    aria-controls="vx-toolbar-menu-share"
                     className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
                       deviceHandoffNotice
                         ? 'bg-[#00FF88]/15 border-[#00FF88]/60 text-[#00FF88]'
-                        : deviceHandoffMenu === 'toolbar'
+                        : openToolbarMenu === 'share'
                           ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
                           : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
                     }`}
@@ -9632,33 +9784,10 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     {deviceHandoffNotice ? (
                       <Check className="w-3.5 h-3.5 text-[#00FF88] shrink-0" />
                     ) : (
-                      <Smartphone className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
+                      <Share2 className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
                     )}
-                    <span>{deviceHandoffNotice || 'Sync'}</span>
-                  </button>
-                  {deviceHandoffMenu === 'toolbar' && renderSyncMenuPanel()}
-                </div>
-
-                {/* Section 2: Clip, Share, Cast & Offline Save */}
-                <div className="sm:relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeviceHandoffMenu(null);
-                      setOpenToolbarMenu((prev) => (prev === 'share' ? null : 'share'));
-                    }}
-                    aria-haspopup="menu"
-                    aria-expanded={openToolbarMenu === 'share'}
-                    aria-controls="vx-toolbar-menu-share"
-                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold border transition whitespace-nowrap ${
-                      openToolbarMenu === 'share'
-                        ? 'bg-[#00F0FF]/15 border-[#00F0FF] text-[#00F0FF]'
-                        : 'bg-[#151B2B] border-[#293858] text-[#E6F1FF] hover:border-[#00F0FF]/50'
-                    }`}
-                  >
-                    <Share2 className="w-3.5 h-3.5 text-[#00F0FF]" />
-                    <span className="hidden sm:inline">Share &amp; Save</span>
-                    <span className="sm:hidden">Share</span>
+                    <span className="hidden sm:inline">{deviceHandoffNotice || 'Share & Save'}</span>
+                    <span className="sm:hidden">{deviceHandoffNotice || 'Share'}</span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 opacity-80 transition-transform ${
                         openToolbarMenu === 'share' ? 'rotate-180' : ''
@@ -9670,14 +9799,15 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                     <div
                       id="vx-toolbar-menu-share"
                       role="menu"
-                      aria-label="Share and save actions"
-                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(256px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
+                      aria-label="Share, cast, sync, and save actions"
+                      className="absolute right-0 top-[calc(100%+8px)] z-40 w-[min(268px,calc(100vw-2rem))] rounded-xl bg-[#0D111C] border border-[#293858] shadow-[0_18px_40px_rgba(0,0,0,0.55)] p-1.5 space-y-0.5"
                     >
                       <button
                         type="button"
                         role="menuitem"
                         onClick={() => {
                           setOpenToolbarMenu(null);
+                          setSyncTargetsExpanded(false);
                           setShareModalTab(totalPendingShareCount > 0 ? 'receive' : 'share');
                           setShareModalOpen(true);
                         }}
@@ -9705,6 +9835,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                         role="menuitem"
                         onClick={() => {
                           setOpenToolbarMenu(null);
+                          setSyncTargetsExpanded(false);
                           setCastModalOpen(true);
                         }}
                         className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
@@ -9724,6 +9855,39 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                         )}
                       </button>
 
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-expanded={syncTargetsExpanded}
+                        onClick={() => {
+                          setDeviceHandoffError('');
+                          setSyncTargetsExpanded((prev) => !prev);
+                        }}
+                        className={`w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                          syncTargetsExpanded
+                            ? 'bg-[#151B2B] text-[#00F0FF]'
+                            : 'text-[#E6F1FF] hover:bg-[#151B2B]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          {deviceHandoffNotice ? (
+                            <Check className="w-4 h-4 text-[#00FF88] shrink-0" />
+                          ) : (
+                            <Smartphone className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {deviceHandoffNotice || 'Sync to Device'}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 opacity-80 shrink-0 transition-transform ${
+                            syncTargetsExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {syncTargetsExpanded && renderSyncTargetsContent(false)}
+
                       {canSaveOffline && (
                         <>
                           <div className="my-1 border-t border-[#1E2A42]" />
@@ -9733,6 +9897,7 @@ export const SpeedLab: React.FC<SpeedLabProps> = ({
                             disabled={isDownloadingOffline}
                             onClick={() => {
                               setOpenToolbarMenu(null);
+                              setSyncTargetsExpanded(false);
                               void handleSaveActiveOffline();
                             }}
                             className="w-full min-h-[42px] flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#E6F1FF] hover:bg-[#151B2B] transition disabled:opacity-50"
